@@ -80,9 +80,16 @@ When the user reports a bug:
   height are left out.
 - tests/data/routes.json points are [E, N, height NAP, height above ground]; `--routes` re-heights them.
 - Bug report heading_deg is a compass bearing (0 = north) since 2026-11-18; older reports used atan2(x, z).
-- Unmeasured stretches on at-grade roads (DTM gaps: structures, embankments AHN didn't classify as ground)
-  take the DSM (median-filtered) unless a higher bridge is overhead; roads ending at a bridge/tunnel blend
-  into its height over 40 m. tools/map/patch_pack.py swaps --only tiles into a full pack (cloud testing).
+- Road profiles use the DSM where it is smooth along the road (|2nd difference| filtered < 0.25, so trees,
+  vehicles and lamp posts don't count) and no ground was measured or it is > 2 m above the DTM
+  (structures, sand bodies AHN didn't classify as ground) - not under a higher, unconnected bridge.
+  Roads ending at a bridge/tunnel blend into its height over 40 m. Terrain vertices beside at-grade roads
+  (and ribbon wall bases, _ground_beside) take the smooth DSM where AHN measured no ground and it is
+  within 1.5 m of the road height (embankments), never within 8 m of a bridge. low_by_tile/cut_by_tile
+  entries go to every tile their quad touches (tiles_of). Walls are tested for clashes at both ends + middle.
+- unclassified roads: 3.0 m lanes, main-road asphalt, dashed edge lines ("rural"); tertiary 3.25 m.
+- GPS routing adds SWITCH_PENALTY (15 s) for each main road <-> slip road change; spawn = long straight
+  eastbound A15 segment with no other road within 12 m. tools/map/patch_pack.py swaps --only tiles into a full pack (cloud testing).
 - Road graph: tools/map/road_graph.py writes <name>.roads (drivable, truck-legal roads split at junctions,
   one-way incl. oneway=-1, roundabout/bridge/tunnel flags, lanes, speed, shape with heights; largest
   connected part only). Game: scripts/nav/road_graph.gd (load, grid index, nearest(), A* route() on

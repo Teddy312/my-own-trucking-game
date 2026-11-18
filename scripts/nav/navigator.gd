@@ -226,36 +226,78 @@ func path_rd(step := 5.0) -> Array:
 # --- building the route ----------------------------------------------------------
 
 func _build_path(refs: PackedInt32Array, start: Dictionary, goal: Dictionary) -> void:
-	path = PackedVector3Array()
-	path_s = PackedFloat32Array()
-	path_t = PackedFloat32Array()
-	maneuvers = []
-	var junctions: Array = []        # [s, index in refs] where one ref ends and the next begins
-	var s := 0.0
-	var t := 0.0
+	# 1. points of all pieces; remember where each piece starts and how far its start
+	#    jumps sideways from the previous piece's end (slip roads don't share a centreline)
+	var pts := PackedVector3Array()
+	var spm := PackedFloat32Array()          # seconds per metre of the segment ending at each point
+	var joins: Array = []                    # [index of first point of piece i+1, jump m, ref index]
 	for i in refs.size():
 		var ref := refs[i]
 		var e := ref >> 1
-		var sh := graph.shape(ref)
 		var lo := float(start.along) if i == 0 else 0.0
 		var hi := graph.e_len[e]
 		if i == refs.size() - 1:
 			hi = float(goal.along) if goal.dir == (ref & 1) else graph.e_len[e] - float(goal.along)
-		var pieces := _cut(sh, lo, hi)
+		var pieces := _cut(graph.shape(ref), lo, hi)
 		var secs_per_m := graph.cost(e, 1.0)
 		for k in pieces.size():
 			var q: Vector3 = pieces[k]
+			if k == 0 and i > 0:
+				var jump := Vector2(q.x - pts[pts.size() - 1].x, q.y - pts[pts.size() - 1].y).length()
+				joins.append([pts.size(), jump, i - 1])
+			if pts.size() > 0 and Vector2(q.x - pts[pts.size() - 1].x, q.y - pts[pts.size() - 1].y).length() < 0.05:
+				continue
+			pts.append(q)
+			spm.append(secs_per_m)
+	# 2. smooth sideways jumps: drop points around the join so the line cuts across gently
+	var keep := PackedByteArray()
+	keep.resize(pts.size())
+	keep.fill(1)
+	for j in joins:
+		var idx: int = j[0]
+		var jump: float = j[1]
+		if jump < 0.5 or idx <= 0 or idx >= pts.size():
+			continue
+		var reach := clampf(jump * 8.0, 10.0, 40.0)
+		var acc := 0.0
+		var k := idx - 1
+		while k > 0:
+			acc += Vector2(pts[k].x - pts[k - 1].x, pts[k].y - pts[k - 1].y).length()
+			if acc >= reach:
+				break
+			keep[k] = 0
+			k -= 1
+		acc = 0.0
+		k = idx
+		while k < pts.size() - 1:
+			acc += Vector2(pts[k + 1].x - pts[k].x, pts[k + 1].y - pts[k].y).length()
+			if acc >= reach:
+				break
+			keep[k] = 0
+			k += 1
+	# 3. the final polyline with distance and time
+	path = PackedVector3Array()
+	path_s = PackedFloat32Array()
+	path_t = PackedFloat32Array()
+	maneuvers = []
+	var s_at := PackedFloat32Array()         # s for every original point (dropped ones: where they'd be)
+	s_at.resize(pts.size())
+	var s := 0.0
+	var t := 0.0
+	for k in pts.size():
+		if keep[k] == 1:
 			if path.size() > 0:
-				var d := Vector2(q.x - path[path.size() - 1].x, q.y - path[path.size() - 1].y).length()
-				if d < 0.05:
-					continue
+				var d := Vector2(pts[k].x - path[path.size() - 1].x, pts[k].y - path[path.size() - 1].y).length()
 				s += d
-				t += d * secs_per_m
-			path.append(q)
+				t += d * spm[k]
+			path.append(pts[k])
 			path_s.append(s)
 			path_t.append(t)
-		if i < refs.size() - 1:
-			junctions.append([s, i])
+		s_at[k] = s
+	var junctions: Array = []
+	for j in joins:
+		var idx: int = mini(j[0], pts.size() - 1)
+		junctions.append([s_at[idx], j[2]])
 	_make_maneuvers(refs, junctions)
 
 

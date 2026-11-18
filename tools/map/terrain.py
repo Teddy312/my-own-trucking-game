@@ -106,8 +106,8 @@ class Terrain:
         t.x0 = self.x0 + c0 * RES
         t.y1 = self.y1 - r0 * RES
         t.y0 = t.y1 - t.dtm.shape[0] * RES
-        t.dsm = None
-        t.valid = None
+        t.dsm = np.ascontiguousarray(self.dsm[r0:r1, c0:c1])
+        t.valid = np.ascontiguousarray(self.valid[r0:r1, c0:c1])
         t._grid_cache = {}
         return t
 
@@ -141,6 +141,17 @@ class Terrain:
         out = np.zeros(e.shape, bool)
         out[ok] = self.valid[iy[ok], ix[ok]]
         return out
+
+    def dsm_range(self, e, n):
+        """max - min of the DSM in the 3x3 cells around each point (NaN where not all measured):
+        small on roads and embankments, large at trees, roof edges and vehicles."""
+        e = np.asarray(e, np.float64)
+        n = np.asarray(n, np.float64)
+        ny, nx = self.dsm.shape
+        ix = np.clip(((e - self.x0) / RES).astype(np.int64), 1, nx - 2)
+        iy = np.clip(((self.y1 - n) / RES).astype(np.int64), 1, ny - 2)
+        vals = np.stack([self.dsm[iy + dy, ix + dx] for dy in (-1, 0, 1) for dx in (-1, 0, 1)])
+        return vals.max(axis=0) - vals.min(axis=0)
 
     def dsm_at(self, e, n):
         """Nearest DSM value (NaN where nothing was measured, e.g. water)."""

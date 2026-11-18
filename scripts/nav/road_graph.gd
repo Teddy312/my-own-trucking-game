@@ -255,13 +255,13 @@ func route(start: Dictionary, goal: Dictionary) -> PackedInt32Array:
 				continue        # no U-turn back along the edge we came from
 			if e == g_edge:
 				var part := g_along_a if ref & 1 == 0 else e_len[e] - g_along_a
-				var tot := dv + cost(e, part)
+				var tot := dv + cost(e, part) + _switch_penalty(prev.get(v, -1), e)
 				if tot < best_total:
 					best_total = tot
 					best_last = ref
 					prev[-1] = v
 			var u := to_node(ref)
-			var du := dv + cost(e)
+			var du := dv + cost(e) + _switch_penalty(prev.get(v, -1), e)
 			if du < float(dist.get(u, INF)):
 				dist[u] = du
 				prev[u] = ref
@@ -282,6 +282,21 @@ func route(start: Dictionary, goal: Dictionary) -> PackedInt32Array:
 	for r in refs:
 		result.append(r)
 	return result
+
+
+const SWITCH_PENALTY := 15.0      # s for leaving or joining a main road via a slip road
+
+
+## Taking an exit / slip road (or merging back) costs time and attention: without this a
+## parallel slip road that is a few metres shorter would win over staying on the motorway.
+func _switch_penalty(prev_ref: int, e: int) -> float:
+	if prev_ref < 0:
+		return 0.0
+	var a: int = e_cls[prev_ref >> 1]
+	var b: int = e_cls[e]
+	var link_a := a in [1, 3, 5, 7, 9]
+	var link_b := b in [1, 3, 5, 7, 9]
+	return SWITCH_PENALTY if link_a != link_b else 0.0
 
 
 ## Binary min-heap of [priority, value].
