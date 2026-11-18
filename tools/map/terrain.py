@@ -96,6 +96,11 @@ class Terrain:
         c1 = min(nx, int(math.ceil((e1 - self.x0) / RES)) + 1)
         r0 = max(0, int((self.y1 - n1) / RES))
         r1 = min(ny, int(math.ceil((self.y1 - n0) / RES)) + 1)
+        # outside the AHN coverage: keep the nearest edge cells, like raster() clamps to them
+        c0 = min(max(c0, 0), nx - 2)
+        c1 = min(max(c1, c0 + 2), nx)
+        r0 = min(max(r0, 0), ny - 2)
+        r1 = min(max(r1, r0 + 2), ny)
         t = Terrain.__new__(Terrain)
         t.dtm = np.ascontiguousarray(self.dtm[r0:r1, c0:c1])
         t.x0 = self.x0 + c0 * RES
