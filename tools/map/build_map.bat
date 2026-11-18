@@ -36,11 +36,11 @@ if not exist "%AHN%\" (
     exit /b 1
 )
 
-"%PY%" -c "import sys; sys.path.insert(0, r'%LIB%'); import shapely, pyproj, scipy, tifffile; assert shapely.__version__ >= '2.1'" >nul 2>&1
+"%PY%" -c "import sys; sys.path.insert(0, r'%LIB%'); import shapely, pyproj, scipy, tifffile, imagecodecs; assert shapely.__version__ >= '2.1'" >nul 2>&1
 if errorlevel 1 (
     echo Installing the map libraries, one time only. This takes a few minutes...
     "%PY%" -m ensurepip --upgrade >nul 2>&1
-    "%PY%" -m pip install --disable-pip-version-check --no-warn-script-location --upgrade --target "%LIB%" "shapely>=2.1" pyproj scipy tifffile
+    "%PY%" -m pip install --disable-pip-version-check --no-warn-script-location --upgrade --target "%LIB%" "shapely>=2.1" pyproj scipy tifffile imagecodecs
     if errorlevel 1 (
         echo ERROR: installing the libraries failed. Send Claude a screenshot of this window.
         pause

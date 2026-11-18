@@ -37,7 +37,7 @@ When the user reports a bug:
 
 ## Map pipeline
 - The user builds the map on their PC: `tools/map/build_map.bat` (Blender's Python; installs shapely, pyproj,
-  scipy, tifffile into data\pylib once) writes map_data\rotterdam_a15.* straight into the checkout. Extra
+  scipy, tifffile, imagecodecs into data\pylib once) writes map_data\rotterdam_a15.* straight into the checkout. Extra
   arguments are passed through (e.g. `--jobs 6`). Workers: main process prepares the region (~5 GB, ~4 min)
   and hands each spawned worker one tile's data (Builder.make_job -> TileJob); --jobs 0 = auto (cores - 2,
   limited by free RAM). To test a fix here first, build `--only` tiles in the cloud; the user then runs
