@@ -30,6 +30,8 @@ var throttle_input := 0.0
 var brake_input := 0.0
 
 var _steer := 0.0
+var steer_angle: float:
+	get: return _steer
 var _exterior: Node3D
 var _interior: Node3D
 var _steering_wheel: Node3D
@@ -43,6 +45,7 @@ func _ready() -> void:
 	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
 	center_of_mass = Vector3(0.0, 0.95, 0.4)
 	can_sleep = false
+	add_to_group("player_truck")
 	# No built-in damping: we model aero drag and rolling resistance ourselves.
 	linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
 	linear_damp = 0.0

@@ -17,6 +17,7 @@ C          switch camera (chase / cab)
 Right mouse look around   ·   Wheel  zoom
 L          speed limiter on/off
 R          reset truck
+F8         report a bug   ·   F9  replay last bug position
 F1         hide this help   ·   Esc  quit
 Gamepad: RT/LT throttle/brake, left stick steer, Y camera"""
 

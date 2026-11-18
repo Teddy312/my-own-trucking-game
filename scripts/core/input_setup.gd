@@ -28,6 +28,8 @@ func _enter_tree() -> void:
 
 	_keys("toggle_limiter", [KEY_L])
 	_keys("toggle_help", [KEY_F1])
+	_keys("bug_report", [KEY_F8])
+	_keys("bug_replay", [KEY_F9])
 
 
 func _ensure(action: StringName) -> void:
