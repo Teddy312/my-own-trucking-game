@@ -208,7 +208,8 @@ func _report_markdown(stamp: String, desc: String) -> String:
 	md += "- Version: `%s`\n" % s.get("version", "?")
 	md += "- Scene: `%s`\n" % s.get("scene", "?")
 	if not t.is_empty():
-		md += "- Truck position: %s, heading %.0f°\n" % [str(t.position), t.heading_deg]
+		md += "- Truck position: local %s, heading %.0f°%s\n" % [str(t.position), t.heading_deg,
+			(", RD %s" % str(t.rd)) if t.has("rd") else ""]
 		md += "- Speed %.1f km/h, gear %s, %d rpm, limiter %s\n" % [t.speed_kmh, t.gear, t.rpm, "on" if t.limiter_on else "off"]
 		md += "- Inputs: throttle %.2f, brake %.2f, steer %.3f, upright %.3f\n" % [t.throttle, t.brake, t.steering, t.up_y]
 	md += "- Camera: %s\n" % s.get("camera", "?")
@@ -276,6 +277,10 @@ func _collect_state() -> Dictionary:
 			"steering": truck.steer_angle,
 			"up_y": truck.global_basis.y.y,
 		}
+		var map := _map()
+		if map:
+			var rd := map.local_to_rd_precise(truck.global_position)
+			d.truck.rd = [snappedf(rd[0], 0.01), snappedf(rd[1], 0.01), snappedf(truck.global_position.y, 0.01)]
 	return d
 
 
@@ -291,7 +296,13 @@ func _replay_latest() -> void:
 		return
 	var t: Dictionary = data.truck
 	var b: Array = t.basis
-	truck.global_transform = Transform3D(Basis(_to_v3(b[0]), _to_v3(b[1]), _to_v3(b[2])), _to_v3(t.position))
+	var pos := _to_v3(t.position)
+	var map := _map()
+	if map and t.has("rd"):
+		pos = map.rd_to_local(float(t.rd[0]), float(t.rd[1]), float(t.rd[2]))
+	truck.global_transform = Transform3D(Basis(_to_v3(b[0]), _to_v3(b[1]), _to_v3(b[2])), pos)
+	if map:
+		map.load_around_now()
 	truck.linear_velocity = _to_v3(t.linear_velocity)
 	truck.angular_velocity = _to_v3(t.angular_velocity)
 	truck.limiter_on = t.limiter_on
@@ -318,6 +329,10 @@ func _latest_report_dir() -> String:
 	var sorted := Array(dirs)
 	sorted.sort()
 	return base.path_join(sorted[-1])
+
+
+func _map() -> MapStreamer:
+	return get_tree().get_first_node_in_group("map_streamer") as MapStreamer
 
 
 func _truck() -> Truck:

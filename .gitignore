@@ -3,3 +3,5 @@
 __pycache__/
 /data/raw/
 /bug_reports/
+/map_data/*
+!/map_data/.gdignore

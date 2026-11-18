@@ -1,0 +1,38 @@
+class_name MapWorld
+extends Node3D
+## The real map: sky + tile streamer + spawn point from the map manifest.
+
+const MAP_DIR := "res://map_data"
+const DEFAULT_MAP := "rotterdam_a15"
+
+var pack: MapPack
+var streamer: MapStreamer
+
+
+static func manifest_path(map_name := DEFAULT_MAP) -> String:
+	return MAP_DIR.path_join(map_name + ".json")
+
+
+static func available(map_name := DEFAULT_MAP) -> bool:
+	return FileAccess.file_exists(manifest_path(map_name))
+
+
+func _init(map_pack: MapPack) -> void:
+	pack = map_pack
+	name = "MapWorld"
+
+
+func _ready() -> void:
+	SkyEnv.create(self)
+	streamer = MapStreamer.new(pack)
+	var sp: Dictionary = pack.manifest.spawn
+	streamer.set_origin(float(sp.e), float(sp.n))
+	add_child(streamer)
+
+
+## Spawn on the road from the manifest; heading is a compass bearing (0 = north, 90 = east).
+func spawn_transform() -> Transform3D:
+	var sp: Dictionary = pack.manifest.spawn
+	var b := deg_to_rad(float(sp.heading_deg))
+	var dir := Vector3(sin(b), 0.0, -cos(b))
+	return Transform3D(Basis.looking_at(-dir, Vector3.UP), streamer.rd_to_local(float(sp.e), float(sp.n), 0.6))

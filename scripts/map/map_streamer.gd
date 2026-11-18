@@ -1,0 +1,263 @@
+class_name MapStreamer
+extends Node3D
+## Streams 1 km map tiles around a target (the truck) and keeps the physics
+## origin near it ("floating origin").
+##
+## World coordinates are Dutch RD metres (E, N), kept in 64-bit floats here.
+## Godot position = (E - origin_e, y, -(N - origin_n)).
+
+signal origin_shifted(delta: Vector3)
+
+const LOAD_RADIUS := 2300.0
+const UNLOAD_RADIUS := 3000.0
+var shift_distance := 1500.0
+const MAX_JOBS := 3
+
+var pack: MapPack
+var target: Node3D
+var origin_e := 0.0
+var origin_n := 0.0
+
+var _tiles := {}        # Vector2i -> Node3D (loaded)
+var _jobs := {}         # Vector2i -> task id
+var _results := {}      # Vector2i -> Dictionary (built, waiting for main thread)
+var _results_mutex := Mutex.new()
+var _rotors: Array[Node3D] = []
+var _materials := {}
+
+
+func _init(map_pack: MapPack) -> void:
+	pack = map_pack
+	name = "Map"
+	add_to_group("map_streamer")
+
+
+func _ready() -> void:
+	# Below the water: something to land on if you drive into a harbour.
+	var bed := StaticBody3D.new()
+	bed.name = "WaterBed"
+	var cs := CollisionShape3D.new()
+	var plane := WorldBoundaryShape3D.new()
+	plane.plane = Plane(Vector3.UP, -7.0)
+	cs.shape = plane
+	bed.add_child(cs)
+	add_child(bed)
+
+
+func _exit_tree() -> void:
+	for t in _jobs.values():
+		WorkerThreadPool.wait_for_task_completion(t)
+
+
+## Place the origin at an RD position (call before spawning anything).
+func set_origin(e: float, n: float) -> void:
+	origin_e = e
+	origin_n = n
+
+
+func rd_to_local(e: float, n: float, y := 0.0) -> Vector3:
+	return Vector3(e - origin_e, y, -(n - origin_n))
+
+
+func local_to_rd(p: Vector3) -> Vector2:
+	return Vector2(p.x + origin_e, -p.z + origin_n)   # note: Vector2 is 32-bit; use for display only
+
+
+func local_to_rd_precise(p: Vector3) -> Array:
+	return [float(p.x) + origin_e, -float(p.z) + origin_n]
+
+
+func loaded_count() -> int:
+	return _tiles.size()
+
+
+func pending_count() -> int:
+	return _jobs.size() + _results.size()
+
+
+## Blocks until all tiles around the target are loaded (used at startup).
+func load_around_now() -> void:
+	_update_wanted()
+	while not _jobs.is_empty() or not _results.is_empty():
+		for t in _jobs.keys():
+			WorkerThreadPool.wait_for_task_completion(_jobs[t])
+			_jobs.erase(t)
+		while _finish_one():
+			pass
+		_update_wanted()
+
+
+func _physics_process(_delta: float) -> void:
+	if target != null:
+		_maybe_shift_origin()
+
+
+func _process(delta: float) -> void:
+	if target == null:
+		return
+	_update_wanted()
+	_collect_finished()
+	_finish_one()
+	for r in _rotors:
+		r.rotate_object_local(Vector3.FORWARD, delta * 1.1)
+
+
+# --- floating origin ---------------------------------------------------------
+
+func _maybe_shift_origin() -> void:
+	var p := target.global_position
+	if Vector2(p.x, p.z).length() < shift_distance:
+		return
+	var delta := Vector3(roundf(p.x), 0.0, roundf(p.z))
+	origin_e += delta.x
+	origin_n -= delta.z
+	for t in _tiles.values():
+		(t as Node3D).position -= delta
+		(t as Node3D).reset_physics_interpolation()
+	origin_shifted.emit(delta)
+
+
+# --- streaming ---------------------------------------------------------------
+
+func _target_rd() -> Array:
+	return local_to_rd_precise(target.global_position)
+
+
+func _update_wanted() -> void:
+	var rd := _target_rd()
+	var ts := pack.tile_size
+	var cx := int(floor(rd[0] / ts))
+	var cy := int(floor(rd[1] / ts))
+	var r := int(ceil(LOAD_RADIUS / ts))
+	# load, nearest first
+	var wanted: Array = []
+	for y in range(cy - r, cy + r + 1):
+		for x in range(cx - r, cx + r + 1):
+			var t := Vector2i(x, y)
+			if _tiles.has(t) or _jobs.has(t) or _results.has(t) or not pack.has_tile(t):
+				continue
+			var d := _tile_distance(t, rd)
+			if d <= LOAD_RADIUS:
+				wanted.append([d, t])
+	wanted.sort_custom(func(a, b): return a[0] < b[0])
+	for w in wanted:
+		if _jobs.size() >= MAX_JOBS:
+			break
+		var t: Vector2i = w[1]
+		_jobs[t] = WorkerThreadPool.add_task(_job.bind(t), false, "tile %s" % t)
+	# unload
+	for t in _tiles.keys():
+		if _tile_distance(t, rd) > UNLOAD_RADIUS:
+			_tiles[t].queue_free()
+			_tiles.erase(t)
+
+
+func _tile_distance(t: Vector2i, rd: Array) -> float:
+	var ts := pack.tile_size
+	var dx := maxf(0.0, maxf(t.x * ts - rd[0], rd[0] - (t.x + 1) * ts))
+	var dy := maxf(0.0, maxf(t.y * ts - rd[1], rd[1] - (t.y + 1) * ts))
+	return sqrt(dx * dx + dy * dy)
+
+
+func _job(t: Vector2i) -> void:
+	var blob := pack.read_tile(t)
+	var data := TileBuilder.build(blob)
+	_results_mutex.lock()
+	_results[t] = data
+	_results_mutex.unlock()
+
+
+func _collect_finished() -> void:
+	for t in _jobs.keys():
+		if WorkerThreadPool.is_task_completed(_jobs[t]):
+			WorkerThreadPool.wait_for_task_completion(_jobs[t])
+			_jobs.erase(t)
+
+
+## Turn one built tile into scene nodes. Returns false if nothing was waiting.
+func _finish_one() -> bool:
+	_results_mutex.lock()
+	if _results.is_empty():
+		_results_mutex.unlock()
+		return false
+	var t: Vector2i = _results.keys()[0]
+	var data: Dictionary = _results[t]
+	_results.erase(t)
+	_results_mutex.unlock()
+	if data.has("error"):
+		push_error("Tile %s: %s" % [t, data.error])
+		return true
+	_tiles[t] = _make_tile_node(t, data)
+	return true
+
+
+func _make_tile_node(t: Vector2i, data: Dictionary) -> Node3D:
+	var ts := pack.tile_size
+	var node := Node3D.new()
+	node.name = "Tile_%d_%d" % [t.x, t.y]
+	node.position = rd_to_local(t.x * ts, t.y * ts)
+	add_child(node)
+
+	var mat := LowPoly.material()
+	if data.has("flat"):
+		node.add_child(_mesh_instance("Ground", data.flat, mat, false))
+	if data.has("walls"):
+		node.add_child(_mesh_instance("Quays", data.walls, mat, true))
+	if data.has("buildings"):
+		node.add_child(_mesh_instance("Buildings", data.buildings.mesh, mat, true))
+	if data.has("trees") and data.trees.size() > 0:
+		node.add_child(_trees(data.trees))
+	if data.has("turbines"):
+		var tb: PackedFloat32Array = data.turbines
+		for i in range(0, tb.size(), 3):
+			var tr: Array = Props.turbine(tb[i + 2])
+			var root: Node3D = tr[0]
+			root.position = Vector3(tb[i], 0.0, tb[i + 1])
+			root.rotation.y = -0.6
+			node.add_child(root)
+			_rotors.append(tr[1])
+			tr[1].tree_exiting.connect(func(): _rotors.erase(tr[1]))
+
+	var faces: PackedVector3Array = data.collision
+	if faces.size() > 0:
+		var body := StaticBody3D.new()
+		body.name = "Collision"
+		var shape := ConcavePolygonShape3D.new()
+		shape.backface_collision = true
+		shape.set_faces(faces)
+		var cs := CollisionShape3D.new()
+		cs.shape = shape
+		body.add_child(cs)
+		node.add_child(body)
+	return node
+
+
+func _mesh_instance(n: String, arrays: Array, mat: Material, shadows: bool) -> MeshInstance3D:
+	var mesh := ArrayMesh.new()
+	if (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() > 0:
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		mesh.surface_set_material(0, mat)
+	var mi := MeshInstance3D.new()
+	mi.name = n
+	mi.mesh = mesh
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
+
+
+func _trees(tr: PackedFloat32Array) -> MultiMeshInstance3D:
+	var count := tr.size() / 3
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = Props.broadleaf()
+	mm.instance_count = count
+	for i in count:
+		var s := tr[i * 3 + 2]
+		var b := Basis(Vector3.UP, fmod(tr[i * 3] * 13.37 + tr[i * 3 + 1] * 7.1, TAU)).scaled(Vector3(s, s, s))
+		mm.set_instance_transform(i, Transform3D(b, Vector3(tr[i * 3], BASE_Y_TREES, tr[i * 3 + 1])))
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "Trees"
+	mmi.multimesh = mm
+	mmi.visibility_range_end = 1600.0
+	return mmi
+
+const BASE_Y_TREES := -0.09

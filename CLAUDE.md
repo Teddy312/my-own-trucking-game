@@ -27,10 +27,24 @@ When the user reports a bug:
 
 ## Testing in the cloud workspace
 - Godot Linux binary: /home/claude/tools/Godot_v4.7.2-stable_linux.x86_64 (re-download from GitHub releases if missing)
-- Headless: `godot --headless --path . --fixed-fps 60 res://tests/drive_test.tscn`
+- Headless: `godot --headless --path . --fixed-fps 60 res://tests/drive_test.tscn -- --test-world`
+  and `res://tests/map_drive_test.tscn` (needs map_data/ copied into the repo checkout here)
 - Screenshots: xvfb-run + `--rendering-driver vulkan` with lavapipe (`VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json`,
   apt package mesa-vulkan-drivers). This is slow (around 3 min). `--rendering-driver opengl3` is fast but its colours are off.
 - Nodes that must keep running while the game is paused need `process_mode = PROCESS_MODE_ALWAYS`.
+
+## Map pipeline
+- Raw: `F:\My own trucking game\data\netherlands-latest.osm.pbf` (1.4 GB, too big to stage; 400 MB limit).
+  The user runs `tools/map/extract_rotterdam.bat` (Blender's Python + pyosmium in data\pylib) which writes
+  `data\rotterdam_a15.ndjson.gz` (~60 MB). Stage that and build here:
+  `python3 tools/map/build_map.py rotterdam_a15.ndjson.gz <out>` (~4 min for 1029 tiles, 145 MB pack).
+- Deliver `<name>.nlmap` + `<name>.json` to the checkout's `map_data\` with device_commit_files (git-ignored).
+- Tiles = 1 km RD New (EPSG:28992) grid. Godot pos = (E - origin_e, y, -(N - origin_n)). MapStreamer keeps the
+  origin within 1.5 km of the truck (floating origin), loads tiles within 2.3 km on WorkerThreadPool.
+- Heights: land collision y=0, ground render -0.09, landuse ~-0.07..-0.04, roads -0.02..0, markings +0.012,
+  water surface -1.4, quay walls to -1.45, water bed collision -7.
+- Known v1 limits: everything is flat (bridges/tunnels/flyovers at grade, tunnels drawn as causeways),
+  open North Sea missing (extractor skips natural=coastline lines), no road graph/AI yet.
 
 ## Conventions
 - VehicleBody3D: +Z forward, +X = left/driver side, origin at ground between axles.

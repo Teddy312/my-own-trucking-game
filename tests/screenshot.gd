@@ -31,6 +31,11 @@ func _process(_delta: float) -> void:
 		main.cam.distance = 45.0
 	if frame == 275:
 		_shot("overview.png")
+		main.cam.orbit_yaw = 0.6
+		main.cam.orbit_pitch = 0.55
+		main.cam.distance = 600.0
+	if frame == 290:
+		_shot("aerial.png")
 		get_tree().quit()
 func _shot(name: String) -> void:
 	var img := get_viewport().get_texture().get_image()

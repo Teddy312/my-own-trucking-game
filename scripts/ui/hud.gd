@@ -4,11 +4,13 @@ extends CanvasLayer
 
 var truck: Truck
 var camera: TruckCamera
+var map: MapStreamer
 
 var _speed: Label
 var _info: Label
 var _rpm_bar: ProgressBar
 var _help: Label
+var _debug: Label
 
 const HELP_TEXT := """W / S      throttle / brake (hold S when stopped to reverse)
 A / D      steer
@@ -65,6 +67,17 @@ func _ready() -> void:
 	_help.add_theme_constant_override("shadow_offset_y", 1)
 	root.add_child(_help)
 
+	_debug = Label.new()
+	_debug.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_debug.offset_left = 20.0
+	_debug.offset_top = -60.0
+	_debug.add_theme_font_size_override("font_size", 13)
+	_debug.add_theme_color_override("font_color", Color(1, 1, 1, 0.75))
+	_debug.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
+	_debug.add_theme_constant_override("shadow_offset_x", 1)
+	_debug.add_theme_constant_override("shadow_offset_y", 1)
+	root.add_child(_debug)
+
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("toggle_help"):
@@ -79,3 +92,9 @@ func _process(_delta: float) -> void:
 	_rpm_bar.value = dt.rpm
 	var lim := "limiter %d" % roundi(truck.speed_limit_kmh) if truck.limiter_on else "limiter off"
 	_info.text = "Gear %s   %4d rpm   %s" % [dt.gear_label(), roundi(dt.rpm), lim]
+	var dbg := "%d fps" % Engine.get_frames_per_second()
+	if map:
+		var rd := map.local_to_rd_precise(truck.global_position)
+		dbg += "   RD %.0f, %.0f   tiles %d (+%d loading)" % [rd[0], rd[1], map.loaded_count(), map.pending_count()]
+	dbg += "\nMap data © OpenStreetMap contributors" if map else ""
+	_debug.text = dbg

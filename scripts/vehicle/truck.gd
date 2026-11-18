@@ -36,6 +36,10 @@ var _exterior: Node3D
 var _interior: Node3D
 var _steering_wheel: Node3D
 var _reverse_hold := 0.0
+var _last_safe := Transform3D()
+var _has_safe := false
+var _safe_timer := 0.0
+var _drown_timer := 0.0
 var _front: Array[VehicleWheel3D] = []
 var _rear: Array[VehicleWheel3D] = []
 
@@ -124,6 +128,7 @@ func _physics_process(delta: float) -> void:
 	for w in _front + _rear:
 		if w.is_in_contact():
 			grounded += 1
+	_track_safe_position(delta, grounded)
 	if grounded >= 3:
 		var fwd_axis := global_basis.z
 		var roll := asin(clampf(global_basis.x.y, -1.0, 1.0))
@@ -150,7 +155,37 @@ func toggle_limiter() -> void:
 	limiter_on = not limiter_on
 
 
+## Remember where we last drove normally, so a reset after a swim works.
+func _track_safe_position(delta: float, grounded: int) -> void:
+	_safe_timer += delta
+	if grounded >= 4 and global_basis.y.y > 0.95 and global_position.y > -0.5 and _safe_timer > 1.0:
+		_safe_timer = 0.0
+		_last_safe = global_transform
+		_has_safe = true
+	if global_position.y < -2.5:
+		_drown_timer += delta
+		if _drown_timer > 2.5:
+			_drown_timer = 0.0
+			reset_upright()
+	else:
+		_drown_timer = 0.0
+
+
+## Called by the map streamer when the floating origin moves.
+func shift_origin(delta: Vector3) -> void:
+	global_position -= delta
+	_last_safe.origin -= delta
+	reset_physics_interpolation()
+
+
 func reset_upright() -> void:
+	if global_position.y < -1.0 and _has_safe:
+		global_transform = _last_safe
+		global_position += Vector3.UP * 0.5
+		linear_velocity = Vector3.ZERO
+		angular_velocity = Vector3.ZERO
+		reset_physics_interpolation()
+		return
 	var fwd := global_basis.z
 	fwd.y = 0.0
 	if fwd.length() < 0.01:
