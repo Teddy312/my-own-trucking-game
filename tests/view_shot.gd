@@ -1,0 +1,34 @@
+extends Node
+## Renders a screenshot from a given spot:
+##   godot --path . res://tests/view_shot.tscn -- <out.png> <route> <point_index> <orbit_yaw> <pitch> <distance>
+var main: Node3D
+var f := 0
+var args: PackedStringArray
+func _ready() -> void:
+	args = OS.get_cmdline_user_args()
+	var route: Array = JSON.parse_string(FileAccess.get_file_as_string("res://tests/data/routes.json"))[args[1]]
+	var i := int(args[2])
+	main = load("res://scenes/main.tscn").instantiate()
+	add_child(main)
+	var map: MapStreamer = main.map
+	var p0: Array = route[i]
+	var p1: Array = route[i + 2]
+	map.set_origin(p0[0], p0[1])
+	for t in map._tiles.values(): t.queue_free()
+	map._tiles.clear()
+	var dir := Vector3(p1[0] - p0[0], 0.0, -(p1[1] - p0[1])).normalized()
+	main.truck.global_transform = Transform3D(Basis.looking_at(-dir, Vector3.UP), map.rd_to_local(p0[0], p0[1], p0[2] + 0.7))
+	main.truck.reset_physics_interpolation()
+	map.load_around_now()
+	main.hud.visible = false
+	for c in main.hud.get_children(): c.visible = false
+	main.cam.orbit_yaw = float(args[3])
+	main.cam.orbit_pitch = float(args[4])
+	main.cam.distance = float(args[5])
+	main.cam._initialised = false
+func _process(_d: float) -> void:
+	f += 1
+	if f == 40:
+		get_viewport().get_texture().get_image().save_png(args[0])
+		print("saved ", args[0])
+		get_tree().quit()

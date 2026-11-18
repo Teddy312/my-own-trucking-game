@@ -162,11 +162,18 @@ func _track_safe_position(delta: float, grounded: int) -> void:
 		_safe_timer = 0.0
 		_last_safe = global_transform
 		_has_safe = true
-	if global_position.y < -2.5:
+	# In the water = resting on the harbour bed or sinking with no road under the wheels
+	# (tunnels and sunken roads are far below 0 too, so height alone isn't enough).
+	var on_bed := false
+	for w in _front + _rear:
+		var b := w.get_contact_body()
+		if b and b.is_in_group("water_bed"):
+			on_bed = true
+	if global_position.y < -2.5 and (on_bed or grounded == 0):
 		_drown_timer += delta
 		if _drown_timer > 2.5:
-			_drown_timer = 0.0
 			reset_upright()
+			_drown_timer = 0.0
 	else:
 		_drown_timer = 0.0
 
@@ -179,7 +186,7 @@ func shift_origin(delta: Vector3) -> void:
 
 
 func reset_upright() -> void:
-	if global_position.y < -1.0 and _has_safe:
+	if _drown_timer > 0.0 and _has_safe:
 		global_transform = _last_safe
 		global_position += Vector3.UP * 0.5
 		linear_velocity = Vector3.ZERO

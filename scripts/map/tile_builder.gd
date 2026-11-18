@@ -30,11 +30,15 @@ static func build(blob: PackedByteArray) -> Dictionary:
 			4: out.buildings = _buildings(p)
 			5: out.trees = p.slice(4).to_float32_array()
 			6: out.turbines = p.slice(4).to_float32_array()
+			7: out.structures = _lit(p)
+			8: out.road_collision = p.slice(4).to_vector3_array()
 	var faces := PackedVector3Array()
 	if out.has("land"):
 		faces.append_array(out.land)
 	if out.has("buildings"):
 		faces.append_array(out.buildings.collision)
+	if out.has("road_collision"):
+		faces.append_array(out.road_collision)
 	out.collision = faces
 	return out
 
@@ -57,6 +61,20 @@ static func _flat(p: PackedByteArray) -> Array:
 	arrays[Mesh.ARRAY_NORMAL] = nrm
 	arrays[Mesh.ARRAY_COLOR] = col
 	arrays[Mesh.ARRAY_INDEX] = idx
+	return arrays
+
+
+## Bridge decks, walls, pillars, tunnels: non-indexed with normals.
+static func _lit(p: PackedByteArray) -> Array:
+	var nv := p.decode_u32(0)
+	var o := 4
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = p.slice(o, o + nv * 12).to_vector3_array()
+	o += nv * 12
+	arrays[Mesh.ARRAY_NORMAL] = p.slice(o, o + nv * 12).to_vector3_array()
+	o += nv * 12
+	arrays[Mesh.ARRAY_COLOR] = p.slice(o, o + nv * 16).to_color_array()
 	return arrays
 
 

@@ -69,12 +69,17 @@ driving data and any errors. If an error happens in-game, a yellow notice sugges
 godot --headless --path . --fixed-fps 60 res://tests/drive_test.tscn -- --test-world
 godot --headless --path . --fixed-fps 60 res://tests/map_drive_test.tscn
 ```
-These run automated test drives (physics on the polder, then streaming and origin shifts on the real map).
+godot --headless --path . --fixed-fps 60 res://tests/route_drive_test.tscn -- botlektunnel 80
+godot --headless --path . --fixed-fps 60 res://tests/route_drive_test.tscn -- flyover 80
+```
+These run automated test drives: physics on the polder, streaming and origin shifts on the real map, and an
+autopilot through the A15 tunnel and over the 12 m Ridderkerk flyover.
+```
 
 ## Roadmap
 
 1. ✅ Drivable tractor, gearbox, cameras, HUD, test polder
-2. ✅ Rotterdam port + A15 from OpenStreetMap (flat v1). Next: bridges/tunnels/flyovers in 3D, North Sea coastline
+2. ✅ Rotterdam port + A15 from OpenStreetMap, with bridges, flyovers and tunnels in 3D. Next: North Sea coastline
 3. Tile streaming + floating origin, expand to Zuid-Holland
 4. Trailers, companies, jobs
 5. AI traffic, day/night, the whole country

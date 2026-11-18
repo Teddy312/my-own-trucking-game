@@ -29,6 +29,8 @@ When the user reports a bug:
 - Godot Linux binary: /home/claude/tools/Godot_v4.7.2-stable_linux.x86_64 (re-download from GitHub releases if missing)
 - Headless: `godot --headless --path . --fixed-fps 60 res://tests/drive_test.tscn -- --test-world`
   and `res://tests/map_drive_test.tscn` (needs map_data/ copied into the repo checkout here)
+- Route autopilot: `res://tests/route_drive_test.tscn -- <route> [kmh] [seconds]`, routes in tests/data/routes.json
+  (botlektunnel, flyover). `res://tests/view_shot.tscn -- out.png <route> <idx> <yaw> <pitch> <dist>` renders a view.
 - Screenshots: xvfb-run + `--rendering-driver vulkan` with lavapipe (`VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json`,
   apt package mesa-vulkan-drivers). This is slow (around 3 min). `--rendering-driver opengl3` is fast but its colours are off.
 - Nodes that must keep running while the game is paused need `process_mode = PROCESS_MODE_ALWAYS`.
@@ -42,9 +44,14 @@ When the user reports a bug:
 - Tiles = 1 km RD New (EPSG:28992) grid. Godot pos = (E - origin_e, y, -(N - origin_n)). MapStreamer keeps the
   origin within 1.5 km of the truck (floating origin), loads tiles within 2.3 km on WorkerThreadPool.
 - Heights: land collision y=0, ground render -0.09, landuse ~-0.07..-0.04, roads -0.02..0, markings +0.012,
-  water surface -1.4, quay walls to -1.45, water bed collision -7.
-- Known v1 limits: everything is flat (bridges/tunnels/flyovers at grade, tunnels drawn as causeways),
-  open North Sea missing (extractor skips natural=coastline lines), no road graph/AI yet.
+  water surface -1.4, quay walls to -1.45, water bed collision -22 (group "water_bed"; below the -14 m tunnels).
+- Elevation: bridge/tunnel ways get a fixed height (_structure_height: ~6 m per layer over roads/rails,
+  10 m over >250 m of water, 3.5 m over 40-250 m, ditch bridges stay flat; tunnels -8, -14 under water).
+  Ramps spread via multi-source Dijkstra over the road vertex graph at 4-8% grades. Elevated/sunken ways are
+  built as ribbons with walls/parapets/deck/pillars/tunnel roof (tile sections 7 LIT + 8 COLL); walls and
+  pillars that would stand inside another road at that height are left out.
+- Known limits: open North Sea missing (extractor skips natural=coastline), rails are flat (rail bridges
+  not raised), no road graph/AI yet.
 
 ## Conventions
 - VehicleBody3D: +Z forward, +X = left/driver side, origin at ground between axles.

@@ -35,4 +35,4 @@ func spawn_transform() -> Transform3D:
 	var sp: Dictionary = pack.manifest.spawn
 	var b := deg_to_rad(float(sp.heading_deg))
 	var dir := Vector3(sin(b), 0.0, -cos(b))
-	return Transform3D(Basis.looking_at(-dir, Vector3.UP), streamer.rd_to_local(float(sp.e), float(sp.n), 0.6))
+	return Transform3D(Basis.looking_at(-dir, Vector3.UP), streamer.rd_to_local(float(sp.e), float(sp.n), float(sp.get("h", 0.0)) + 0.6))

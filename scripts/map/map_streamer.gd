@@ -36,9 +36,10 @@ func _ready() -> void:
 	# Below the water: something to land on if you drive into a harbour.
 	var bed := StaticBody3D.new()
 	bed.name = "WaterBed"
+	bed.add_to_group("water_bed")
 	var cs := CollisionShape3D.new()
 	var plane := WorldBoundaryShape3D.new()
-	plane.plane = Plane(Vector3.UP, -7.0)
+	plane.plane = Plane(Vector3.UP, -22.0)   # below the deepest tunnel (-14 m)
 	cs.shape = plane
 	bed.add_child(cs)
 	add_child(bed)
@@ -205,6 +206,8 @@ func _make_tile_node(t: Vector2i, data: Dictionary) -> Node3D:
 		node.add_child(_mesh_instance("Quays", data.walls, mat, true))
 	if data.has("buildings"):
 		node.add_child(_mesh_instance("Buildings", data.buildings.mesh, mat, true))
+	if data.has("structures"):
+		node.add_child(_mesh_instance("Structures", data.structures, mat, true))
 	if data.has("trees") and data.trees.size() > 0:
 		node.add_child(_trees(data.trees))
 	if data.has("turbines"):
@@ -222,6 +225,7 @@ func _make_tile_node(t: Vector2i, data: Dictionary) -> Node3D:
 	if faces.size() > 0:
 		var body := StaticBody3D.new()
 		body.name = "Collision"
+		body.physics_material_override = _wall_material()
 		var shape := ConcavePolygonShape3D.new()
 		shape.backface_collision = true
 		shape.set_faces(faces)
@@ -230,6 +234,15 @@ func _make_tile_node(t: Vector2i, data: Dictionary) -> Node3D:
 		body.add_child(cs)
 		node.add_child(body)
 	return node
+
+
+## Low friction so a truck scraping a parapet or wall slides along it.
+func _wall_material() -> PhysicsMaterial:
+	if not _materials.has("wall"):
+		var m := PhysicsMaterial.new()
+		m.friction = 0.15
+		_materials.wall = m
+	return _materials.wall
 
 
 func _mesh_instance(n: String, arrays: Array, mat: Material, shadows: bool) -> MeshInstance3D:
