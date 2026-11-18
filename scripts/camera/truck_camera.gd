@@ -21,6 +21,8 @@ var _initialised := false
 
 
 func _ready() -> void:
+	# Positioned every frame from the truck's interpolated transform, so it must not interpolate itself.
+	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	near = 0.12
 	far = 6000.0
 	fov = 62.0

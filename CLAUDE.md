@@ -50,6 +50,10 @@ When the user reports a bug:
   Ramps spread via multi-source Dijkstra over the road vertex graph at 4-8% grades. Elevated/sunken ways are
   built as ribbons with walls/parapets/deck/pillars/tunnel roof (tile sections 7 LIT + 8 COLL); walls and
   pillars that would stand inside another road at that height are left out.
+- Real heights (planned): `tools/map/download_ahn.bat` -> `download_ahn.py` fetches AHN 5 m DTM+DSM GeoTIFF
+  blocks (2 km, RD 54000-104000 x 428000-446000) from the PDOK WCS into `F:\My own trucking game\data\ahn\`
+  (dtm_<x>_<y>.tif / dsm_<x>_<y>.tif). Not yet used by build_map.py.
+- Bug report heading_deg is a compass bearing (0 = north) since 2026-11-18; older reports used atan2(x, z).
 - Known limits: open North Sea missing (extractor skips natural=coastline), rails are flat (rail bridges
   not raised), no road graph/AI yet.
 

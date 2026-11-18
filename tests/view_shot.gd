@@ -1,13 +1,22 @@
 extends Node
 ## Renders a screenshot from a given spot:
 ##   godot --path . res://tests/view_shot.tscn -- <out.png> <route> <point_index> <orbit_yaw> <pitch> <distance>
+##   godot --path . res://tests/view_shot.tscn -- <out.png> rd <e,n,h,heading_deg> <orbit_yaw> <pitch> <distance>
 var main: Node3D
 var f := 0
 var args: PackedStringArray
 func _ready() -> void:
 	args = OS.get_cmdline_user_args()
-	var route: Array = JSON.parse_string(FileAccess.get_file_as_string("res://tests/data/routes.json"))[args[1]]
-	var i := int(args[2])
+	var route: Array
+	var i := 0
+	if args[1] == "rd":
+		# rd e,n,h,heading_deg  -> a two-point "route" heading that way
+		var v := args[2].split(",")
+		var e := float(v[0]); var n := float(v[1]); var h := float(v[2]); var hd := deg_to_rad(float(v[3]))
+		route = [[e, n, h], [e + sin(hd), n + cos(hd), h], [e + 2 * sin(hd), n + 2 * cos(hd), h]]
+	else:
+		route = JSON.parse_string(FileAccess.get_file_as_string("res://tests/data/routes.json"))[args[1]]
+		i = int(args[2])
 	main = load("res://scenes/main.tscn").instantiate()
 	add_child(main)
 	var map: MapStreamer = main.map

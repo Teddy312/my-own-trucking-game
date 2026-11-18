@@ -185,6 +185,9 @@ func _save() -> void:
 	var stamp := Time.get_datetime_string_from_system().replace(":", "-").replace("T", "_")
 	var dir := reports_dir().path_join(stamp)
 	DirAccess.make_dir_recursive_absolute(dir)
+	# Keep Godot from importing report files (it turns .csv into translations).
+	if not FileAccess.file_exists(reports_dir().path_join(".gdignore")):
+		_write(reports_dir().path_join(".gdignore"), "")
 
 	if _pending_shot:
 		_pending_shot.save_png(dir.path_join("screenshot.png"))
@@ -267,7 +270,7 @@ func _collect_state() -> Dictionary:
 			"basis": [_v3(truck.global_basis.x), _v3(truck.global_basis.y), _v3(truck.global_basis.z)],
 			"linear_velocity": _v3(truck.linear_velocity),
 			"angular_velocity": _v3(truck.angular_velocity),
-			"heading_deg": rad_to_deg(atan2(fwd.x, fwd.z)),
+			"heading_deg": fposmod(rad_to_deg(atan2(fwd.x, -fwd.z)), 360.0),   # compass bearing, 0 = north
 			"speed_kmh": truck.speed_kmh,
 			"gear": truck.drivetrain.gear_label(),
 			"rpm": truck.drivetrain.rpm,

@@ -387,6 +387,25 @@ def densify(coords, step=6.0):
     return np.asarray(shapely.segmentize(LineString(c), step).coords)
 
 
+def smooth_line(c, sigma=6.0, pin=12.0):
+    """Gaussian-smooth a densified polyline along its length (removes the angular kinks
+    of hand-drawn OSM ways). Ends stay pinned so connected roads still meet exactly."""
+    if len(c) < 5:
+        return c
+    s = cumdist(c)
+    total = s[-1]
+    if total < 3 * sigma:
+        return c
+    out = np.empty_like(c)
+    for k in range(len(c)):
+        lo = np.searchsorted(s, s[k] - 3 * sigma)
+        hi = np.searchsorted(s, s[k] + 3 * sigma, side="right")
+        w = np.exp(-0.5 * ((s[lo:hi] - s[k]) / sigma) ** 2)
+        out[k] = (c[lo:hi] * w[:, None]).sum(axis=0) / w.sum()
+    keep = smoothstep(np.minimum(s, total - s) / pin)
+    return c + (out - c) * keep[:, None]
+
+
 def vertex_normals(c):
     """Left-pointing unit normals per vertex, mitred at corners (clamped)."""
     d = np.diff(c, axis=0)
@@ -624,6 +643,7 @@ class Builder:
         self.extra_tree = shapely.STRtree(R.land_extra) if R.land_extra else None
         self.lu_trees = {k: (v, shapely.STRtree(v)) for k, v in R.landuse.items()}
         self.trees_tree = shapely.STRtree(R.trees_src) if R.trees_src else None
+        self._fit_buildings_under_bridges()
         # bin point features by tile
         self.bld_by_tile = defaultdict(list)
         for b in R.buildings:
@@ -648,7 +668,8 @@ class Builder:
         starts, ends = defaultdict(list), defaultdict(list)
         for i, r in enumerate(roads):
             r["pred"] = r["succ"] = None
-            c = densify(r["line"].coords)
+            c = densify(r["line"].coords, 4.0)
+            c = smooth_line(c, 6.0 if r["cls"] in RANK else 4.0)
             r["c"] = c
             if len(c) < 2:
                 continue
@@ -670,7 +691,7 @@ class Builder:
             return v / L if L > 1e-6 else np.array([1.0, 0.0])
 
         for r in roads:
-            r["off_start"] = r["off_end"] = 0.0
+            r["lat_refs"] = []      # (shift amount, sibling road, separation, at_end)
             r["nbrs"] = set()
         for k in set(starts) | set(ends):
             ins, outs = ends.get(k, []), starts.get(k, [])
@@ -691,8 +712,10 @@ class Builder:
                 side = lambda j: cross2(dp, direction(roads[j]["c"], False))
                 order = sorted(outs, key=side, reverse=True)       # leftmost first
                 hp = self._drive_half(p_)
-                roads[order[0]]["off_start"] = hp - self._drive_half(roads[order[0]])
-                roads[order[-1]]["off_start"] = -(hp - self._drive_half(roads[order[-1]]))
+                lf, rt = order[0], order[-1]
+                sep = self._drive_half(roads[lf]) + self._drive_half(roads[rt])
+                roads[lf]["lat_refs"].append((hp - self._drive_half(roads[lf]), rt, sep, False))
+                roads[rt]["lat_refs"].append((-(hp - self._drive_half(roads[rt])), lf, sep, False))
             elif len(ins) >= 2 and len(outs) == 1:
                 # merge: incoming roads arrive on the child's left/right lanes
                 c_ = roads[outs[0]]
@@ -705,14 +728,22 @@ class Builder:
                     return cross2(dc, back - node)
                 order = sorted(ins, key=side, reverse=True)
                 hc = self._drive_half(c_)
-                roads[order[0]]["off_end"] = hc - self._drive_half(roads[order[0]])
-                roads[order[-1]]["off_end"] = -(hc - self._drive_half(roads[order[-1]]))
+                lf, rt = order[0], order[-1]
+                sep = self._drive_half(roads[lf]) + self._drive_half(roads[rt])
+                roads[lf]["lat_refs"].append((hc - self._drive_half(roads[lf]), rt, sep, True))
+                roads[rt]["lat_refs"].append((-(hc - self._drive_half(roads[rt])), lf, sep, True))
         for r in roads:
             r["half"] = self._drive_half_profile(r)
-            if len(r["c"]) >= 2 and (r["off_start"] or r["off_end"]):
-                sd, total = r["s"], r["s"][-1]
-                T2 = min(120.0, total * 0.5)
-                off = r["off_start"] * (1 - smoothstep(sd / T2)) + r["off_end"] * (1 - smoothstep((total - sd) / T2))
+            if len(r["c"]) >= 2 and r["lat_refs"]:
+                # At a split/merge the branch rides alongside its sibling's lanes until the real
+                # (OSM) roads are a lane-width apart, then follows its own geometry: no S-bends.
+                pts = shapely.points(r["c"])
+                off = np.zeros(len(r["c"]))
+                for amount, sib, sep, at_end in r["lat_refs"]:
+                    d = shapely.distance(pts, roads[sib]["line"])
+                    f = np.clip(1.0 - d / max(sep, 1e-3), 0.0, 1.0)
+                    f = np.minimum.accumulate(f[::-1])[::-1] if at_end else np.minimum.accumulate(f)
+                    off += amount * smoothstep(f)
                 r["c"] = r["c"] + r["n"] * off[:, None]
         self._merge_tapers()
 
@@ -827,6 +858,32 @@ class Builder:
             return r["line"].buffer(r["width"] / 2, quad_segs=3, cap_style="round")
         left, right, _ = self._edges(r)
         return shapely.make_valid(Polygon(np.vstack([left, right[::-1]])))
+
+    def _fit_buildings_under_bridges(self):
+        """Buildings mapped under a viaduct are cut to fit below the deck (or dropped)."""
+        roads = self.R.roads
+        kept, cut, dropped = [], 0, 0
+        polys = [b[0] for b in self.R.buildings]
+        hits = defaultdict(list)
+        bi, ri = self.road_tree.query(polys, predicate="intersects")
+        for b_idx, r_idx in zip(bi, ri):
+            if roads[r_idx]["elev"] and roads[r_idx]["h"].max() > 2.0:
+                hits[b_idx].append(r_idx)
+        for k, (poly, h, col) in enumerate(self.R.buildings):
+            if k in hits:
+                c = poly.centroid
+                deck = min(float(np.interp(LineString(roads[j]["c"]).project(c), roads[j]["s"], roads[j]["h"]))
+                           for j in hits[k])
+                limit = deck - DECK_THICKNESS - 0.4
+                if deck > 2.0 and h > limit:
+                    if limit < 2.5:
+                        dropped += 1
+                        continue
+                    h = limit
+                    cut += 1
+            kept.append((poly, h, col))
+        self.R.buildings = kept
+        print(f"  buildings under bridges: {cut} lowered, {dropped} removed", flush=True)
 
     # ---- heights ------------------------------------------------------------------
     def _structure_height(self, i, r, line_tree, rail_tree):
