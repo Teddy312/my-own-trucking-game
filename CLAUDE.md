@@ -36,13 +36,18 @@ When the user reports a bug:
 - Nodes that must keep running while the game is paused need `process_mode = PROCESS_MODE_ALWAYS`.
 
 ## Map pipeline
+- The user builds the map on their PC: `tools/map/build_map.bat` (Blender's Python; installs shapely, pyproj,
+  scipy, tifffile into data\pylib once) writes map_data\rotterdam_a15.* straight into the checkout. Extra
+  arguments are passed through (e.g. `--jobs 6`). Workers: main process prepares the region (~5 GB, ~4 min)
+  and hands each spawned worker one tile's data (Builder.make_job -> TileJob); --jobs 0 = auto (cores - 2,
+  limited by free RAM). To test a fix here first, build `--only` tiles in the cloud; the user then runs
+  the full build. Stage map_data\rotterdam_a15.nlmap (< 400 MB) when cloud tests need the full map.
 - Raw: `F:\My own trucking game\data\netherlands-latest.osm.pbf` (1.4 GB, too big to stage; 400 MB limit).
   The user runs `tools/map/extract_rotterdam.bat` (Blender's Python + pyosmium in data\pylib) which writes
   `data\rotterdam_a15.ndjson.gz` (~60 MB). Stage that plus `data\ahn\*.tif` (450 files, stage in batches of 50)
   and build here (needs scipy, tifffile, shapely 2.2, pyproj):
   `python3 tools/map/build_map.py rotterdam_a15.ndjson.gz <out> --ahn <ahn dir> [--routes tests/data/routes.json]`
-  (~5 min prep + ~16 min for 1029 tiles with --jobs 2; gc.freeze() before fork keeps the ~5 GB builder shared,
-  but each extra worker still costs ~1 GB). `--cache builder.pkl` pickles the prepared builder so
+  (~5 min prep + ~16 min for 1029 tiles with --jobs 2 in the cloud). `--cache builder.pkl` pickles the prepared builder so
   tile-only changes rebuild fast (delete it after changing anything before build_tile). `--only tx0,ty0,tx1,ty1`.
 - Deliver `<name>.nlmap` + `<name>.json` to the checkout's `map_data\` with device_commit_files (git-ignored;
   files over the commit limit go SendUserFile -> fileUuid).

@@ -1542,6 +1542,45 @@ class Builder:
             return []
         return [geoms[i] for i in tree.query(area, predicate="intersects")]
 
+    def make_job(self, tx, ty):
+        """Everything build_tile needs for one tile, clipped to it, so a worker process can
+        build the tile without the whole region in memory."""
+        e0, n0 = tx * TILE, ty * TILE
+        tb = box(e0, n0, e0 + TILE, n0 + TILE)
+        tbb = box(e0 - 2, n0 - 2, e0 + TILE + 2, n0 + TILE + 2)
+        clip = lambda gs: [g.intersection(tbb) for g in gs]
+        J = TileJob.__new__(TileJob)
+        J.tx, J.ty = tx, ty
+        J.T = self.T.crop(e0 - 60, n0 - 60, e0 + TILE + 60, n0 + TILE + 60)
+        widx = self.water_tree.query(tb, predicate="intersects")
+        J.water_geoms = clip([self.water_geoms[k] for k in widx])
+        J.water_level = np.asarray(self.water_level)[widx]
+        J.water_area = np.asarray(self.water_area)[widx]
+        low = self.low_by_tile.get((tx, ty), [])
+        ids = sorted(set(self.road_tree.query(tb, predicate="intersects").tolist()) | {i for i, _ in low})
+        remap = {g: k for k, g in enumerate(ids)}
+        J.R = Region.__new__(Region)
+        J.R.roads = [{k: self.R.roads[i][k] for k in ("c", "cls", "elev", "h", "s")} for i in ids]
+        J.road_polys = [self.road_polys[i] for i in ids]
+        J.road_lines = self.road_lines[ids] if ids else np.array([], dtype=object)
+        J.rail_polys = clip(self._query(self.rail_tree, self.rail_polys, tb))
+        J.R.land_extra = clip(self._query(self.extra_tree, self.R.land_extra, tb))
+        J.R.trees_src = clip(self._query(self.trees_tree, self.R.trees_src, tb))
+        J.lu = {}
+        for cls, (geoms, tree) in self.lu_trees.items():
+            hits = self._query(tree, geoms, tb)
+            if hits:
+                J.lu[cls] = clip(hits)
+        key = (tx, ty)
+        J.bld_by_tile = {key: self.bld_by_tile.get(key, [])}
+        J.turb_by_tile = {key: self.turb_by_tile.get(key, [])}
+        J.marks_by_tile = {key: self.marks_by_tile.get(key, [])}
+        J.cut_by_tile = {key: self.cut_by_tile.get(key, [])}
+        J.low_by_tile = {key: [(remap[i], q) for i, q in low]}
+        eb = self.elev_by_tile.get(key) if isinstance(self.elev_by_tile, dict) else None
+        J.elev_by_tile = {key: eb} if eb else {}
+        return J
+
     def _drape(self, g, grid):
         """Cut geometry g along the terrain grid triangles -> (k,3,2) triangles."""
         tris, tree = grid
@@ -1869,6 +1908,56 @@ def _find_spawn(R, prefer_lon):
     return {"e": round(float(p[0]), 2), "n": round(float(p[1]), 2), "heading_deg": round(heading, 2), "road": ref}
 
 
+class TileJob(Builder):
+    """One tile's share of the Builder (see Builder.make_job); build_tile runs on it unchanged."""
+
+    def prepare(self):
+        tree = lambda gs: shapely.STRtree(gs) if gs else None
+        self.water_tree = shapely.STRtree(self.water_geoms)
+        self.road_tree = shapely.STRtree(self.road_polys)
+        self.rail_tree = tree(self.rail_polys)
+        self.extra_tree = tree(self.R.land_extra)
+        self.trees_tree = tree(self.R.trees_src)
+        self.lu_trees = {k: (v, shapely.STRtree(v)) for k, v in self.lu.items()}
+
+
+def _build_job(J):
+    J.prepare()
+    blob, stats = J.build_tile(J.tx, J.ty)
+    return (J.tx, J.ty), zlib.compress(blob, 6), len(blob), stats
+
+
+def _auto_jobs():
+    """Worker count: all cores but two, limited by the memory still free once the region is
+    prepared (a worker needs well under 1 GB)."""
+    n = max(1, (os.cpu_count() or 2) - 2)
+    free_gb = None
+    try:
+        if os.name == "nt":
+            import ctypes
+
+            class MS(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            m = MS()
+            m.dwLength = ctypes.sizeof(MS)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+            free_gb = m.ullAvailPhys / 1e9
+        else:
+            with open("/proc/meminfo") as f:
+                for line in f:
+                    if line.startswith("MemAvailable"):
+                        free_gb = int(line.split()[1]) / 1e6
+    except Exception:
+        pass
+    if free_gb is not None:
+        n = max(1, min(n, int((free_gb - 1.5) / 0.8)))
+    return n
+
+
 _B = None
 
 
@@ -1900,6 +1989,22 @@ def road_height_at(B, e, n, hint=None, prev=None):
     return best[1] if best else float(B.T.raster(np.array([e]), np.array([n]))[0])
 
 
+def _parallel(B, tiles, jobs):
+    """Yield built tiles in order. The main process cuts out each tile's data (make_job) and
+    keeps only a few jobs in flight, so workers stay small (spawned processes, works on Windows)."""
+    import multiprocessing as mp
+    from concurrent.futures import ProcessPoolExecutor
+    window = jobs * 3
+    with ProcessPoolExecutor(max_workers=jobs, mp_context=mp.get_context("spawn")) as ex:
+        pending = {}
+        nxt = 0
+        for k in range(len(tiles)):
+            while nxt < len(tiles) and nxt < k + window:
+                pending[nxt] = ex.submit(_build_job, B.make_job(*tiles[nxt]))
+                nxt += 1
+            yield pending.pop(k).result()
+
+
 def main():
     global _B
     ap = argparse.ArgumentParser()
@@ -1908,7 +2013,7 @@ def main():
     ap.add_argument("--name", default="rotterdam_a15")
     ap.add_argument("--ahn", required=True, help="folder with AHN dtm_*/dsm_* GeoTIFFs")
     ap.add_argument("--only", help="tx0,ty0,tx1,ty1 inclusive tile range (debug)")
-    ap.add_argument("--jobs", type=int, default=1)
+    ap.add_argument("--jobs", type=int, default=0, help="worker processes (0 = automatic)")
     ap.add_argument("--cache", help="debug: pickle the prepared builder here and reuse it")
     ap.add_argument("--routes", help="tests/data/routes.json to re-height (old heights were relative)")
     args = ap.parse_args()
@@ -1941,22 +2046,19 @@ def main():
     if args.only:
         tx0, ty0, tx1, ty1 = map(int, args.only.split(","))
     tiles = [(x, y) for y in range(ty0, ty1 + 1) for x in range(tx0, tx1 + 1)]
-    print(f"Building {len(tiles)} tiles ({tx0}..{tx1} x {ty0}..{ty1}) on {args.jobs} cores", flush=True)
+    print(f"Tiles {tx0}..{tx1} x {ty0}..{ty1}", flush=True)
 
     os.makedirs(args.out_dir, exist_ok=True)
     pack_path = os.path.join(args.out_dir, args.name + ".nlmap")
     index = []
     t0 = time.time()
     totals = defaultdict(int)
+    if args.jobs <= 0:
+        args.jobs = _auto_jobs()
+    print(f"Building {len(tiles)} tiles with {args.jobs} worker(s)", flush=True)
     if args.jobs > 1:
-        import gc
-        import multiprocessing as mp
-        gc.collect()
-        gc.freeze()          # keep the GC from touching (and so copying) the shared builder in workers
-        pool = mp.get_context("fork").Pool(args.jobs)
-        results = pool.imap(_build_one, tiles, chunksize=2)
+        results = _parallel(B, tiles, args.jobs)
     else:
-        pool = None
         results = map(_build_one, tiles)
     with open(pack_path, "wb") as f:
         header_size = 4 + 4 + 4 + len(tiles) * (4 + 4 + 8 + 4 + 4)
@@ -1974,8 +2076,6 @@ def main():
         f.write(b"NLMP" + struct.pack("<II", 2, len(tiles)))
         for tx, ty, off, clen, rlen in index:
             f.write(struct.pack("<iiQII", tx, ty, off, clen, rlen))
-    if pool:
-        pool.close()
 
     spawn = find_spawn(R)
     spawn["h"] = round(road_height_at(B, spawn["e"], spawn["n"], 0.0), 2)

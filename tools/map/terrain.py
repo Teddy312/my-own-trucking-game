@@ -88,6 +88,24 @@ class Terrain:
                   f"({time.time() - t0:.0f}s)", flush=True)
         self._grid_cache = {}
 
+    def crop(self, e0, n0, e1, n1):
+        """A small Terrain covering [e0,e1] x [n0,n1] (DTM only), cheap to send to a worker."""
+        import math
+        ny, nx = self.dtm.shape
+        c0 = max(0, int((e0 - self.x0) / RES))
+        c1 = min(nx, int(math.ceil((e1 - self.x0) / RES)) + 1)
+        r0 = max(0, int((self.y1 - n1) / RES))
+        r1 = min(ny, int(math.ceil((self.y1 - n0) / RES)) + 1)
+        t = Terrain.__new__(Terrain)
+        t.dtm = np.ascontiguousarray(self.dtm[r0:r1, c0:c1])
+        t.x0 = self.x0 + c0 * RES
+        t.y1 = self.y1 - r0 * RES
+        t.y0 = t.y1 - t.dtm.shape[0] * RES
+        t.dsm = None
+        t.valid = None
+        t._grid_cache = {}
+        return t
+
     # ---- raster sampling -----------------------------------------------------------
     def raster(self, e, n):
         """Bilinear sample of the filled DTM."""
