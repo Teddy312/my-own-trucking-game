@@ -28,8 +28,13 @@ func _enter_tree() -> void:
 
 	_keys("toggle_limiter", [KEY_L])
 	_keys("toggle_help", [KEY_F1])
-	_keys("bug_report", [KEY_F8])
-	_keys("bug_replay", [KEY_F9])
+	# Not F7-F9: the Godot editor uses those to pause/stop the running game.
+	_keys("bug_report", [KEY_B])
+	_ensure("bug_replay")
+	var replay := InputEventKey.new()
+	replay.physical_keycode = KEY_B
+	replay.shift_pressed = true
+	InputMap.action_add_event("bug_replay", replay)
 
 
 func _ensure(action: StringName) -> void:

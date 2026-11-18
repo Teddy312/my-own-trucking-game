@@ -11,10 +11,10 @@ Architecture and roadmap: see README.md.
 - The user pulls with GitHub Desktop. Always push finished work to `main` and say "Pull in GitHub Desktop".
 
 ## Bug reports
-The user presses F8 in-game. Reports land in
+The user presses B in-game (not F8: the Godot editor uses F7-F9 to pause/stop the game). Reports land in
 `F:\My own trucking game\Game\my-own-trucking-game\bug_reports\<YYYY-MM-DD_HH-MM-SS>\` (git-ignored):
 - `report.md`: description, category, git version, truck state, camera, perf, system, errors with backtraces
-- `screenshot.png`, `state.json` (exact truck state; F9 in-game replays the newest one),
+- `screenshot.png`, `state.json` (exact truck state; Shift+B in-game replays the newest one),
   `telemetry.csv` (last 60 s at 10 Hz: pos, speed, gear, rpm, inputs, steer, up_y, fps), `log.txt`
 
 When the user reports a bug:
@@ -23,7 +23,7 @@ When the user reports a bug:
 3. Check the report's git version against HEAD (the bug may already be fixed).
 4. Reproduce headless where possible (tests/ has drive_test, bug_report_test). For physics bugs
    use state.json to spawn the truck at the same position/velocity.
-5. Fix, run the tests, commit, push, and tell the user to pull. They can retest the same spot with F9.
+5. Fix, run the tests, commit, push, and tell the user to pull. They can retest the same spot with Shift+B.
 
 ## Testing in the cloud workspace
 - Godot Linux binary: /home/claude/tools/Godot_v4.7.2-stable_linux.x86_64 (re-download from GitHub releases if missing)

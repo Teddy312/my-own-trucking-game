@@ -1,13 +1,13 @@
 extends CanvasLayer
 ## In-game bug reporter (autoload "BugReporter").
 ##
-##   F8  pause the game, take a screenshot and open the report form
-##   F9  teleport the truck to the state saved in the newest report
+##   B        pause the game, take a screenshot and open the report form
+##   Shift+B  teleport the truck to the state saved in the newest report
 ##
 ## Each report is a folder in <project>/bug_reports/<timestamp>/ containing:
 ##   report.md       description, context, system info, recent errors
-##   screenshot.png  the frame when F8 was pressed (without the form)
-##   state.json      exact truck/camera state, for replaying with F9
+##   screenshot.png  the frame when B was pressed (without the form)
+##   state.json      exact truck/camera state, for replaying with Shift+B
 ##   telemetry.csv   the last 60 s of driving data (10 samples/s)
 ##   log.txt         the last 400 engine/script log lines, incl. backtraces
 
@@ -106,7 +106,7 @@ func _exit_tree() -> void:
 func _process(delta: float) -> void:
 	var n := _logger.take_new_errors()
 	if n > 0:
-		_show_toast("⚠ %d error%s logged. Press F8 to report" % [n, "s" if n > 1 else ""], 4.0)
+		_show_toast("⚠ %d error%s logged. Press B to report" % [n, "s" if n > 1 else ""], 4.0)
 	if _toast_time > 0.0:
 		_toast_time -= delta
 		_toast.modulate.a = clampf(_toast_time, 0.0, 1.0)
@@ -146,11 +146,12 @@ func _input(event: InputEvent) -> void:
 				_save()
 				get_viewport().set_input_as_handled()
 		return
-	if event.is_action_pressed("bug_report"):
-		_open()
-		get_viewport().set_input_as_handled()
-	elif event.is_action_pressed("bug_replay"):
+	# Shift+B (replay) first: plain B also matches while Shift is held.
+	if event.is_action_pressed("bug_replay", false, true):
 		_replay_latest()
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("bug_report", false, true):
+		_open()
 		get_viewport().set_input_as_handled()
 
 
@@ -226,7 +227,7 @@ func _report_markdown(stamp: String, desc: String) -> String:
 		md += "None.\n"
 	else:
 		md += "```\n" + "\n".join(errs.slice(maxi(0, errs.size() - 15))) + "\n```\n"
-	md += "\nFiles: screenshot.png, state.json (F9 replays it), telemetry.csv, log.txt\n"
+	md += "\nFiles: screenshot.png, state.json (Shift+B replays it), telemetry.csv, log.txt\n"
 	return md
 
 
@@ -323,6 +324,8 @@ static func reports_dir() -> String:
 
 func _latest_report_dir() -> String:
 	var base := reports_dir()
+	if not DirAccess.dir_exists_absolute(base):
+		return ""
 	var dirs := DirAccess.get_directories_at(base)
 	if dirs.is_empty():
 		return ""

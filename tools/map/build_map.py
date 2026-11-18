@@ -313,26 +313,60 @@ class MeshBuf:
                 + struct.pack("<I", len(self.idx)) + np.asarray(self.idx, np.uint32).tobytes())
 
 
-def stripe_quads(coords, offset, half_w, dash=0.0, gap=0.0, trim=0.0):
-    """Quads for a line marking parallel to polyline coords (N x 2, E/N) at lateral
-    offset (positive = left). Dashed when dash > 0. trim skips metres at both ends."""
-    pts = np.asarray(coords, dtype=np.float64)
-    if len(pts) < 2:
+RANK = {"motorway": 6, "trunk": 5, "motorway_link": 4, "primary": 4, "trunk_link": 3, "secondary": 3,
+        "primary_link": 2, "tertiary": 2, "secondary_link": 1, "tertiary_link": 1}
+TAPER = 80.0          # metres over which lane-count changes are blended
+
+
+def densify(coords, step=6.0):
+    """Remove duplicate points and add vertices so no segment is longer than step."""
+    c = np.asarray(coords, dtype=np.float64)
+    keep = np.r_[True, np.hypot(*np.diff(c, axis=0).T) > 0.05]
+    c = c[keep]
+    if len(c) < 2:
+        return c
+    return np.asarray(shapely.segmentize(LineString(c), step).coords)
+
+
+def vertex_normals(c):
+    """Left-pointing unit normals per vertex, mitred at corners (clamped)."""
+    d = np.diff(c, axis=0)
+    u = d / np.hypot(d[:, 0], d[:, 1])[:, None]
+    ns = np.column_stack([-u[:, 1], u[:, 0]])
+    n = np.empty_like(c)
+    n[0], n[-1] = ns[0], ns[-1]
+    if len(c) > 2:
+        avg = ns[:-1] + ns[1:]
+        ln = np.hypot(avg[:, 0], avg[:, 1])
+        ln[ln < 1e-6] = 1.0
+        avg /= ln[:, None]
+        cosh = np.clip((avg * ns[1:]).sum(axis=1), 0.5, 1.0)   # miter, max 2x
+        n[1:-1] = avg / cosh[:, None]
+    return n
+
+
+def cumdist(c):
+    return np.r_[0.0, np.cumsum(np.hypot(*np.diff(c, axis=0).T))]
+
+
+def stripe_var(c, n, off, half_w, dash=0.0, gap=0.0, trim=0.0, valid=None):
+    """Quads (k,4,2) for a marking that runs at a per-vertex lateral offset `off`
+    (positive = left) along polyline c with vertex normals n. Dashed when dash > 0.
+    `valid` (per vertex bool) hides the marking where False (e.g. a lane that isn't there yet)."""
+    if len(c) < 2:
         return np.zeros((0, 4, 2))
-    seg = np.diff(pts, axis=0)
-    lens = np.hypot(seg[:, 0], seg[:, 1])
-    keep = lens > 1e-3
-    if not keep.any():
-        return np.zeros((0, 4, 2))
+    d = np.diff(c, axis=0)
+    lens = np.hypot(d[:, 0], d[:, 1])
     total = lens.sum()
+    period = dash + gap
     out = []
     dist = 0.0
-    period = dash + gap
-    for (p0, d, L) in zip(pts[:-1][keep], seg[keep], lens[keep]):
-        u = d / L
-        left = np.array([-u[1], u[0]])
-        p0o = p0 + left * offset
-        # pieces of this segment that are "on"
+    for i in range(len(c) - 1):
+        L = lens[i]
+        if L < 1e-3:
+            continue
+        u = d[i] / L
+        ns = np.array([-u[1], u[0]])
         if dash <= 0:
             pieces = [(0.0, L)]
         else:
@@ -354,11 +388,23 @@ def stripe_quads(coords, offset, half_w, dash=0.0, gap=0.0, trim=0.0):
             e = min(e, total - trim - dist)
             if e - s < 0.2:
                 continue
-            a = p0o + u * s
-            b = p0o + u * e
-            out.append([a - left * half_w, b - left * half_w, b + left * half_w, a + left * half_w])
+            if valid is not None and not (valid[i] and valid[i + 1]):
+                continue
+            ta, tb = s / L, e / L
+            a = c[i] + d[i] * ta + (n[i] * off[i]) * (1 - ta) + (n[i + 1] * off[i + 1]) * ta
+            b = c[i] + d[i] * tb + (n[i] * off[i]) * (1 - tb) + (n[i + 1] * off[i + 1]) * tb
+            out.append([a - ns * half_w, b - ns * half_w, b + ns * half_w, a + ns * half_w])
         dist += L
     return np.asarray(out) if out else np.zeros((0, 4, 2))
+
+
+def cross2(a, b):
+    return float(a[0] * b[1] - a[1] * b[0])
+
+
+def smoothstep(x):
+    x = np.clip(x, 0.0, 1.0)
+    return x * x * (3 - 2 * x)
 
 
 def scatter_points(poly, spacing, rng, cap):
@@ -505,7 +551,8 @@ class Builder:
         t0 = time.time()
         self.water_geoms = R.water + [l.buffer(w / 2, quad_segs=2, cap_style="flat") for l, w in R.waterlines]
         self.water_tree = shapely.STRtree(self.water_geoms)
-        self.road_polys = [r["line"].buffer(r["width"] / 2, quad_segs=3, cap_style="round") for r in R.roads]
+        self._link_roads()
+        self.road_polys = [self._road_polygon(r) for r in R.roads]
         self.road_tree = shapely.STRtree(self.road_polys)
         self.rail_polys = [l.buffer(1.7, quad_segs=1, cap_style="flat") for l in R.rails]
         self.rail_tree = shapely.STRtree(self.rail_polys) if self.rail_polys else None
@@ -525,41 +572,235 @@ class Builder:
         self._build_markings()
         print(f"  done ({time.time() - t0:.0f}s)", flush=True)
 
-    def _build_markings(self):
-        for r in self.R.roads:
-            kind = ROAD[r["cls"]][4]
-            if kind is None:
+    # ---- road chains + lane profiles ------------------------------------------
+    def _link_roads(self):
+        """Find the straight-on predecessor/successor of each one-way major road, so
+        lane-count changes can be tapered and continuations don't cut markings."""
+        roads = self.R.roads
+        key = lambda p: (round(p[0] * 2), round(p[1] * 2))
+        starts, ends = defaultdict(list), defaultdict(list)
+        for i, r in enumerate(roads):
+            r["pred"] = r["succ"] = None
+            c = densify(r["line"].coords)
+            r["c"] = c
+            if len(c) < 2:
                 continue
-            coords = np.asarray(r["line"].coords)
-            w, lanes, oneway = r["width"], r["lanes"], r["oneway"]
-            quads = []
-            if kind == "motorway" or (oneway and kind in ("major",)):
-                lane_w = ROAD[r["cls"]][1]
-                drive_w = lanes * lane_w
-                left_edge = drive_w / 2 if kind != "motorway" else drive_w / 2
-                quads.append(stripe_quads(coords, left_edge, 0.10))           # left edge, solid
-                quads.append(stripe_quads(coords, -left_edge, 0.10))          # right edge, solid
-                for i in range(1, lanes):
-                    off = left_edge - i * lane_w
-                    quads.append(stripe_quads(coords, off, 0.075, 3.0, 9.0, trim=2.0))
-            elif kind == "link":
-                quads.append(stripe_quads(coords, w / 2 - 0.5, 0.08))
-                quads.append(stripe_quads(coords, -(w / 2 - 0.5), 0.08))
-            elif kind in ("major", "center"):
-                if kind == "major":
-                    quads.append(stripe_quads(coords, w / 2 - 0.3, 0.06, 1.0, 1.0, trim=8.0))
-                    quads.append(stripe_quads(coords, -(w / 2 - 0.3), 0.06, 1.0, 1.0, trim=8.0))
-                if not oneway:
-                    quads.append(stripe_quads(coords, 0.0, 0.06, 3.0, 9.0, trim=8.0))
-            for q in quads:
-                if len(q) == 0:
+            r["n"] = vertex_normals(c)
+            r["s"] = cumdist(c)
+            if r["cls"] in RANK and r["oneway"]:
+                starts[key(c[0])].append(i)
+                ends[key(c[-1])].append(i)
+
+        def direction(c, at_end):
+            s = cumdist(c)
+            if at_end:
+                p = c[np.searchsorted(s, max(0.0, s[-1] - 15.0))]
+                v = c[-1] - p
+            else:
+                p = c[min(len(c) - 1, np.searchsorted(s, min(15.0, s[-1])))]
+                v = p - c[0]
+            L = math.hypot(*v)
+            return v / L if L > 1e-6 else np.array([1.0, 0.0])
+
+        for r in roads:
+            r["off_start"] = r["off_end"] = 0.0
+            r["nbrs"] = set()
+        for k in set(starts) | set(ends):
+            ins, outs = ends.get(k, []), starts.get(k, [])
+            for a_ in ins:
+                for b_ in outs:
+                    if a_ != b_:
+                        roads[a_]["nbrs"].add(b_)
+                        roads[b_]["nbrs"].add(a_)
+            if len(ins) == 1 and len(outs) == 1 and ins[0] != outs[0]:
+                a_, b_ = ins[0], outs[0]
+                if float(np.dot(direction(roads[a_]["c"], True), direction(roads[b_]["c"], False))) > 0.82:
+                    roads[a_]["succ"] = b_
+                    roads[b_]["pred"] = a_
+            elif len(ins) == 1 and len(outs) >= 2:
+                # split: branches continue the parent's left/right lanes
+                p_ = roads[ins[0]]
+                dp = direction(p_["c"], True)
+                side = lambda j: cross2(dp, direction(roads[j]["c"], False))
+                order = sorted(outs, key=side, reverse=True)       # leftmost first
+                hp = self._drive_half(p_)
+                roads[order[0]]["off_start"] = hp - self._drive_half(roads[order[0]])
+                roads[order[-1]]["off_start"] = -(hp - self._drive_half(roads[order[-1]]))
+            elif len(ins) >= 2 and len(outs) == 1:
+                # merge: incoming roads arrive on the child's left/right lanes
+                c_ = roads[outs[0]]
+                dc = direction(c_["c"], False)
+                node = c_["c"][0]
+
+                def side(j):
+                    cj, sj = roads[j]["c"], roads[j]["s"]
+                    back = cj[np.searchsorted(sj, max(0.0, sj[-1] - 20.0))]
+                    return cross2(dc, back - node)
+                order = sorted(ins, key=side, reverse=True)
+                hc = self._drive_half(c_)
+                roads[order[0]]["off_end"] = hc - self._drive_half(roads[order[0]])
+                roads[order[-1]]["off_end"] = -(hc - self._drive_half(roads[order[-1]]))
+        for r in roads:
+            r["half"] = self._drive_half_profile(r)
+            if len(r["c"]) >= 2 and (r["off_start"] or r["off_end"]):
+                sd, total = r["s"], r["s"][-1]
+                T2 = min(120.0, total * 0.5)
+                off = r["off_start"] * (1 - smoothstep(sd / T2)) + r["off_end"] * (1 - smoothstep((total - sd) / T2))
+                r["c"] = r["c"] + r["n"] * off[:, None]
+        self._merge_tapers()
+
+    def _merge_tapers(self):
+        """Slip roads that start/end inside a bigger road narrow down to a point there,
+        so merges and diverges get a pointed gore instead of a square notch."""
+        roads = self.R.roads
+        ranked = [i for i, r in enumerate(roads) if r["cls"] in RANK and len(r["c"]) >= 2]
+        quick = [roads[i]["line"].buffer(roads[i]["width"] / 2, quad_segs=1) for i in ranked]
+        tree = shapely.STRtree(quick)
+        for i in ranked:
+            r = roads[i]
+            r["fade"] = np.ones(len(r["c"]))
+            if not r["oneway"]:
+                continue
+            for at_end in (False, True):
+                if (r["succ"] if at_end else r["pred"]) is not None or r["nbrs"]:
                     continue
-                centres = q.mean(axis=1)
-                tx = np.floor(centres[:, 0] / TILE).astype(int)
-                ty = np.floor(centres[:, 1] / TILE).astype(int)
-                for k in set(zip(tx.tolist(), ty.tolist())):
-                    sel = (tx == k[0]) & (ty == k[1])
-                    self.marks_by_tile[k].append(q[sel])
+                pt = shapely.Point(r["c"][-1] if at_end else r["c"][0])
+                inside = False
+                for g in tree.query(pt, predicate="within"):
+                    j = ranked[g]
+                    if j != i and RANK[roads[j]["cls"]] >= RANK[r["cls"]]:
+                        inside = True
+                        break
+                if not inside:
+                    continue
+                s, total = r["s"], r["s"][-1]
+                L = min(60.0, total * 0.6)
+                x = (total - s) / L if at_end else s / L
+                r["fade"] = np.minimum(r["fade"], 0.15 + 0.85 * smoothstep(x))
+
+    def _drive_half(self, r):
+        return r["lanes"] * ROAD[r["cls"]][1] / 2
+
+    def _drive_half_profile(self, r):
+        c = r["c"]
+        if len(c) < 2:
+            return np.zeros(len(c))
+        s, total = r["s"], r["s"][-1]
+        h = np.full(len(c), self._drive_half(r) if (r["cls"] in RANK and r["oneway"]) else r["width"] / 2)
+        if not (r["cls"] in RANK and r["oneway"]):
+            return h
+        T = min(TAPER, total * 0.5)
+        roads = self.R.roads
+        # Only the wider of two joined pieces tapers, so widths match at the joint.
+        if r["pred"] is not None:
+            hp = self._drive_half(roads[r["pred"]])
+            if hp < h[0]:
+                h = hp + (h - hp) * smoothstep(s / T)
+        if r["succ"] is not None:
+            hn = self._drive_half(roads[r["succ"]])
+            if hn < self._drive_half(r):
+                h = np.minimum(h, hn + (self._drive_half(r) - hn) * smoothstep((total - s) / T))
+        return h
+
+    def _shoulders(self, r):
+        extra = max(0.0, r["width"] - r["lanes"] * ROAD[r["cls"]][1])
+        if r["cls"] == "motorway":
+            return 0.8, max(0.0, extra - 0.8)       # narrow left verge, hard shoulder right
+        return extra / 2, extra / 2
+
+    def _shoulder_profile(self, r):
+        """Per-vertex (left, right) shoulder widths, blended into the neighbours'."""
+        sl, sr = self._shoulders(r)
+        n = len(r["c"])
+        L, Rr = np.full(n, sl), np.full(n, sr)
+        s, total = r["s"], r["s"][-1]
+        T = min(TAPER, total * 0.5)
+        roads = self.R.roads
+        if r["pred"] is not None:
+            pl, pr = self._shoulders(roads[r["pred"]])
+            w = smoothstep(s / T)
+            L, Rr = pl + (L - pl) * w, pr + (Rr - pr) * w
+        return L, Rr
+
+    def _road_polygon(self, r):
+        c = r["c"]
+        if len(c) < 2:
+            return r["line"].buffer(r["width"] / 2, quad_segs=3)
+        if not (r["cls"] in RANK and r["oneway"]):
+            return r["line"].buffer(r["width"] / 2, quad_segs=3, cap_style="round")
+        sl, sr = self._shoulder_profile(r)
+        n, h, f = r["n"], r["half"], r["fade"]
+        left = c + n * ((h + sl) * f)[:, None]
+        right = c - n * ((h + sr) * f)[:, None]
+        # extend a little past both ends (straight on) so consecutive ways join without wedges
+        u0 = c[1] - c[0]; u0 /= max(np.hypot(*u0), 1e-6)
+        u1 = c[-1] - c[-2]; u1 /= max(np.hypot(*u1), 1e-6)
+        e0 = 1.5 if r["pred"] is not None else 0.0
+        e1 = 1.5 if r["succ"] is not None else 0.0
+        left = np.vstack([left[:1] - u0 * e0, left, left[-1:] + u1 * e1])
+        right = np.vstack([right[:1] - u0 * e0, right, right[-1:] + u1 * e1])
+        return shapely.make_valid(Polygon(np.vstack([left, right[::-1]])))
+
+    # ---- markings ----------------------------------------------------------------
+    def _build_markings(self):
+        roads = self.R.roads
+        ranked = [i for i, r in enumerate(roads) if r["cls"] in RANK]
+        inner = [self.road_polys[i].buffer(-0.6) for i in ranked]
+        inner_tree = shapely.STRtree(inner)
+        dropped = kept = 0
+        for i, r in enumerate(roads):
+            kind = ROAD[r["cls"]][4]
+            if kind is None or len(r["c"]) < 2:
+                continue
+            c, n, h = r["c"], r["n"], r["half"]
+            if "fade" in r:
+                h = h * r["fade"]
+            quads = []
+            if r["oneway"] and r["cls"] in RANK:
+                lane_w = ROAD[r["cls"]][1]
+                quads.append(stripe_var(c, n, h, 0.10 if kind == "motorway" else 0.08))
+                quads.append(stripe_var(c, n, -h, 0.10 if kind == "motorway" else 0.08))
+                lanes_max = max(r["lanes"],
+                                roads[r["pred"]]["lanes"] if r["pred"] is not None else 0,
+                                roads[r["succ"]]["lanes"] if r["succ"] is not None else 0)
+                for k in range(1, lanes_max):
+                    off = h - k * lane_w
+                    quads.append(stripe_var(c, n, off, 0.075, 3.0, 9.0, valid=off > -h + 0.8))
+            else:
+                w = r["width"]
+                const = lambda v: np.full(len(c), v)
+                if kind == "major":
+                    quads.append(stripe_var(c, n, const(w / 2 - 0.3), 0.06, 1.0, 1.0, trim=8.0))
+                    quads.append(stripe_var(c, n, const(-(w / 2 - 0.3)), 0.06, 1.0, 1.0, trim=8.0))
+                if not r["oneway"]:
+                    quads.append(stripe_var(c, n, const(0.0), 0.06, 3.0, 9.0, trim=8.0))
+            quads = [q for q in quads if len(q)]
+            if not quads:
+                continue
+            q = np.concatenate(quads)
+            centres = q.mean(axis=1)
+            # drop markings that lie inside another road of equal or higher rank
+            # (junction boxes, slip roads merging, carriageway splits)
+            my_rank = RANK.get(r["cls"], 0)
+            keep = np.ones(len(q), bool)
+            pi, gi = inner_tree.query(shapely.points(centres), predicate="within")
+            for p_idx, g_idx in zip(pi, gi):
+                j = ranked[g_idx]
+                if j == i or j in r.get("nbrs", ()):
+                    continue
+                if RANK[roads[j]["cls"]] >= my_rank:
+                    keep[p_idx] = False
+            dropped += int((~keep).sum())
+            kept += int(keep.sum())
+            q, centres = q[keep], centres[keep]
+            if not len(q):
+                continue
+            tx = np.floor(centres[:, 0] / TILE).astype(int)
+            ty = np.floor(centres[:, 1] / TILE).astype(int)
+            for k in set(zip(tx.tolist(), ty.tolist())):
+                sel = (tx == k[0]) & (ty == k[1])
+                self.marks_by_tile[k].append(q[sel])
+        print(f"  markings: {kept:,} kept, {dropped:,} dropped inside other roads", flush=True)
 
     def _query(self, tree, geoms, area):
         if tree is None:

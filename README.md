@@ -30,8 +30,8 @@ Rebuilding the map (normally Claude does this):
 | Right mouse + move | look around. The mouse wheel zooms the chase camera |
 | L | speed limiter on/off (90 km/h, like real EU trucks) |
 | R | reset the truck upright |
-| F8 | report a bug (pauses, screenshot + full state saved to `bug_reports/`) |
-| F9 | teleport truck to the state of the newest bug report |
+| B | report a bug (pauses, screenshot + full state saved to `bug_reports/`) |
+| Shift+B | teleport truck to the state of the newest bug report |
 | F1 | show/hide help |
 | Esc | quit |
 
@@ -47,7 +47,7 @@ scripts/vehicle/truck.gd    VehicleBody3D tractor: brakes, steering assist, anti
 scripts/vehicle/drivetrain.gd  530 hp diesel + 12-speed automated gearbox
 scripts/camera/             chase + cab camera
 scripts/ui/hud.gd           speed / gear / rpm readout
-scripts/debug/bug_reporter.gd  F8 bug reports, error capture, F9 replay
+scripts/debug/bug_reporter.gd  B bug reports, error capture, Shift+B replay
 scripts/world/test_world.gd milestone-1 test polder (fallback when there's no map data)
 scripts/map/                map pack reader, background tile builder, streamer + floating origin
 tools/map/                  OSM extractor (pyosmium) + map builder (shapely/pyproj) -> map_data/*.nlmap
@@ -58,10 +58,10 @@ tests/                      headless test drive + screenshot scripts
 
 ## Reporting bugs
 
-Press **F8** whenever something looks or feels wrong. The game pauses. Pick a category, write one or two sentences
+Press **B** whenever something looks or feels wrong. The game pauses. Pick a category, write one or two sentences
 (what happened, what you expected) and press **Ctrl+Enter**. Then just tell Claude "I filed a bug". Claude reads
 the report directly from `bug_reports/` on your PC: screenshot, exact truck state, the last 60 s of
-driving data and any errors. If an error happens in-game, a yellow notice suggests pressing F8.
+driving data and any errors. If an error happens in-game, a yellow notice suggests pressing B.
 
 ## Tests (optional)
 
