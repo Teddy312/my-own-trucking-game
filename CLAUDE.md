@@ -97,6 +97,15 @@ When the user reports a bug:
   > 35 m off, maneuvers, orange route line). Destinations: data/destinations.json (N cycles).
   GDScript gotcha: Packed*Array values are copied out of Arrays/Dictionaries, so append() on
   `dict[k] as PackedInt32Array` changes a copy; use plain Arrays for buckets.
+- Jobs: scripts/jobs/job_manager.gd (offers from data/companies.json x data/cargo.json, distance =
+  straight line x 1.3, pay; states IDLE -> TO_PICKUP -> TO_DELIVERY; T at the beacon (40 m, stopped)
+  spawns the trailer behind the truck / delivers; save user://career.json), scripts/jobs/trailer.gd
+  (VehicleBody3D, 3 axles, BOX/TANK/CONTAINER, brakes with the truck, landing legs when parked).
+  Coupling: Generic6DOFJoint3D at Truck FIFTH_WHEEL (0, 1.22, -1.55), yaw free, pitch/roll limited;
+  Truck.set_fifth_wheel_load() stiffens the rear springs (VehicleBody3D scales spring forces with the
+  body's own mass only). Company spots = nearest primary-or-smaller road to the company point.
+  Test: res://tests/job_test.tscn (whole job with autopilot + delivery). view_shot args `trailer:<cargo>`
+  and `board`. Measure trailer yaw with atan2 of headings, not signed_angle_to (pitch leaks in).
 - Known limits: open North Sea missing (extractor skips natural=coastline), rail bridges are not raised
   (rails follow the AHN ground), no AI traffic yet. AHN only covers the Rotterdam blocks above.
 

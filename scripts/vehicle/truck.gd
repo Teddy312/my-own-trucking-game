@@ -20,6 +20,9 @@ const MAX_LATERAL_ACCEL := 4.0   # m/s², steering assist target
 const ANTI_ROLL_STIFFNESS := 30.0  # x mass -> N·m per rad of body roll
 const ANTI_ROLL_DAMPING := 8.0
 const REVERSE_HOLD_TIME := 0.5   # seconds holding brake at standstill
+const REAR_STIFFNESS := 40.0
+
+signal was_reset
 
 @export var speed_limit_kmh := 90.0
 
@@ -196,6 +199,7 @@ func reset_upright() -> void:
 		linear_velocity = Vector3.ZERO
 		angular_velocity = Vector3.ZERO
 		reset_physics_interpolation()
+		was_reset.emit()
 		return
 	var fwd := global_basis.z
 	fwd.y = 0.0
@@ -206,6 +210,20 @@ func reset_upright() -> void:
 	linear_velocity = Vector3.ZERO
 	angular_velocity = Vector3.ZERO
 	reset_physics_interpolation()
+	was_reset.emit()
+
+
+## Weight of a coupled trailer on the fifth wheel (kg, 0 when solo): the rear springs
+## carry it, so they are stiffened in proportion (VehicleBody3D scales spring forces with
+## the truck's own mass only) and the truck stays level.
+func set_fifth_wheel_load(kg: float) -> void:
+	var rear_static := mass * 0.45
+	var f := (rear_static + kg) / rear_static
+	for w in _rear:
+		w.suspension_stiffness = REAR_STIFFNESS * f
+		w.suspension_max_force = 150000.0 * f
+		w.damping_compression = 2.2 * sqrt(f)
+		w.damping_relaxation = 3.0 * sqrt(f)
 
 
 func _unhandled_input(event: InputEvent) -> void:

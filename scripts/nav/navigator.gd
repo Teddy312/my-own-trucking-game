@@ -42,7 +42,7 @@ func _init(road_graph: RoadGraph, map: MapStreamer) -> void:
 
 
 func _ready() -> void:
-	var f := FileAccess.open("res://data/destinations.json", FileAccess.READ)
+	var f := FileAccess.open("res://data/companies.json", FileAccess.READ)
 	if f:
 		destinations = JSON.parse_string(f.get_as_text())
 	_mat = StandardMaterial3D.new()

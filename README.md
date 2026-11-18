@@ -29,7 +29,9 @@ Rebuilding the map (normally Claude does this):
 | Space | handbrake |
 | C | switch camera (chase / cab) |
 | Right mouse + move | look around. The mouse wheel zooms the chase camera |
-| N | GPS: next destination (cycles through the port destinations, then off) |
+| J | job market (1-5 accept a job, X cancel the current job) |
+| T | load the trailer / deliver it (stop at the beacon) |
+| N | GPS: next company (cycles through the companies, then off) |
 | L | speed limiter on/off (90 km/h, like real EU trucks) |
 | R | reset the truck upright |
 | B | report a bug (pauses, screenshot + full state saved to `bug_reports/`) |

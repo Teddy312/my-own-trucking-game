@@ -1,0 +1,10 @@
+[
+  {"id": "maasvlakte_ct", "name": "Container terminal Maasvlakte", "e": 60951, "n": 441829, "ships": ["containers"], "takes": ["containers", "machinery"]},
+  {"id": "europoort_tanks", "name": "Europoort tank storage", "e": 73897, "n": 435925, "ships": ["fuel", "chemicals"], "takes": ["chemicals", "fuel"]},
+  {"id": "botlek_chem", "name": "Botlek chemical park", "e": 80341, "n": 431780, "ships": ["chemicals", "plastic_pellets"], "takes": ["chemicals", "machinery", "fuel"]},
+  {"id": "pernis", "name": "Pernis refinery", "e": 87973, "n": 432197, "ships": ["fuel", "chemicals"], "takes": ["machinery", "chemicals"]},
+  {"id": "eemhaven", "name": "Eemhaven container depot", "e": 88629, "n": 433933, "ships": ["containers"], "takes": ["containers", "electronics"]},
+  {"id": "waalhaven_dc", "name": "Waalhaven distribution centre", "e": 90501, "n": 432612, "ships": ["food", "electronics", "fruit"], "takes": ["fruit", "food", "containers", "plastic_pellets"]},
+  {"id": "schiedam_wh", "name": "Schiedam warehouse", "e": 89189, "n": 436525, "ships": ["food", "machinery"], "takes": ["food", "electronics", "steel_coils", "fruit"]},
+  {"id": "rdam_oost", "name": "Rotterdam-Oost industrial estate", "e": 99580, "n": 435862, "ships": ["steel_coils", "machinery"], "takes": ["plastic_pellets", "steel_coils", "machinery"]}
+]

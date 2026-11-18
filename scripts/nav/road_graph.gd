@@ -156,8 +156,9 @@ func cost(e: int, length := -1.0) -> float:
 
 ## Nearest point on the network to (x, y) at height h (graph coordinates).
 ## heading (unit 2D, optional) prefers edges and a travel direction that match it.
+## min_cls skips bigger road classes (index in CLASSES, e.g. 4 = primary and smaller).
 ## Returns {} or {edge, dir, ref, along (m from the ref's start), dist, pos}.
-func nearest(x: float, y: float, h := NAN, heading := Vector2.ZERO, radius := 80.0) -> Dictionary:
+func nearest(x: float, y: float, h := NAN, heading := Vector2.ZERO, radius := 80.0, min_cls := 0) -> Dictionary:
 	var best := {}
 	var best_score := INF
 	var cx := floori(x / CELL)
@@ -174,6 +175,8 @@ func nearest(x: float, y: float, h := NAN, heading := Vector2.ZERO, radius := 80
 				if seen.has(e):
 					continue
 				seen[e] = true
+				if e_cls[e] < min_cls:
+					continue
 				var p0 := e_p0[e]
 				var along := 0.0
 				for k in range(1, e_np[e]):

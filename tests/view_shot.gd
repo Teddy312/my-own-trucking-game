@@ -30,12 +30,22 @@ func _ready() -> void:
 	main.truck.global_transform = Transform3D(Basis.looking_at(-dir, Vector3.UP), map.rd_to_local(p0[0], p0[1], p0[2] + 0.7))
 	main.truck.reset_physics_interpolation()
 	map.load_around_now()
+	for a in args:
+		if a.begins_with("trailer:") and main.jobs:
+			# trailer:<cargo key> couples a loaded trailer for the shot
+			var key := a.substr(8)
+			main.jobs.job = {"cargo": key, "tonnes": 20, "colour": main.jobs.cargo[key].colours[0]}
+			main.jobs._spawn_trailer()
+	if "board" in args and main.jobs:
+		main.hud._board.visible = true
+		main.hud._help.visible = false
+		main.hud._refresh_board()
 	if args.size() > 6 and args[6].begins_with("nav:") and main.nav:
 		# show the GPS: route to destination n, HUD visible except the help text
 		main.nav.dest_index = int(args[6].substr(4)) - 2
 		main.nav.next_destination()
 		main.hud._help.visible = false
-	else:
+	elif not "board" in args:
 		main.hud.visible = false
 		for c in main.hud.get_children(): c.visible = false
 	main.cam.orbit_yaw = float(args[3])

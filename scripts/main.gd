@@ -9,6 +9,7 @@ var truck: Truck
 var cam: TruckCamera
 var hud: Hud
 var nav: Navigator
+var jobs: JobManager
 
 
 func _ready() -> void:
@@ -42,6 +43,11 @@ func _ready() -> void:
 			nav.truck = truck
 			add_child(nav)
 			map.origin_shifted.connect(func(_d: Vector3) -> void: nav._update_line())
+			jobs = JobManager.new(roads, map, nav)
+			jobs.truck = truck
+			add_child(jobs)
+			map.origin_shifted.connect(jobs.shift_origin)
+			truck.was_reset.connect(jobs.on_truck_reset)
 
 	cam = TruckCamera.new()
 	cam.name = "Camera"
@@ -54,6 +60,11 @@ func _ready() -> void:
 	hud.camera = cam
 	hud.map = map
 	hud.nav = nav
+	hud.jobs = jobs
+	if jobs:
+		jobs.camera = cam
+		jobs.message.connect(hud.show_message)
+		jobs.changed.connect(hud.on_jobs_changed)
 	add_child(hud)
 	if nav:
 		nav.arrived.connect(hud.show_arrival)
