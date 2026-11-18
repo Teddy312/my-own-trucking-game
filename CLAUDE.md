@@ -38,24 +38,37 @@ When the user reports a bug:
 ## Map pipeline
 - Raw: `F:\My own trucking game\data\netherlands-latest.osm.pbf` (1.4 GB, too big to stage; 400 MB limit).
   The user runs `tools/map/extract_rotterdam.bat` (Blender's Python + pyosmium in data\pylib) which writes
-  `data\rotterdam_a15.ndjson.gz` (~60 MB). Stage that and build here:
-  `python3 tools/map/build_map.py rotterdam_a15.ndjson.gz <out>` (~4 min for 1029 tiles, 145 MB pack).
-- Deliver `<name>.nlmap` + `<name>.json` to the checkout's `map_data\` with device_commit_files (git-ignored).
+  `data\rotterdam_a15.ndjson.gz` (~60 MB). Stage that plus `data\ahn\*.tif` (450 files, stage in batches of 50)
+  and build here (needs scipy, tifffile, shapely 2.2, pyproj):
+  `python3 tools/map/build_map.py rotterdam_a15.ndjson.gz <out> --ahn <ahn dir> [--routes tests/data/routes.json]`
+  (~5 min prep + ~25 min for 1029 tiles; use --jobs 1: each worker copies the ~5 GB builder). `--cache builder.pkl` pickles the prepared builder so
+  tile-only changes rebuild fast (delete it after changing anything before build_tile). `--only tx0,ty0,tx1,ty1`.
+- Deliver `<name>.nlmap` + `<name>.json` to the checkout's `map_data\` with device_commit_files (git-ignored;
+  files over the commit limit go SendUserFile -> fileUuid).
 - Tiles = 1 km RD New (EPSG:28992) grid. Godot pos = (E - origin_e, y, -(N - origin_n)). MapStreamer keeps the
   origin within 1.5 km of the truck (floating origin), loads tiles within 2.3 km on WorkerThreadPool.
-- Heights: land collision y=0, ground render -0.09, landuse ~-0.07..-0.04, roads -0.02..0, markings +0.012,
-  water surface -1.4, quay walls to -1.45, water bed collision -22 (group "water_bed"; below the -14 m tunnels).
-- Elevation: bridge/tunnel ways get a fixed height (_structure_height: ~6 m per layer over roads/rails,
-  10 m over >250 m of water, 3.5 m over 40-250 m, ditch bridges stay flat; tunnels -8, -14 under water).
-  Ramps spread via multi-source Dijkstra over the road vertex graph at 4-8% grades. Elevated/sunken ways are
-  built as ribbons with walls/parapets/deck/pillars/tunnel roof (tile sections 7 LIT + 8 COLL); walls and
-  pillars that would stand inside another road at that height are left out.
-- Real heights (planned): `tools/map/download_ahn.bat` -> `download_ahn.py` fetches AHN 5 m DTM+DSM GeoTIFF
-  blocks (2 km, RD 54000-104000 x 428000-446000) from the PDOK WCS into `F:\My own trucking game\data\ahn\`
-  (dtm_<x>_<y>.tif / dsm_<x>_<y>.tif). Not yet used by build_map.py.
+- Heights are metres NAP from AHN 5 m (`tools/map/terrain.py`; AHN fetched by `download_ahn.bat` ->
+  `download_ahn.py`, 2 km blocks RD 54000-104000 x 428000-446000 into `F:\My own trucking game\data\ahn\`).
+  DTM holes (water, under bridges) are filled from the nearest cell, smoothed (sigma 5 m), cached as
+  terrain_cache.npz. Terrain = 20 m triangle grid; per tile, roads/rails/landuse/land form one non-overlapping
+  cover draped on it (tile format NLT2: FLAT + GROUND count = its collision). Vertex height = AHN, or on
+  at-grade roads the road's own profile g (smoothed AHN along the centreline, ends pinned to the OSM node).
+  Ground mesh uses `LowPoly.ground_material()` (flat normals from screen derivatives).
+- Water: areas > 200,000 m2 at +0.3 NAP, smaller at bank p10 - 0.8 (clamped -7..0.3). Banks/quays (section 3)
+  from bank height down to level - 1.5. Water bed collision at -30 (group "water_bed"); the truck resets
+  after 3 s on the bed or 3 s falling.
+- Elevation: bridges use the DSM deck height along the road (median + smoothing) when >= 50% measured, else
+  max ground + _structure_height (6 m per layer, 10 m over >250 m water, 3.5 m over 40-250 m). Tunnels:
+  ground min - 8, or min(ground, 0) - 14 under water. Ramps spread via multi-source Dijkstra over the road
+  vertex graph (4-8% grades) until they meet the real ground, so real embankments are used as-is.
+  elev = structure or |h - g| > 0.3: built as ribbons (sections 7 LIT + 8 COLL). Deep spans (>= 3.5 m, bridges
+  >= 2 m) get deck slab + pillars over the ground; other ribbon segments cut the ground away and get walls
+  down/up to the AHN ground (+ abutments where they meet a span). Walls/pillars inside another road at that
+  height are left out.
+- tests/data/routes.json points are [E, N, height NAP, height above ground]; `--routes` re-heights them.
 - Bug report heading_deg is a compass bearing (0 = north) since 2026-11-18; older reports used atan2(x, z).
-- Known limits: open North Sea missing (extractor skips natural=coastline), rails are flat (rail bridges
-  not raised), no road graph/AI yet.
+- Known limits: open North Sea missing (extractor skips natural=coastline), rail bridges are not raised
+  (rails follow the AHN ground), no road graph/AI yet. AHN only covers the Rotterdam blocks above.
 
 ## Conventions
 - VehicleBody3D: +Z forward, +X = left/driver side, origin at ground between axles.

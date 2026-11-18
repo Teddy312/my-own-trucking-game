@@ -16,14 +16,19 @@ Coordinates
       z = -(N - ty*1000)       (Godot -Z is north)
       y = up
 
-Tile blob layout (little endian), see scripts/map/tile_loader.gd:
-  "NLT1" u32 section_count, then sections: u32 type, u32 byte_len, payload
-    1 FLAT     u32 nv, f32[nv*3] pos, f32[nv*4] colour (sRGB), u32 ni, u32[ni] idx  (all normals up)
-    2 LAND     u32 nv, f32[nv*2] (x,z), u32 ni, u32[ni] idx      (ground collision, y = 0)
-    3 WALLS    u32 n, f32[n*4] (x0,z0,x1,z1)                       (quay walls, water on the right)
-    4 BUILDING u32 n, f32[n] height, f32[n*4] colour, u32[n+1] point offsets, f32[pts*2] (x,z)
-    5 TREES    u32 n, f32[n*3] (x, z, scale)
-    6 TURBINES u32 n, f32[n*3] (x, z, hub height)
+Heights are metres NAP (Dutch sea level) from AHN (see terrain.py); --ahn points at the
+folder with dtm_*/dsm_* GeoTIFFs from download_ahn.py.
+
+Tile blob layout (little endian), see scripts/map/tile_builder.gd:
+  "NLT2" u32 section_count, then sections: u32 type, u32 byte_len, payload
+    1 FLAT     u32 nv, f32[nv*3] pos, f32[nv*4] colour (sRGB), u32 ni, u32[ni] idx
+               (normals are computed per face by the ground shader)
+    2 GROUND   u32 n: the first n indices of FLAT are the terrain surface = its collision mesh
+    3 WALLS    u32 n, f32[n*8] (x0,z0,y0, x1,z1,y1, bottom, kind)  banks/quays, water on the right;
+               kind 0 = quay (concrete), 1 = earth bank
+    4 BUILDING u32 n, f32[n] top y, f32[n] base y, f32[n*4] colour, u32[n+1] point offsets, f32[pts*2] (x,z)
+    5 TREES    u32 n, f32[n*4] (x, z, y, scale)
+    6 TURBINES u32 n, f32[n*4] (x, z, y, hub height)
     7 LIT      u32 nv, f32[nv*3] pos, f32[nv*3] normal, f32[nv*4] colour   (bridge/tunnel structures)
     8 COLL     u32 nv, f32[nv*3] triangle vertices                         (decks, ramps, walls, pillars)
 """
@@ -170,6 +175,8 @@ ROAD = {
 }
 GROUP_Y = {"path": -0.020, "minor": -0.008, "major": 0.0}
 MARK_Y = 0.012
+GROUND_MARK = 0.03         # markings on at-grade roads sit this far above the terrain surface
+SNAP = 0.01                # metres: precision grid for the ground cover overlay
 GROUND_Y = -0.09
 
 # --- elevation (bridges, tunnels, ramps)
@@ -182,6 +189,8 @@ DEEP_BRIDGE = 3.5          # above this: slab + pillars; below: retaining walls 
 PARAPET = 0.9
 TUNNEL_CLEARANCE = 5.6     # road surface to tunnel roof
 PILLAR_SPACING = 35.0
+WATER_NAP = 0.3            # river/harbour water level (m NAP)
+BIG_WATER = 200_000.0      # m²: larger water areas are at WATER_NAP
 GRADE = {"motorway": 0.04, "trunk": 0.04, "motorway_link": 0.05, "trunk_link": 0.05,
          "primary": 0.05, "secondary": 0.05, "primary_link": 0.06, "secondary_link": 0.06}
 
@@ -304,12 +313,34 @@ def polys_of(g):
 
 
 class MeshBuf:
-    """Indexed flat mesh (normals up) in tile-local game coordinates."""
+    """Indexed mesh in tile-local game coordinates. Vertices are shared between triangles of
+    the same colour (normals are computed per face in the shader). Triangles added before
+    mark_collision() are the walkable ground and double as its collision mesh."""
     def __init__(self):
-        self.pos = []
-        self.col = []
-        self.idx = []
-        self.n = 0
+        self.tris = []         # (k,3,3) E,N,Y arrays
+        self.cols = []         # colour id per chunk
+        self.palette = {}
+        self.coll_tris = 0
+        self.ntris = 0
+
+    @property
+    def n(self):
+        return self.ntris * 3
+
+    def add_tris3(self, t, colour):
+        """t: (k,3,3) triangles as E,N,Y (any winding)."""
+        t = np.asarray(t, np.float64)
+        if not len(t):
+            return
+        a, b, d = t[:, 0], t[:, 1], t[:, 2]
+        cross = (b[:, 0] - a[:, 0]) * (d[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (d[:, 0] - a[:, 0])
+        flip = cross > 0                           # Godot front faces: clockwise seen from above
+        t = t.copy()
+        t[flip, 1], t[flip, 2] = d[flip], b[flip]
+        cid = self.palette.setdefault(tuple(colour), len(self.palette))
+        self.tris.append(t)
+        self.cols.append(np.full(len(t), cid, np.int32))
+        self.ntris += len(t)
 
     def add_polygon(self, poly, e0, n0, y, colour):
         if poly.is_empty or poly.area < 0.05:
@@ -318,32 +349,49 @@ class MeshBuf:
             tris = shapely.constrained_delaunay_triangles(poly)
         except shapely.errors.GEOSException:
             return
-        for tri in tris.geoms:
-            c = np.asarray(tri.exterior.coords)[:3]
-            self._tri(c, e0, n0, y, colour)
-
-    def _tri(self, c, e0, n0, y, colour):
-        # c: 3x2 (E,N) or 3x3 (E,N,dy). Godot front faces are clockwise seen from above (+Y).
-        a, b, d = c[0], c[1], c[2]
-        cross = (b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0])
-        pts = (a, b, d) if cross < 0 else (a, d, b)   # CW in E/N == CW seen from above
-        for p in pts:
-            self.pos.extend((p[0] - e0, y + (p[2] if len(p) > 2 else 0.0), -(p[1] - n0)))
-            self.col.extend(colour)
-            self.idx.append(self.n)
-            self.n += 1
+        c = tri_coords(shapely.get_parts(tris))
+        if len(c):
+            self.add_tris3(np.concatenate([c, np.full((len(c), 3, 1), y)], axis=2), colour)
 
     def add_quads(self, quads, e0, n0, y, colour):
         """quads: array (k, 4, 2|3) of E/N(/height) corners in order."""
-        for q in quads:
-            self._tri(q[[0, 1, 2]], e0, n0, y, colour)
-            self._tri(q[[0, 2, 3]], e0, n0, y, colour)
+        q = np.asarray(quads, np.float64)
+        if not len(q):
+            return
+        if q.shape[2] == 2:
+            q = np.concatenate([q, np.zeros(q.shape[:2] + (1,))], axis=2)
+        q = q.copy()
+        q[:, :, 2] += y
+        self.add_tris3(np.concatenate([q[:, [0, 1, 2]], q[:, [0, 2, 3]]]), colour)
 
-    def pack(self):
-        nv = self.n
-        return (struct.pack("<I", nv) + np.asarray(self.pos, np.float32).tobytes()
-                + np.asarray(self.col, np.float32).tobytes()
-                + struct.pack("<I", len(self.idx)) + np.asarray(self.idx, np.uint32).tobytes())
+    def mark_collision(self):
+        self.coll_tris = self.ntris
+
+    def pack(self, e0, n0):
+        if not self.tris:
+            return struct.pack("<I", 0) + struct.pack("<I", 0), 0
+        t = np.concatenate(self.tris).reshape(-1, 3)
+        cid = np.repeat(np.concatenate(self.cols), 3)
+        g = np.column_stack([t[:, 0] - e0, t[:, 2], -(t[:, 1] - n0)])
+        key = np.column_stack([np.round(g * 500).astype(np.int64), cid])
+        _, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True)
+        pos = g[first].astype(np.float32)
+        pal = np.array(sorted(self.palette, key=self.palette.get), np.float32)
+        col = pal[cid[first]]
+        idx = inv.astype(np.uint32).ravel()
+        return (struct.pack("<I", len(pos)) + pos.tobytes() + col.tobytes()
+                + struct.pack("<I", len(idx)) + idx.tobytes()), self.coll_tris * 3
+
+
+def tri_coords(tris):
+    """(k,3,2) corner coordinates of an array of shapely triangles."""
+    if not len(tris):
+        return np.zeros((0, 3, 2))
+    c = shapely.get_coordinates(tris)
+    if len(c) != len(tris) * 4:          # not all plain triangles: do it the slow way
+        out = [np.asarray(x.exterior.coords)[:3] for x in tris if len(x.exterior.coords) == 4]
+        return np.asarray(out) if out else np.zeros((0, 3, 2))
+    return c.reshape(-1, 4, 2)[:, :3]
 
 
 class LitBuf:
@@ -628,16 +676,20 @@ def _load_way(R, o, t):
 
 # ---------------------------------------------------------------- build
 class Builder:
-    def __init__(self, R):
+    def __init__(self, R, terrain):
         self.R = R
+        self.T = terrain
         print("Indexing + buffering geometry...", flush=True)
         t0 = time.time()
         self.water_geoms = R.water + [l.buffer(w / 2, quad_segs=2, cap_style="flat") for l, w in R.waterlines]
         self.water_tree = shapely.STRtree(self.water_geoms)
+        self._water_levels()
         self._link_roads()
+        self._ground_profiles()
         self._compute_heights()
         self.road_polys = [self._road_polygon(r) for r in R.roads]
         self.road_tree = shapely.STRtree(self.road_polys)
+        self.road_lines = np.array([LineString(r["c"]) if len(r["c"]) >= 2 else r["line"] for r in R.roads])
         self.rail_polys = [l.buffer(1.7, quad_segs=1, cap_style="flat") for l in R.rails]
         self.rail_tree = shapely.STRtree(self.rail_polys) if self.rail_polys else None
         self.extra_tree = shapely.STRtree(R.land_extra) if R.land_extra else None
@@ -656,8 +708,58 @@ class Builder:
         self.marks_by_tile = defaultdict(list)
         self._build_markings()
         self.elev_by_tile = defaultdict(lambda: {"flat": [], "lit": [], "coll": []})
+        self.cut_by_tile = defaultdict(list)     # ground cut away under ramps/troughs
         self._build_elevated()
         print(f"  done ({time.time() - t0:.0f}s)", flush=True)
+
+    # ---- terrain -------------------------------------------------------------------
+    def _water_levels(self):
+        """Water surface height per water polygon: rivers/harbours near NAP (tidal, ~0.3 m),
+        small water (ditches, polder lakes) somewhat below its banks."""
+        t0 = time.time()
+        geoms = np.array(self.water_geoms, dtype=object)
+        area = shapely.area(geoms)
+        bnd = shapely.segmentize(shapely.boundary(geoms), 10.0)
+        pts, gi = shapely.get_coordinates(bnd, return_index=True)
+        hb = self.T.raster(pts[:, 0], pts[:, 1])
+        order = np.argsort(gi, kind="stable")
+        gi, hb = gi[order], hb[order]
+        starts = np.searchsorted(gi, np.arange(len(geoms)))
+        ends = np.searchsorted(gi, np.arange(len(geoms)), side="right")
+        lv = np.full(len(geoms), WATER_NAP)
+        for k in range(len(geoms)):
+            if area[k] > BIG_WATER or ends[k] == starts[k]:
+                continue
+            lv[k] = float(np.clip(np.percentile(hb[starts[k]:ends[k]], 10) - 0.8, -7.0, WATER_NAP))
+        self.water_level = lv
+        self.water_area = area
+        print(f"  water levels: {len(geoms):,} water areas, {(area > BIG_WATER).sum()} big "
+              f"({time.time() - t0:.0f}s)", flush=True)
+
+    def _ground_profiles(self):
+        """g: smoothed AHN ground height along each road's (smoothed) centreline. The ends are
+        pinned to the ground at the OSM node so connected roads meet at the same height."""
+        from scipy.ndimage import gaussian_filter1d
+        t0 = time.time()
+        for r in self.R.roads:
+            c = r["c"]
+            if len(c) < 2:
+                r["g"] = self.T.raster(c[:, 0], c[:, 1]) if len(c) else np.zeros(0)
+                continue
+            s = r["s"]
+            total = s[-1]
+            raw = self.T.raster(c[:, 0], c[:, 1])
+            if total > 8.0:
+                u = np.linspace(0.0, total, max(3, int(total / 2.0) + 1))
+                g = np.interp(s, u, gaussian_filter1d(np.interp(u, s, raw), 7.0 / (u[1] - u[0]), mode="nearest"))
+            else:
+                g = raw.copy()
+            a, b = r["line"].coords[0], r["line"].coords[-1]
+            p0, p1 = self.T.raster(np.array([a[0], b[0]]), np.array([a[1], b[1]]))
+            L = min(30.0, total * 0.5)
+            g += (p0 - g[0]) * smoothstep(1.0 - s / L) + (p1 - g[-1]) * smoothstep(1.0 - (total - s) / L)
+            r["g"] = g
+        print(f"  road ground profiles ({time.time() - t0:.0f}s)", flush=True)
 
     # ---- road chains + lane profiles ------------------------------------------
     def _link_roads(self):
@@ -860,28 +962,42 @@ class Builder:
         return shapely.make_valid(Polygon(np.vstack([left, right[::-1]])))
 
     def _fit_buildings_under_bridges(self):
-        """Buildings mapped under a viaduct are cut to fit below the deck (or dropped)."""
+        """Buildings stand on the terrain (base below the lowest corner). Buildings mapped
+        under a viaduct are cut to fit below the deck (or dropped).
+        R.buildings becomes (polygon, top y, colour, base y)."""
         roads = self.R.roads
-        kept, cut, dropped = [], 0, 0
-        polys = [b[0] for b in self.R.buildings]
+        polys = np.array([b[0] for b in self.R.buildings], dtype=object)
+        if not len(polys):
+            return
+        pts, gi = shapely.get_coordinates(shapely.get_exterior_ring(polys), return_index=True)
+        hg = self.T.raster(pts[:, 0], pts[:, 1])
+        n = len(polys)
+        cnt = np.bincount(gi, minlength=n)
+        mean = np.bincount(gi, weights=hg, minlength=n) / np.maximum(cnt, 1)
+        mn = np.full(n, np.inf)
+        np.minimum.at(mn, gi, hg)
+        mn[~np.isfinite(mn)] = 0.0
         hits = defaultdict(list)
         bi, ri = self.road_tree.query(polys, predicate="intersects")
         for b_idx, r_idx in zip(bi, ri):
-            if roads[r_idx]["elev"] and roads[r_idx]["h"].max() > 2.0:
+            if roads[r_idx]["elev"] and len(roads[r_idx]["rel"]) and roads[r_idx]["rel"].max() > 2.0:
                 hits[b_idx].append(r_idx)
+        kept, cut, dropped = [], 0, 0
         for k, (poly, h, col) in enumerate(self.R.buildings):
+            base = float(mn[k]) - 0.3
+            top = float(mean[k]) + h
             if k in hits:
                 c = poly.centroid
-                deck = min(float(np.interp(LineString(roads[j]["c"]).project(c), roads[j]["s"], roads[j]["h"]))
+                deck = min(float(np.interp(self.road_lines[j].project(c), roads[j]["s"], roads[j]["h"]))
                            for j in hits[k])
                 limit = deck - DECK_THICKNESS - 0.4
-                if deck > 2.0 and h > limit:
-                    if limit < 2.5:
+                if top > limit:
+                    if limit - mean[k] < 2.5:
                         dropped += 1
                         continue
-                    h = limit
+                    top = limit
                     cut += 1
-            kept.append((poly, h, col))
+            kept.append((poly, top, col, base))
         self.R.buildings = kept
         print(f"  buildings under bridges: {cut} lowered, {dropped} removed", flush=True)
 
@@ -924,18 +1040,51 @@ class Builder:
             return -14.0
         return -8.0 if (crosses_above or line.length > 60) else 0.0
 
+    def _deck_profile(self, i, r, over_tree, over_geoms, over_layer):
+        """Bridge deck height along the road from the AHN surface model (DSM), or None.
+        Samples under a bridge on a higher layer are ignored (the DSM only sees the top deck)."""
+        c, g = r["c"], r["g"]
+        if len(c) < 3:
+            return None
+        d = self.T.dsm_at(c[:, 0], c[:, 1])
+        ok = np.isfinite(d) & (d > g - 2.0) & (d < g + 45.0)
+        my_layer = eff_layer(r["tags"])
+        pi, gi = over_tree.query(shapely.points(c), predicate="within")
+        for p_idx, j in zip(pi, gi):
+            if over_geoms[j] != i and over_layer[j] > my_layer:
+                ok[p_idx] = False
+        if ok.sum() < 3 or ok.mean() < 0.5:
+            return None
+        from scipy.ndimage import median_filter, gaussian_filter1d
+        s = r["s"]
+        prof = np.interp(s, s[ok], d[ok])
+        u = np.linspace(0.0, s[-1], max(3, int(s[-1] / 2.0) + 1))
+        pu = median_filter(np.interp(u, s, prof), size=max(3, int(36.0 / (u[1] - u[0])) | 1), mode="nearest")
+        pu = gaussian_filter1d(pu, 6.0 / (u[1] - u[0]), mode="nearest")
+        return np.interp(s, u, pu)
+
     def _compute_heights(self):
-        """Fixed heights on bridges/tunnels, then ramps spread along the connected
-        road graph at a class-dependent gradient (multi-source Dijkstra)."""
+        """Absolute road heights (m NAP). At-grade roads follow the AHN ground profile g.
+        Bridges get their deck from the DSM (or a heuristic clearance), tunnels a fixed depth;
+        ramps spread from them along the road graph at a class-dependent gradient until they
+        meet the real ground (multi-source Dijkstra), so real embankments are used as-is."""
         import heapq
         t0 = time.time()
         roads = self.R.roads
         vid = {}
+        vxy = []
         adj = defaultdict(list)
         way_vids, way_s = [], []
         for r in roads:
             co = np.asarray(r["line"].coords)
-            ids = [vid.setdefault((round(p[0], 2), round(p[1], 2)), len(vid)) for p in co]
+            ids = []
+            for p in co:
+                k = (round(p[0], 2), round(p[1], 2))
+                v = vid.get(k)
+                if v is None:
+                    v = vid[k] = len(vxy)
+                    vxy.append(k)
+                ids.append(v)
             sd = cumdist(co)
             way_vids.append(ids)
             way_s.append(sd)
@@ -943,12 +1092,39 @@ class Builder:
             for a_, b_, L in zip(ids[:-1], ids[1:], np.diff(sd)):
                 adj[a_].append((b_, L * g))
                 adj[b_].append((a_, L * g))
+        vxy = np.asarray(vxy)
+        G = self.T.raster(vxy[:, 0], vxy[:, 1])
         line_tree = shapely.STRtree([r["line"] for r in roads])
         rail_tree = shapely.STRtree(self.R.rails) if self.R.rails else None
         H = [self._structure_height(i, r, line_tree, rail_tree) for i, r in enumerate(roads)]
 
-        # connected structure pieces share one height (max for bridges, min for tunnels)
+        def to_c(i, vals):
+            """Values at a way's OSM vertices -> its densified centreline."""
+            r = roads[i]
+            if len(r["c"]) < 2:
+                return np.full(len(r["c"]), vals[0] if len(vals) else 0.0)
+            f = r["s"] / max(r["s"][-1], 1e-6) * way_s[i][-1]
+            return np.interp(f, way_s[i], vals)
+
+        def at_osm(i, prof):
+            r = roads[i]
+            f = r["s"] / max(r["s"][-1], 1e-6) * way_s[i][-1]
+            return np.interp(way_s[i], f, prof)
+
+        # bridges: DSM deck where measured
+        deck = {}
+        over_ids = [i for i, h in enumerate(H) if h > 0]
+        over_tree = shapely.STRtree([roads[i]["line"].buffer(roads[i]["width"] / 2 + 2.5, quad_segs=2)
+                                     for i in over_ids])
+        over_layer = [eff_layer(roads[i]["tags"]) for i in over_ids]
+        for i, r in enumerate(roads):
+            if H[i] > 0:
+                p = self._deck_profile(i, r, over_tree, over_ids, over_layer)
+                if p is not None:
+                    deck[i] = p
+        # the rest: connected structure pieces share one heuristic height
         parent = list(range(len(roads)))
+
         def find(x):
             while parent[x] != x:
                 parent[x] = parent[parent[x]]
@@ -956,7 +1132,7 @@ class Builder:
             return x
         by_vertex = defaultdict(list)
         for i, h in enumerate(H):
-            if h:
+            if h and i not in deck:
                 for v in (way_vids[i][0], way_vids[i][-1]):
                     by_vertex[v].append(i)
         for ws in by_vertex.values():
@@ -965,61 +1141,87 @@ class Builder:
                     parent[find(a_)] = find(ws[0])
         group = defaultdict(list)
         for i, h in enumerate(H):
-            if h:
+            if h and i not in deck:
                 group[find(i)].append(i)
+        absval = {}
         for members in group.values():
-            hs = [H[m] for m in members]
-            v = max(hs) if hs[0] > 0 else min(hs)
+            gs = np.concatenate([G[way_vids[m]] for m in members])
+            if H[members[0]] > 0:
+                v = float(gs.max()) + max(H[m] for m in members)
+            else:
+                v = min((min(float(gs.min()), 0.0) if H[m] <= -14 else float(gs.min())) + H[m] for m in members)
             for m in members:
-                H[m] = v
+                absval[m] = v
 
-        fixed = {}
+        fixed_up, fixed_dn = {}, {}
         for i, h in enumerate(H):
-            if h:
+            if h > 0:
+                vals = at_osm(i, deck[i]) if i in deck else np.full(len(way_vids[i]), absval[i])
+                for v, x in zip(way_vids[i], vals):
+                    fixed_up[v] = max(fixed_up.get(v, -1e9), float(x))
+            elif h < 0:
                 for v in way_vids[i]:
-                    if abs(h) > abs(fixed.get(v, 0.0)):
-                        fixed[v] = h
+                    fixed_dn[v] = min(fixed_dn.get(v, 1e9), absval[i])
 
-        def propagate(sign):
-            best = defaultdict(float)
+        def propagate(fixed, sign):
+            # sign +1: ramps down from decks; -1: ramps up from tunnels
+            best = {}
             heap = []
             for v, h in fixed.items():
-                if h * sign > 0 and abs(h) > best[v]:
-                    best[v] = abs(h)
-                    heap.append((-abs(h), v))
+                best[v] = h
+                heap.append((-sign * h, v))
             heapq.heapify(heap)
             while heap:
-                nv_, v = heapq.heappop(heap)
-                val = -nv_
-                if val < best[v]:
+                key, v = heapq.heappop(heap)
+                val = -sign * key
+                if val != best.get(v):
                     continue
                 for u, w in adj[v]:
-                    nval = val - w
-                    if nval > 0.02 and nval > best[u]:
-                        best[u] = nval
-                        heapq.heappush(heap, (-nval, u))
+                    nval = val - sign * w
+                    if sign * (nval - G[u]) <= 0.05:
+                        continue                       # reached the real ground
+                    if u in best and sign * (best[u] - nval) >= 0:
+                        continue
+                    best[u] = nval
+                    heapq.heappush(heap, (-sign * nval, u))
             return best
 
-        up, dn = propagate(1), propagate(-1)
+        up, dn = propagate(fixed_up, 1), propagate(fixed_dn, -1)
         elevated = 0
         for i, r in enumerate(roads):
             ids = way_vids[i]
-            hv = np.array([fixed[v] if v in fixed else (up[v] if up.get(v, 0) >= dn.get(v, 0) else -dn.get(v, 0))
-                           for v in ids])
+            hv = np.empty(len(ids))
+            for k, v in enumerate(ids):
+                if v in fixed_up:
+                    hv[k] = fixed_up[v]
+                elif v in fixed_dn:
+                    hv[k] = fixed_dn[v]
+                elif v in dn:
+                    hv[k] = dn[v]
+                elif v in up:
+                    hv[k] = up[v]
+                else:
+                    hv[k] = G[v]
             r["H"] = H[i]
-            if len(r["c"]) >= 2:
-                r["h"] = np.interp(r["s"], way_s[i], hv)
+            if i in deck:
+                r["h"] = deck[i]
+            elif H[i] != 0:
+                r["h"] = to_c(i, hv)
             else:
-                r["h"] = np.zeros(len(r["c"]))
-            r["elev"] = bool(len(r["h"]) and np.abs(r["h"]).max() > 0.05)
+                r["h"] = r["g"] + to_c(i, hv - G[ids])
+            rel = r["h"] - r["g"] if len(r["h"]) else np.zeros(0)
+            r["rel"] = rel
+            r["elev"] = bool(len(rel) and (H[i] != 0 or rel.max() > 0.3 or rel.min() < -0.3))
             elevated += r["elev"]
         nb = sum(1 for h in H if h > 0)
         nt = sum(1 for h in H if h < 0)
-        print(f"  heights: {nb} bridge ways, {nt} tunnel ways, {elevated} elevated/sunken ways ({time.time() - t0:.0f}s)", flush=True)
+        print(f"  heights: {nb} bridge ways ({len(deck)} with measured deck), {nt} tunnel ways, "
+              f"{elevated} elevated/sunken ways ({time.time() - t0:.0f}s)", flush=True)
 
     # ---- 3D structures --------------------------------------------------------------
     def _build_elevated(self):
         roads = self.R.roads
+        T = self.T
         ends = defaultdict(list)
         for i, r in enumerate(roads):
             if len(r["c"]) >= 2:
@@ -1036,12 +1238,18 @@ class Builder:
             if not r["elev"] or len(r["c"]) < 2:
                 continue
             left, right, z = self._edges(r)
+            gl = T.raster(left[:, 0], left[:, 1])
+            gr = T.raster(right[:, 0], right[:, 1])
+            cen = (left + right) / 2
+            gc = T.raster(cen[:, 0], cen[:, 1])
             colour = ROAD[r["cls"]][3]
             yoff = self._yoff(r)
             is_tunnel = r["H"] < 0
+            is_bridge = r["H"] > 0
             dist = 0.0
             next_pillar = PILLAR_SPACING * 0.5
             width = float(np.hypot(*(left[len(left) // 2] - right[len(right) // 2])))
+            prev_deep = None
             for k in range(len(left) - 1):
                 L0, L1, R0, R1 = left[k], left[k + 1], right[k], right[k + 1]
                 z0, z1 = z[k], z[k + 1]
@@ -1059,41 +1267,73 @@ class Builder:
                 bin_["flat"].append((surf, colour))
                 bin_["coll"].append(np.array([[*L0, z0], [*L1, z1], [*R1, z1]]))
                 bin_["coll"].append(np.array([[*L0, z0], [*R1, z1], [*R0, z0]]))
-                hh = (z0 + z1) / 2
-                if hh > 0.3:
-                    deep = hh >= DEEP_BRIDGE
-                    b0 = z0 - DECK_THICKNESS if deep else GROUND_Y
-                    b1 = z1 - DECK_THICKNESS if deep else GROUND_Y
+                rel = (z0 + z1) / 2 - (gc[k] + gc[k + 1]) / 2
+                deep = (not is_tunnel) and (rel >= DEEP_BRIDGE or (is_bridge and rel >= 2.0))
+                if not deep and not is_tunnel:
+                    # solid ramp / trough: the ground is cut away below it, walls close the sides
+                    self.cut_by_tile[tile].append(Polygon([L0, L1, R1, R0]))
+                if prev_deep is not None and deep != prev_deep and not is_tunnel:
+                    # abutment where an open span meets a solid ramp
+                    zt = z0
+                    bot = min(gl[k], gr[k]) - 0.3
+                    face = u if deep else -u           # faces the open span
+                    ab = np.array([[*L0, zt], [*R0, zt], [*R0, bot], [*L0, bot]])
+                    bin_["lit"].append((ab, (face[0], 0.0, face[1]), C_CONCRETE))
+                    bin_["coll"].extend([ab[[0, 1, 2]], ab[[0, 2, 3]]])
+                prev_deep = deep
+                if deep:
+                    b0, b1 = z0 - DECK_THICKNESS, z1 - DECK_THICKNESS
                     t0_, t1_ = z0 + PARAPET, z1 + PARAPET
                     for side, P0, P1, out in ((1, L0, L1, nl), (-1, R0, R1, -nl)):
                         outer = np.array([[*P0, t0_], [*P1, t1_], [*P1, b1], [*P0, b0]])
                         inner = np.array([[*P0, z0], [*P1, z1], [*P1, t1_], [*P0, t0_]])
                         self._cands.append((i, (P0 + P1) / 2, min(b0, b1), max(t0_, t1_), bin_,
-                                            [(outer, (out[0], 0.0, out[1]), C_CONCRETE if not deep else C_PARAPET),
+                                            [(outer, (out[0], 0.0, out[1]), C_PARAPET),
                                              (inner, (-out[0], 0.0, -out[1]), C_PARAPET)],
                                             [inner[[0, 1, 2]], inner[[0, 2, 3]]]))
-                    if deep:
-                        under = np.array([[*L0, b0], [*L1, b1], [*R1, b1], [*R0, b0]])
-                        bin_["lit"].append((under, (0.0, -1.0, 0.0), C_CONCRETE_DARK))
-                        while next_pillar < dist + seglen:
-                            t = (next_pillar - dist) / seglen
-                            pc = cm0 + d * t
-                            ztop = z0 + (z1 - z0) * t - DECK_THICKNESS
-                            offs = [0.0] if width < 14 else [-width * 0.3, width * 0.3]
-                            for o in offs:
-                                self._pillar(i, bin_, pc + nl * o, u, nl, ztop)
-                            next_pillar += PILLAR_SPACING
-                elif hh < -0.3:
-                    top0 = min(0.0, z0 + TUNNEL_CLEARANCE) if is_tunnel else GROUND_Y
-                    top1 = min(0.0, z1 + TUNNEL_CLEARANCE) if is_tunnel else GROUND_Y
-                    for P0, P1, inward in ((L0, L1, -nl), (R0, R1, nl)):
+                    under = np.array([[*L0, b0], [*L1, b1], [*R1, b1], [*R0, b0]])
+                    bin_["lit"].append((under, (0.0, -1.0, 0.0), C_CONCRETE_DARK))
+                    while next_pillar < dist + seglen:
+                        t = (next_pillar - dist) / seglen
+                        pc = cm0 + d * t
+                        ztop = z0 + (z1 - z0) * t - DECK_THICKNESS
+                        base = min(float(T.raster(pc[0:1], pc[1:2])[0]), WATER_NAP) - 3.0
+                        offs = [0.0] if width < 14 else [-width * 0.3, width * 0.3]
+                        for o in offs:
+                            self._pillar(i, bin_, pc + nl * o, u, nl, ztop, base)
+                        next_pillar += PILLAR_SPACING
+                elif is_tunnel:
+                    for P0, P1, inward, ga in ((L0, L1, -nl, gl), (R0, R1, nl, gr)):
+                        top0 = min(z0 + TUNNEL_CLEARANCE, ga[k] - 0.1)
+                        top1 = min(z1 + TUNNEL_CLEARANCE, ga[k + 1] - 0.1)
                         wall = np.array([[*P0, z0 - 0.05], [*P1, z1 - 0.05], [*P1, top1], [*P0, top0]])
                         self._cands.append((i, (P0 + P1) / 2, min(z0, z1), max(top0, top1), bin_,
                                             [(wall, (inward[0], 0.0, inward[1]), C_TUNNEL)],
                                             [wall[[0, 1, 2]], wall[[0, 2, 3]]]))
-                    if is_tunnel:
-                        roof = np.array([[*L0, top0], [*L1, top1], [*R1, top1], [*R0, top0]])
-                        bin_["lit"].append((roof, (0.0, -1.0, 0.0), C_CONCRETE_DARK))
+                    r0 = min(z0 + TUNNEL_CLEARANCE, gc[k] - 0.1)
+                    r1 = min(z1 + TUNNEL_CLEARANCE, gc[k + 1] - 0.1)
+                    roof = np.array([[*L0, r0], [*L1, r1], [*R1, r1], [*R0, r0]])
+                    bin_["lit"].append((roof, (0.0, -1.0, 0.0), C_CONCRETE_DARK))
+                else:
+                    for P0, P1, out, ga in ((L0, L1, nl, gl), (R0, R1, -nl, gr)):
+                        d0, d1 = z0 - ga[k], z1 - ga[k + 1]
+                        if max(abs(d0), abs(d1)) < 0.08:
+                            continue
+                        p0 = PARAPET * float(smoothstep((d0 - 0.5) / 0.8))
+                        p1 = PARAPET * float(smoothstep((d1 - 0.5) / 0.8))
+                        top0, top1 = max(z0 + p0, ga[k]), max(z1 + p1, ga[k + 1])
+                        bot0, bot1 = min(z0, ga[k]) - 0.3, min(z1, ga[k + 1]) - 0.3
+                        wall = np.array([[*P0, top0], [*P1, top1], [*P1, bot1], [*P0, bot0]])
+                        lit = []
+                        if d0 > 0.08 or d1 > 0.08:
+                            lit.append((wall, (out[0], 0.0, out[1]), C_CONCRETE))
+                        if d0 < -0.08 or d1 < -0.08:
+                            lit.append((wall, (-out[0], 0.0, -out[1]), C_TUNNEL))
+                        if p0 > 0.05 or p1 > 0.05:
+                            inner = np.array([[*P0, z0], [*P1, z1], [*P1, z1 + p1], [*P0, z0 + p0]])
+                            lit.append((inner, (-out[0], 0.0, -out[1]), C_PARAPET))
+                        self._cands.append((i, (P0 + P1) / 2, min(bot0, bot1), max(top0, top1), bin_,
+                                            lit, [wall[[0, 1, 2]], wall[[0, 2, 3]]]))
                 dist += seglen
             if is_tunnel:
                 for at_end in (False, True):
@@ -1103,8 +1343,9 @@ class Builder:
                     kk = k - 1 if at_end else 1
                     dvec = ((left[k] + right[k]) - (left[kk] + right[kk])) / 2
                     dvec = dvec / max(np.hypot(*dvec), 1e-6)
-                    roof = min(0.0, z[k] + TUNNEL_CLEARANCE)
-                    portal = np.array([[*left[k], roof], [*right[k], roof], [*right[k], 0.3], [*left[k], 0.3]])
+                    roof = min(z[k] + TUNNEL_CLEARANCE, gc[k] - 0.1)
+                    top = max(gl[k], gr[k]) + 0.4
+                    portal = np.array([[*left[k], roof], [*right[k], roof], [*right[k], top], [*left[k], top]])
                     self.elev_by_tile[tile_of(*left[k])]["lit"].append((portal, (dvec[0], 0.0, dvec[1]), C_CONCRETE))
         # phase 2: leave out walls/pillars that would stand inside another road at that height
         # (stacked interchanges, merges on viaducts, roads passing under low ramps)
@@ -1117,7 +1358,7 @@ class Builder:
                 if j == i or j == roads[i]["pred"] or j == roads[i]["succ"]:
                     continue                          # straight-on continuation: same road
                 o = roads[j]
-                oh = float(np.interp(LineString(o["c"]).project(shapely.Point(mid)), o["s"], o["h"])) if o["elev"] else 0.0
+                oh = float(np.interp(self.road_lines[j].project(shapely.Point(mid)), o["s"], o["h"]))
                 if zlo - 4.2 < oh < zhi - 0.1:        # a 4 m tall truck on that road would hit it
                     blocked.add(p_idx)
         for k, (i, mid, zlo, zhi, bin_, lit, coll) in enumerate(self._cands):
@@ -1129,9 +1370,8 @@ class Builder:
               f"{len(self._cands):,} walls/pillars left out where roads cross", flush=True)
         self._cands = []
 
-    def _pillar(self, i, bin_, pc, u, nl, ztop):
+    def _pillar(self, i, bin_, pc, u, nl, ztop, base):
         hw = 0.7
-        base = -1.45
         corners = [pc + u * hw + nl * hw, pc - u * hw + nl * hw, pc - u * hw - nl * hw, pc + u * hw - nl * hw]
         lit, coll = [], []
         for a_, b_ in zip(corners, corners[1:] + corners[:1]):
@@ -1156,7 +1396,7 @@ class Builder:
             c, n, h = r["c"], r["n"], r["half"]
             if "fade" in r:
                 h = h * r["fade"]
-            z = r["h"] + (self._yoff(r) if r["elev"] else 0.0)
+            z = r["h"] + (self._yoff(r) if r["elev"] else GROUND_MARK)
             quads = []
             if r["oneway"] and r["cls"] in RANK:
                 lane_w = ROAD[r["cls"]][1]
@@ -1181,7 +1421,7 @@ class Builder:
                 continue
             q = np.concatenate(quads)
             centres = q[:, :, :2].mean(axis=1)
-            zc = q[:, :, 2].mean(axis=1) - (self._yoff(r) if r["elev"] else 0.0)
+            zc = q[:, :, 2].mean(axis=1) - (self._yoff(r) if r["elev"] else GROUND_MARK)
             # drop markings that lie inside another road of equal or higher rank
             # (junction boxes, slip roads merging, carriageway splits)
             my_rank = RANK.get(r["cls"], 0)
@@ -1194,7 +1434,7 @@ class Builder:
                 if RANK[roads[j]["cls"]] >= my_rank:
                     o = roads[j]
                     if r["elev"] or o["elev"]:          # different levels: flyover, not a junction
-                        oh = float(np.interp(LineString(o["c"]).project(shapely.Point(centres[p_idx])), o["s"], o["h"]))
+                        oh = float(np.interp(self.road_lines[j].project(shapely.Point(centres[p_idx])), o["s"], o["h"]))
                         if abs(oh - zc[p_idx]) > 1.5:
                             continue
                     keep[p_idx] = False
@@ -1215,77 +1455,188 @@ class Builder:
             return []
         return [geoms[i] for i in tree.query(area, predicate="intersects")]
 
+    def _drape(self, g, grid):
+        """Cut geometry g along the terrain grid triangles -> (k,3,2) triangles."""
+        tris, tree = grid
+        ps = [p for p in polys_of(g) if p.area > 0.01]
+        if not ps:
+            return np.zeros((0, 3, 2))
+        g = MultiPolygon(ps) if len(ps) > 1 else ps[0]
+        idx = tree.query(g, predicate="intersects")
+        if not len(idx):
+            return np.zeros((0, 3, 2))
+        cand = tris[idx]
+        shapely.prepare(g)
+        full = shapely.contains(g, cand)
+        out = [tri_coords(cand[full])]
+        part = cand[~full]
+        if len(part):
+            inter = shapely.intersection(part, g, grid_size=SNAP)
+            parts = shapely.get_parts(shapely.get_parts(inter))
+            keep = (shapely.get_type_id(parts) == 3) & (shapely.area(parts) > 1e-3)
+            polys = parts[keep]
+            if len(polys):
+                try:
+                    cdt = shapely.constrained_delaunay_triangles(polys)
+                except shapely.errors.GEOSException:
+                    cdt = np.array([shapely.constrained_delaunay_triangles(shapely.make_valid(p)) for p in polys])
+                out.append(tri_coords(shapely.get_parts(cdt)))
+        return np.concatenate(out)
+
+    def _heights(self, pts, ground_idx, road_u):
+        """Terrain surface height at points: the AHN ground, or the road surface on roads."""
+        h = self.T.raster(pts[:, 0], pts[:, 1])
+        if not len(ground_idx) or road_u is None or road_u.is_empty or not len(pts):
+            return h
+        pp = shapely.points(pts)
+        shapely.prepare(road_u)
+        m = np.nonzero(shapely.dwithin(road_u, pp, 0.05))[0]
+        if not len(m):
+            return h
+        lines = self.road_lines[ground_idx]
+        tree = shapely.STRtree(lines)
+        qi, ti = tree.query_nearest(pp[m], all_matches=False)
+        sel = m[qi]
+        s = shapely.line_locate_point(lines[ti], pp[sel])
+        for j in np.unique(ti):
+            r = self.R.roads[ground_idx[j]]
+            mm = ti == j
+            if len(r["s"]) >= 2:
+                h[sel[mm]] = np.interp(s[mm], r["s"], r["h"])
+        return h
+
     def build_tile(self, tx, ty):
         e0, n0 = tx * TILE, ty * TILE
         tb = box(e0, n0, e0 + TILE, n0 + TILE)
         rng = np.random.default_rng(tx * 100003 + ty)
+        roads = self.R.roads
+        grid = self.T.grid_triangles(e0, n0, TILE)
+        grid = (np.asarray(grid[0]), grid[1])
 
-        water = [g.intersection(tb) for g in self._query(self.water_tree, self.water_geoms, tb)]
-        water_u = unary_union([w for w in water if not w.is_empty]) if water else Polygon()
+        widx = self.water_tree.query(tb, predicate="intersects")
+        wpieces = sorted(((self.water_geoms[k].intersection(tb), float(self.water_level[k]), float(self.water_area[k]))
+                          for k in widx), key=lambda w: -w[2])
+        wpieces = [w for w in wpieces if not w[0].is_empty]
+        water_u = unary_union([w[0] for w in wpieces]) if wpieces else Polygon()
         road_idx = self.road_tree.query(tb, predicate="intersects")
-        roads_here = [self.road_polys[i] for i in road_idx]
+        ground_idx = np.array([i for i in road_idx if not roads[i]["elev"] and len(roads[i]["c"]) >= 2], dtype=np.int64)
         rails_here = self._query(self.rail_tree, self.rail_polys, tb)
         extra = self._query(self.extra_tree, self.R.land_extra, tb)
-        # roads make land (causeways over ditches) except bridge decks and sunken roads
-        landish = [self.road_polys[i] for i in road_idx
-                   if not (self.R.roads[i]["H"] > 0 or (self.R.roads[i]["elev"] and self.R.roads[i]["h"].min() < -0.1))]
+        # at-grade roads make land (causeways over ditches)
+        landish = [self.road_polys[i] for i in ground_idx]
         always_land = unary_union([g.intersection(tb) for g in landish + rails_here + extra]) \
             if (landish or rails_here or extra) else Polygon()
         land = tb.difference(water_u).union(always_land) if not water_u.is_empty else tb
-        troughs = [self.road_polys[i] for i in road_idx
-                   if self.R.roads[i]["elev"] and self.R.roads[i]["H"] == 0 and self.R.roads[i]["h"].min() < -0.1]
-        trough_u = unary_union([t.intersection(tb) for t in troughs]) if troughs else Polygon()
-        if troughs:
-            land = land.difference(trough_u)
+        cuts = self.cut_by_tile.get((tx, ty))
+        cut_u = Polygon()
+        if cuts:
+            cv = shapely.make_valid(np.array(cuts, dtype=object))
+            cv = np.array([MultiPolygon(polys_of(c)) if polys_of(c) else Polygon() for c in cv], dtype=object)
+            try:
+                cut_u = shapely.union_all(cv, grid_size=SNAP)
+            except shapely.errors.GEOSException:
+                cut_u = shapely.union_all(shapely.buffer(cv, 0.01), grid_size=SNAP)
+            cut_u = shapely.intersection(cut_u, tb, grid_size=SNAP)
+        if not cut_u.is_empty:
+            land = land.difference(cut_u)
         land = shapely.make_valid(land.intersection(tb))
         land = unary_union(polys_of(land)).buffer(0)
         land_polys = [p for p in polys_of(land) if p.area > 0.5]
-        land = MultiPolygon(land_polys) if land_polys else Polygon()
+        land = shapely.set_precision(MultiPolygon(land_polys), SNAP) if land_polys else Polygon()
+        land_polys = polys_of(land)
 
         flat = MeshBuf()
-        # water surface: whole tile minus land, slightly below quay
-        water_vis = tb.difference(land) if land_polys else tb
-        if not trough_u.is_empty:
-            water_vis = water_vis.difference(trough_u)      # open tunnel approaches are dry
-        for p in polys_of(water_vis):
-            flat.add_polygon(p, e0, n0, -1.4, C_WATER)
-        for p in land_polys:
-            flat.add_polygon(p, e0, n0, -0.09, C_LAND)
-
-        # landuse (clipped to land), lowest y first
-        for cls, (colour, y) in sorted(LANDUSE.items(), key=lambda kv: kv[1][1]):
-            if cls not in self.lu_trees:
-                continue
-            geoms, tree = self.lu_trees[cls]
-            hits = self._query(tree, geoms, tb)
-            if not hits:
-                continue
-            g = unary_union([h.intersection(tb) for h in hits])
-            if not land_polys:
-                continue
-            g = g.intersection(land)
-            for p in polys_of(g):
-                flat.add_polygon(p, e0, n0, y, colour)
-
-        # rails (ballast)
-        if rails_here:
-            g = unary_union([p.intersection(tb) for p in rails_here])
-            for p in polys_of(g):
-                flat.add_polygon(p, e0, n0, -0.03, C_RAIL)
-
-        # roads by group, each group unioned per colour
+        # ---- ground: one non-overlapping cover of the land, draped on the terrain grid
+        layers = []
         by_key = defaultdict(list)
-        for i in road_idx:
-            r = self.R.roads[i]
-            if r["elev"]:
-                continue
-            _, _, group, colour, _ = ROAD[r["cls"]]
+        for i in ground_idx:
+            _, _, group, colour, _ = ROAD[roads[i]["cls"]]
             by_key[(group, colour)].append(self.road_polys[i].intersection(tb))
-        for (group, colour), geoms in sorted(by_key.items(), key=lambda kv: GROUP_Y[kv[0][0]]):
-            for p in polys_of(unary_union(geoms)):
-                flat.add_polygon(p, e0, n0, GROUP_Y[group], colour)
+        road_u = unary_union([g for v in by_key.values() for g in v]) if by_key else None
+        for (group, colour), geoms in sorted(by_key.items(), key=lambda kv: -GROUP_Y[kv[0][0]]):
+            layers.append((colour, unary_union(geoms)))
+        if rails_here:
+            layers.append((C_RAIL, unary_union([p.intersection(tb) for p in rails_here])))
+        for cls, (colour, y) in sorted(LANDUSE.items(), key=lambda kv: -kv[1][1]):
+            if cls in self.lu_trees:
+                geoms, tree = self.lu_trees[cls]
+                hits = self._query(tree, geoms, tb)
+                if hits:
+                    layers.append((colour, unary_union([h.intersection(tb) for h in hits])))
+        tri_sets = []
+        remaining = land
+        if land_polys:
+            for colour, g in layers:
+                if remaining.is_empty:
+                    break
+                try:
+                    g = shapely.intersection(shapely.make_valid(g), remaining, grid_size=SNAP)
+                except shapely.errors.GEOSException:
+                    continue
+                g = MultiPolygon([p for p in polys_of(g) if p.area > 0.01]) if polys_of(g) else Polygon()
+                if g.is_empty:
+                    continue
+                tri_sets.append((colour, self._drape(g, grid)))
+                try:
+                    remaining = shapely.difference(remaining, g, grid_size=SNAP)
+                except shapely.errors.GEOSException:
+                    pass
+            if not remaining.is_empty:
+                tri_sets.append((C_LAND, self._drape(remaining, grid)))
+        allt = [t for _, t in tri_sets if len(t)]
+        if allt:
+            cat = np.concatenate(allt).reshape(-1, 2)
+            key = np.round(cat * 100).astype(np.int64)
+            uk, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True)
+            hz = self._heights(cat[first], ground_idx, road_u)[inv.ravel()].reshape(-1, 3)
+            k0 = 0
+            for colour, t in tri_sets:
+                if not len(t):
+                    continue
+                flat.add_tris3(np.concatenate([t, hz[k0:k0 + len(t), :, None]], axis=2), colour)
+                k0 += len(t)
+        flat.mark_collision()
 
-        # elevated / sunken road surfaces, structures and their collision
+        # ---- water surfaces at their own level; banks / quay walls
+        acc = land if land_polys else Polygon()
+        if not cut_u.is_empty:
+            acc = acc.union(cut_u)
+        for wg, lvl, _ in wpieces:
+            vis = wg.difference(acc) if not acc.is_empty else wg
+            for p in polys_of(vis):
+                flat.add_polygon(p, e0, n0, lvl, C_WATER)
+            acc = acc.union(wg)
+        walls = []
+        if wpieces and land_polys:
+            segs = []
+            for p in land_polys:
+                op = shapely.orient_polygons(p)
+                for ring in [op.exterior] + list(op.interiors):
+                    c = np.asarray(ring.coords)
+                    segs.append(np.stack([c[:-1], c[1:]], axis=1))
+            segs = np.concatenate(segs) if segs else np.zeros((0, 2, 2))
+            dv = segs[:, 1] - segs[:, 0]
+            ln = np.hypot(dv[:, 0], dv[:, 1])
+            segs, dv, ln = segs[ln > 0.05], dv[ln > 0.05], ln[ln > 0.05]
+            if len(segs):
+                right = np.column_stack([dv[:, 1], -dv[:, 0]]) / ln[:, None]
+                probe = (segs[:, 0] + segs[:, 1]) / 2 + right * 0.4
+                wtree = shapely.STRtree([w[0] for w in wpieces])
+                pi, wi = wtree.query(shapely.points(probe), predicate="within")
+                lvl = np.full(len(segs), np.nan)
+                lvl[pi] = [wpieces[k][1] for k in wi]
+                ok = np.isfinite(lvl)
+                segs, lvl = segs[ok], lvl[ok]
+                if len(segs):
+                    ends_ = segs.reshape(-1, 2)
+                    ht = self._heights(ends_, ground_idx, road_u).reshape(-1, 2)
+                    for (a, b), (ha, hb_), lv in zip(segs, ht, lvl):
+                        if max(ha, hb_) < lv + 0.02:
+                            continue
+                        kind = 0.0 if (ha + hb_) / 2 - lv > 1.2 else 1.0
+                        walls.extend((a[0] - e0, -(a[1] - n0), ha, b[0] - e0, -(b[1] - n0), hb_, lv - 1.5, kind))
+
+        # ---- elevated / sunken road surfaces, structures and their collision
         lit = LitBuf()
         coll = []
         eb = self.elev_by_tile.get((tx, ty))
@@ -1298,56 +1649,28 @@ class Builder:
                 coll.extend((t[0][0] - e0, t[0][2], -(t[0][1] - n0), t[1][0] - e0, t[1][2], -(t[1][1] - n0),
                              t[2][0] - e0, t[2][2], -(t[2][1] - n0)))
 
-        # markings
+        # ---- markings
         for q in self.marks_by_tile.get((tx, ty), []):
             flat.add_quads(q, e0, n0, MARK_Y, C_MARK)
 
-        # land collision triangles + quay walls
-        land_v, land_i, vmap = [], [], {}
-        walls = []
-        for p in land_polys:
-            try:
-                tris = shapely.constrained_delaunay_triangles(p)
-            except shapely.errors.GEOSException:
-                continue
-            for tri in tris.geoms:
-                c = np.asarray(tri.exterior.coords)[:3]
-                cross = (c[1][0] - c[0][0]) * (c[2][1] - c[0][1]) - (c[1][1] - c[0][1]) * (c[2][0] - c[0][0])
-                order = (0, 1, 2) if cross < 0 else (0, 2, 1)
-                for k in order:
-                    key = (round(c[k][0], 3), round(c[k][1], 3))
-                    vi = vmap.get(key)
-                    if vi is None:
-                        vi = len(land_v) // 2
-                        vmap[key] = vi
-                        land_v.extend((key[0] - e0, -(key[1] - n0)))
-                    land_i.append(vi)
-            if not water_u.is_empty:
-                op = shapely.orient_polygons(p)
-                for ring in [op.exterior] + list(op.interiors):
-                    c = np.asarray(ring.coords)
-                    for a, b in zip(c[:-1], c[1:]):
-                        on_edge = ((abs(a[0] - b[0]) < 0.01 and (abs(a[0] - e0) < 0.01 or abs(a[0] - e0 - TILE) < 0.01)) or
-                                   (abs(a[1] - b[1]) < 0.01 and (abs(a[1] - n0) < 0.01 or abs(a[1] - n0 - TILE) < 0.01)))
-                        if not on_edge:
-                            walls.extend((a[0] - e0, -(a[1] - n0), b[0] - e0, -(b[1] - n0)))
-
-        # buildings
+        # ---- buildings
         blds = self.bld_by_tile.get((tx, ty), [])
-        heights, cols, offs, pts = [], [], [0], []
-        for poly, h, col in blds:
+        tops, bases, cols, offs, pts = [], [], [], [0], []
+        for poly, top, col, base in blds:
             c = np.asarray(poly.exterior.coords)[:-1]
             if len(c) < 3:
                 continue
-            heights.append(h)
+            tops.append(top)
+            bases.append(base)
             cols.extend(col)
             for e, n in c:
                 pts.extend((e - e0, -(n - n0)))
             offs.append(offs[-1] + len(c))
 
-        # trees
-        trees = []
-        road_cut = unary_union([r.intersection(tb) for r in roads_here]) if roads_here else None
+        # ---- trees
+        tree_pts = []
+        road_cut = unary_union([self.road_polys[i].intersection(tb) for i in road_idx]) if len(road_idx) else None
+        ntrees = 0
         for g in self._query(self.trees_tree, self.R.trees_src, tb):
             g2 = g.intersection(tb)
             if land_polys:
@@ -1357,41 +1680,51 @@ class Builder:
                     p = p.difference(road_cut)
                     if p.is_empty:
                         continue
-                cap = 5000 - len(trees) // 3
+                cap = 5000 - ntrees
                 if cap <= 0:
                     break
-                for pt in scatter_points(p, 9.0, rng, cap):
-                    trees.extend((pt[0] - e0, -(pt[1] - n0), rng.uniform(0.75, 1.3)))
-                if len(trees) >= 5000 * 3:
-                    break
+                sp = scatter_points(p, 9.0, rng, cap)
+                if len(sp):
+                    tree_pts.append(sp)
+                    ntrees += len(sp)
+            if ntrees >= 5000:
+                break
+        trees = []
+        if tree_pts:
+            tp = np.concatenate(tree_pts)
+            ty_ = self.T.raster(tp[:, 0], tp[:, 1])
+            sc = rng.uniform(0.75, 1.3, len(tp))
+            trees = np.column_stack([tp[:, 0] - e0, -(tp[:, 1] - n0), ty_, sc]).ravel().tolist()
 
         turbines = []
         for e, n, h in self.turb_by_tile.get((tx, ty), []):
-            turbines.extend((e - e0, -(n - n0), h))
+            turbines.extend((e - e0, -(n - n0), float(self.T.raster(np.array([e]), np.array([n]))[0]), h))
 
         # ---- serialise
-        sections = [(1, flat.pack())]
-        if land_i:
-            sections.append((2, struct.pack("<I", len(land_v) // 2) + np.asarray(land_v, np.float32).tobytes()
-                             + struct.pack("<I", len(land_i)) + np.asarray(land_i, np.uint32).tobytes()))
+        flat_bytes, n_coll = flat.pack(e0, n0)
+        sections = [(1, flat_bytes)]
+        if n_coll:
+            sections.append((2, struct.pack("<I", n_coll)))
         if walls:
-            sections.append((3, struct.pack("<I", len(walls) // 4) + np.asarray(walls, np.float32).tobytes()))
-        if heights:
-            sections.append((4, struct.pack("<I", len(heights)) + np.asarray(heights, np.float32).tobytes()
+            sections.append((3, struct.pack("<I", len(walls) // 8) + np.asarray(walls, np.float32).tobytes()))
+        if tops:
+            sections.append((4, struct.pack("<I", len(tops)) + np.asarray(tops, np.float32).tobytes()
+                             + np.asarray(bases, np.float32).tobytes()
                              + np.asarray(cols, np.float32).tobytes() + np.asarray(offs, np.uint32).tobytes()
                              + np.asarray(pts, np.float32).tobytes()))
         if trees:
-            sections.append((5, struct.pack("<I", len(trees) // 3) + np.asarray(trees, np.float32).tobytes()))
+            sections.append((5, struct.pack("<I", len(trees) // 4) + np.asarray(trees, np.float32).tobytes()))
         if turbines:
-            sections.append((6, struct.pack("<I", len(turbines) // 3) + np.asarray(turbines, np.float32).tobytes()))
+            sections.append((6, struct.pack("<I", len(turbines) // 4) + np.asarray(turbines, np.float32).tobytes()))
         if not lit.empty():
             sections.append((7, lit.pack()))
         if coll:
             sections.append((8, struct.pack("<I", len(coll) // 3) + np.asarray(coll, np.float32).tobytes()))
-        blob = b"NLT1" + struct.pack("<I", len(sections))
+        blob = b"NLT2" + struct.pack("<I", len(sections))
         for typ, payload in sections:
             blob += struct.pack("<II", typ, len(payload)) + payload
-        stats = {"tris": flat.n // 3, "buildings": len(heights), "trees": len(trees) // 3, "walls": len(walls) // 4}
+        stats = {"tris": flat.n // 3, "ground_tris": n_coll // 3, "buildings": len(tops),
+                 "trees": len(trees) // 4, "walls": len(walls) // 8}
         return blob, stats
 
 
@@ -1431,16 +1764,71 @@ def _find_spawn(R, prefer_lon):
     return {"e": round(float(p[0]), 2), "n": round(float(p[1]), 2), "heading_deg": round(heading, 2), "road": ref}
 
 
+_B = None
+
+
+def _build_one(t):
+    blob, stats = _B.build_tile(*t)
+    return t, zlib.compress(blob, 6), len(blob), stats
+
+
+def road_height_at(B, e, n, hint=None, prev=None):
+    """Height of the road surface nearest to (e, n). hint: preferred height above the ground;
+    prev: preferred absolute height (continuity along a route)."""
+    p = shapely.Point(e, n)
+    idx = B.road_tree.query(p.buffer(4.0), predicate="intersects")
+    best = None
+    for i in idx:
+        r = B.R.roads[i]
+        if len(r["c"]) < 2:
+            continue
+        line = B.road_lines[i]
+        dist = line.distance(p)
+        h = float(np.interp(line.project(p), r["s"], r["h"]))
+        rel = float(np.interp(line.project(p), r["s"], r["rel"]))
+        if prev is not None:
+            score = dist + abs(h - prev) * 3.0
+        else:
+            score = dist + (abs(rel - hint) * 3.0 if hint is not None else 0.0)
+        if best is None or score < best[0]:
+            best = (score, h)
+    return best[1] if best else float(B.T.raster(np.array([e]), np.array([n]))[0])
+
+
 def main():
+    global _B
     ap = argparse.ArgumentParser()
     ap.add_argument("src")
     ap.add_argument("out_dir")
     ap.add_argument("--name", default="rotterdam_a15")
+    ap.add_argument("--ahn", required=True, help="folder with AHN dtm_*/dsm_* GeoTIFFs")
     ap.add_argument("--only", help="tx0,ty0,tx1,ty1 inclusive tile range (debug)")
+    ap.add_argument("--jobs", type=int, default=1)
+    ap.add_argument("--cache", help="debug: pickle the prepared builder here and reuse it")
+    ap.add_argument("--routes", help="tests/data/routes.json to re-height (old heights were relative)")
     args = ap.parse_args()
 
-    R = load_region(args.src)
-    B = Builder(R)
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from terrain import Terrain
+    terrain = Terrain(args.ahn)
+    if args.cache and os.path.exists(args.cache):
+        import pickle
+        with open(args.cache, "rb") as f:
+            B = pickle.load(f)
+        B.T = terrain
+        R = B.R
+        print(f"Loaded builder from {args.cache}", flush=True)
+    else:
+        R = load_region(args.src)
+        B = Builder(R, terrain)
+        if args.cache:
+            import pickle
+            B.T = None
+            B.elev_by_tile = dict(B.elev_by_tile)
+            with open(args.cache, "wb") as f:
+                pickle.dump(B, f, protocol=5)
+            B.T = terrain
+    _B = B
     # tile range = extent of roads (the extract bbox)
     allb = shapely.total_bounds(B.road_polys)
     tx0, ty0 = tile_of(allb[0], allb[1])
@@ -1448,43 +1836,66 @@ def main():
     if args.only:
         tx0, ty0, tx1, ty1 = map(int, args.only.split(","))
     tiles = [(x, y) for y in range(ty0, ty1 + 1) for x in range(tx0, tx1 + 1)]
-    print(f"Building {len(tiles)} tiles ({tx0}..{tx1} x {ty0}..{ty1})", flush=True)
+    print(f"Building {len(tiles)} tiles ({tx0}..{tx1} x {ty0}..{ty1}) on {args.jobs} cores", flush=True)
 
     os.makedirs(args.out_dir, exist_ok=True)
     pack_path = os.path.join(args.out_dir, args.name + ".nlmap")
     index = []
     t0 = time.time()
     totals = defaultdict(int)
+    if args.jobs > 1:
+        import multiprocessing as mp
+        pool = mp.get_context("fork").Pool(args.jobs)
+        results = pool.imap(_build_one, tiles, chunksize=2)
+    else:
+        pool = None
+        results = map(_build_one, tiles)
     with open(pack_path, "wb") as f:
         header_size = 4 + 4 + 4 + len(tiles) * (4 + 4 + 8 + 4 + 4)
         f.write(b"\0" * header_size)
-        for i, (tx, ty) in enumerate(tiles):
-            blob, stats = B.build_tile(tx, ty)
-            comp = zlib.compress(blob, 6)
-            index.append((tx, ty, f.tell(), len(comp), len(blob)))
+        for i, ((tx, ty), comp, rlen, stats) in enumerate(results):
+            index.append((tx, ty, f.tell(), len(comp), rlen))
             f.write(comp)
             for k, v in stats.items():
                 totals[k] += v
             if (i + 1) % 20 == 0 or i + 1 == len(tiles):
                 el = time.time() - t0
-                print(f"  {i + 1}/{len(tiles)} tiles  {el:.0f}s  (eta {el / (i + 1) * (len(tiles) - i - 1):.0f}s)", flush=True)
+                print(f"  {i + 1}/{len(tiles)} tiles  {el:.0f}s  (eta {el / (i + 1) * (len(tiles) - i - 1):.0f}s)  "
+                      f"{f.tell() / 1e6:.0f} MB", flush=True)
         f.seek(0)
-        f.write(b"NLMP" + struct.pack("<II", 1, len(tiles)))
+        f.write(b"NLMP" + struct.pack("<II", 2, len(tiles)))
         for tx, ty, off, clen, rlen in index:
             f.write(struct.pack("<iiQII", tx, ty, off, clen, rlen))
+    if pool:
+        pool.close()
 
     spawn = find_spawn(R)
+    spawn["h"] = round(road_height_at(B, spawn["e"], spawn["n"], 0.0), 2)
     manifest = {
-        "name": args.name, "version": 1, "tile_size": TILE, "crs": "EPSG:28992",
+        "name": args.name, "version": 2, "tile_size": TILE, "crs": "EPSG:28992", "heights": "m NAP (AHN)",
         "pack": args.name + ".nlmap",
         "tiles": {"x0": tx0, "y0": ty0, "x1": tx1, "y1": ty1, "count": len(tiles)},
         "spawn": spawn,
         "built": time.strftime("%Y-%m-%d %H:%M"),
         "stats": dict(totals),
-        "attribution": "Map data (c) OpenStreetMap contributors, ODbL",
+        "attribution": "Map data (c) OpenStreetMap contributors, ODbL; heights AHN (CC0)",
     }
     with open(os.path.join(args.out_dir, args.name + ".json"), "w") as f:
         json.dump(manifest, f, indent=2)
+    if args.routes:
+        with open(args.routes) as f:
+            routes = json.load(f)
+        for name, pts in routes.items():
+            prev = None
+            for p in pts:
+                hint = p[3] if len(p) >= 4 else p[2]     # [3]: height above the ground (search hint)
+                p[2] = round(road_height_at(B, p[0], p[1], hint, prev), 2)
+                prev = p[2]
+                if len(p) < 4:
+                    p.append(hint)
+        with open(args.routes, "w") as f:
+            json.dump(routes, f)
+        print(f"Re-heighted routes in {args.routes}")
     size = os.path.getsize(pack_path) / 1e6
     print(f"Done: {pack_path} ({size:.1f} MB), {dict(totals)}, spawn {spawn}")
 

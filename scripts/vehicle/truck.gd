@@ -158,24 +158,28 @@ func toggle_limiter() -> void:
 ## Remember where we last drove normally, so a reset after a swim works.
 func _track_safe_position(delta: float, grounded: int) -> void:
 	_safe_timer += delta
-	if grounded >= 4 and global_basis.y.y > 0.95 and global_position.y > -0.5 and _safe_timer > 1.0:
+	if grounded >= 4 and global_basis.y.y > 0.95 and not _on_water_bed() and _safe_timer > 1.0:
 		_safe_timer = 0.0
 		_last_safe = global_transform
 		_has_safe = true
-	# In the water = resting on the harbour bed or sinking with no road under the wheels
-	# (tunnels and sunken roads are far below 0 too, so height alone isn't enough).
-	var on_bed := false
-	for w in _front + _rear:
-		var b := w.get_contact_body()
-		if b and b.is_in_group("water_bed"):
-			on_bed = true
-	if global_position.y < -2.5 and (on_bed or grounded == 0):
+	# In the water = resting on the water bed, or sinking for a while with no ground under
+	# the wheels. Height says nothing: polders and tunnels are well below sea level.
+	var sinking := grounded == 0 and linear_velocity.y < -3.0
+	if _on_water_bed() or sinking:
 		_drown_timer += delta
-		if _drown_timer > 2.5:
+		if _drown_timer > 3.0:
 			reset_upright()
 			_drown_timer = 0.0
 	else:
 		_drown_timer = 0.0
+
+
+func _on_water_bed() -> bool:
+	for w in _front + _rear:
+		var b := w.get_contact_body()
+		if b and b.is_in_group("water_bed"):
+			return true
+	return false
 
 
 ## Called by the map streamer when the floating origin moves.

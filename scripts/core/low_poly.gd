@@ -22,6 +22,37 @@ static func material() -> StandardMaterial3D:
 	return _material
 
 
+static var _ground: ShaderMaterial
+
+## Map ground: vertex colours with one normal per triangle, worked out in the shader
+## from screen-space derivatives (the tile data carries no normals).
+static func ground_material() -> ShaderMaterial:
+	if _ground == null:
+		var sh := Shader.new()
+		sh.code = """
+shader_type spatial;
+render_mode cull_back;
+
+vec3 srgb_to_linear(vec3 c) {
+	return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
+}
+
+void fragment() {
+	ALBEDO = srgb_to_linear(COLOR.rgb);
+	vec3 n = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));
+	if (dot(n, VERTEX) > 0.0) {
+		n = -n;
+	}
+	NORMAL = n;
+	ROUGHNESS = 0.95;
+	SPECULAR = 0.25;
+}
+"""
+		_ground = ShaderMaterial.new()
+		_ground.shader = sh
+	return _ground
+
+
 ## Replace imported glTF materials with the shared vertex-colour material.
 static func apply_material(node: Node) -> void:
 	if node is MeshInstance3D:

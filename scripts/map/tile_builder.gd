@@ -3,18 +3,16 @@ extends RefCounted
 ## Parses a tile blob into ready-to-use mesh/collision arrays.
 ## build() is pure and runs on a worker thread; it touches no scene nodes.
 
-const LAND_Y := 0.0          # collision height of land
-const BASE_Y := -0.09        # rendered ground height (matches build_map.py)
-const QUAY_BOTTOM := -1.45
 const QUAY_COLOR := Color(0.55, 0.53, 0.50)
+const BANK_COLOR := Color(0.36, 0.40, 0.25)
 const ROOF_TINT := Color(0.32, 0.31, 0.30)
 const COLLIDE_BUILDINGS_ABOVE := 0.0
 
 
 static func build(blob: PackedByteArray) -> Dictionary:
 	var out := {}
-	if blob.size() < 8 or blob.slice(0, 4).get_string_from_ascii() != "NLT1":
-		out.error = "bad tile blob"
+	if blob.size() < 8 or blob.slice(0, 4).get_string_from_ascii() != "NLT2":
+		out.error = "bad tile blob (old map format? rebuild the map)"
 		return out
 	var count := blob.decode_u32(4)
 	var o := 8
@@ -25,7 +23,7 @@ static func build(blob: PackedByteArray) -> Dictionary:
 		o += 8 + length
 		match typ:
 			1: out.flat = _flat(p)
-			2: out.land = _land(p)
+			2: out.ground_indices = p.decode_u32(0)
 			3: out.walls = _walls(p)
 			4: out.buildings = _buildings(p)
 			5: out.trees = p.slice(4).to_float32_array()
@@ -33,8 +31,8 @@ static func build(blob: PackedByteArray) -> Dictionary:
 			7: out.structures = _lit(p)
 			8: out.road_collision = p.slice(4).to_vector3_array()
 	var faces := PackedVector3Array()
-	if out.has("land"):
-		faces.append_array(out.land)
+	if out.has("flat") and out.has("ground_indices"):
+		faces.append_array(_ground_faces(out.flat, out.ground_indices))
 	if out.has("buildings"):
 		faces.append_array(out.buildings.collision)
 	if out.has("road_collision"):
@@ -78,36 +76,34 @@ static func _lit(p: PackedByteArray) -> Array:
 	return arrays
 
 
-## Land triangles as collision faces at LAND_Y.
-static func _land(p: PackedByteArray) -> PackedVector3Array:
-	var nv := p.decode_u32(0)
-	var v2 := p.slice(4, 4 + nv * 8).to_vector2_array()
-	var ni := p.decode_u32(4 + nv * 8)
-	var idx := p.slice(8 + nv * 8, 8 + nv * 8 + ni * 4).to_int32_array()
+## The terrain surface (first n indices of the ground mesh) as collision faces.
+static func _ground_faces(arrays: Array, n: int) -> PackedVector3Array:
+	var pos: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
 	var faces := PackedVector3Array()
-	faces.resize(ni)
-	for i in ni:
-		var v := v2[idx[i]]
-		faces[i] = Vector3(v.x, LAND_Y, v.y)
+	faces.resize(n)
+	for i in n:
+		faces[i] = pos[idx[i]]
 	return faces
 
 
-## Quay walls: vertical quads from ground down to below the water line.
+## Water banks: vertical quads from the bank down below the water line.
+## kind 0 = quay wall, 1 = earth bank.
 static func _walls(p: PackedByteArray) -> Array:
-	var segs := p.slice(4).to_float32_array()
+	var w := p.slice(4).to_float32_array()
 	var b := _Buf.new()
-	for i in range(0, segs.size(), 4):
-		var a := Vector2(segs[i], segs[i + 1])
-		var c := Vector2(segs[i + 2], segs[i + 3])
+	for i in range(0, w.size(), 8):
+		var a := Vector2(w[i], w[i + 1])
+		var c := Vector2(w[i + 3], w[i + 4])
 		var d := c - a
 		if d.length_squared() < 0.0001:
 			continue
 		var n := Vector3(-d.y, 0.0, d.x).normalized()   # water side
-		var t0 := Vector3(a.x, BASE_Y, a.y)
-		var t1 := Vector3(c.x, BASE_Y, c.y)
-		var b0 := Vector3(a.x, QUAY_BOTTOM, a.y)
-		var b1 := Vector3(c.x, QUAY_BOTTOM, c.y)
-		b.quad(t0, t1, b1, b0, n, QUAY_COLOR)
+		var t0 := Vector3(a.x, w[i + 2], a.y)
+		var t1 := Vector3(c.x, w[i + 5], c.y)
+		var b0 := Vector3(a.x, w[i + 6], a.y)
+		var b1 := Vector3(c.x, w[i + 6], c.y)
+		b.quad(t0, t1, b1, b0, n, QUAY_COLOR if w[i + 7] < 0.5 else BANK_COLOR)
 	return b.arrays()
 
 
@@ -116,6 +112,8 @@ static func _buildings(p: PackedByteArray) -> Dictionary:
 	var n := p.decode_u32(0)
 	var o := 4
 	var heights := p.slice(o, o + n * 4).to_float32_array()
+	o += n * 4
+	var bases := p.slice(o, o + n * 4).to_float32_array()
 	o += n * 4
 	var cols := p.slice(o, o + n * 16).to_color_array()
 	o += n * 16
@@ -128,6 +126,7 @@ static func _buildings(p: PackedByteArray) -> Dictionary:
 		var a := offs[i]
 		var e := offs[i + 1]
 		var h := heights[i]
+		var base := bases[i]
 		var col := cols[i]
 		var wall := col
 		var poly := pts.slice(a, e)
@@ -143,8 +142,8 @@ static func _buildings(p: PackedByteArray) -> Dictionary:
 			var shade := 0.82 + 0.18 * absf(nrm.dot(Vector3(0.6, 0.0, 0.8)))
 			var top0 := Vector3(p0.x, h, p0.y)
 			var top1 := Vector3(p1.x, h, p1.y)
-			var bot0 := Vector3(p0.x, BASE_Y, p0.y)
-			var bot1 := Vector3(p1.x, BASE_Y, p1.y)
+			var bot0 := Vector3(p0.x, base, p0.y)
+			var bot1 := Vector3(p1.x, base, p1.y)
 			b.quad(top0, top1, bot1, bot0, nrm, wall * Color(shade, shade, shade))
 			coll.append_array([top0, top1, bot1, top0, bot1, bot0])
 		# Roof

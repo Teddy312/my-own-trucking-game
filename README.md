@@ -17,7 +17,9 @@ The real map (Rotterdam port + A15, built from OpenStreetMap) lives in `map_data
 
 Rebuilding the map (normally Claude does this):
 1. `tools/map/extract_rotterdam.bat` cuts the region out of `data/netherlands-latest.osm.pbf`
-2. `python tools/map/build_map.py data/rotterdam_a15.ndjson.gz map_data` (needs shapely, pyproj, numpy)
+2. `tools/map/download_ahn.bat` (real heights, AHN 5 m), then
+   `python tools/map/build_map.py data/rotterdam_a15.ndjson.gz map_data --ahn data/ahn`
+   (needs shapely, pyproj, numpy, scipy, tifffile)
 
 ## Controls
 

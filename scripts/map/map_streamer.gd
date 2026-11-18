@@ -12,6 +12,7 @@ const LOAD_RADIUS := 2300.0
 const UNLOAD_RADIUS := 3000.0
 var shift_distance := 1500.0
 const MAX_JOBS := 3
+const WATER_BED_Y := -30.0    # m NAP
 
 var pack: MapPack
 var target: Node3D
@@ -39,7 +40,7 @@ func _ready() -> void:
 	bed.add_to_group("water_bed")
 	var cs := CollisionShape3D.new()
 	var plane := WorldBoundaryShape3D.new()
-	plane.plane = Plane(Vector3.UP, -22.0)   # below the deepest tunnel (-14 m)
+	plane.plane = Plane(Vector3.UP, WATER_BED_Y)   # below the deepest tunnels and harbours
 	cs.shape = plane
 	bed.add_child(cs)
 	add_child(bed)
@@ -201,7 +202,7 @@ func _make_tile_node(t: Vector2i, data: Dictionary) -> Node3D:
 
 	var mat := LowPoly.material()
 	if data.has("flat"):
-		node.add_child(_mesh_instance("Ground", data.flat, mat, false))
+		node.add_child(_mesh_instance("Ground", data.flat, LowPoly.ground_material(), false))
 	if data.has("walls"):
 		node.add_child(_mesh_instance("Quays", data.walls, mat, true))
 	if data.has("buildings"):
@@ -212,10 +213,10 @@ func _make_tile_node(t: Vector2i, data: Dictionary) -> Node3D:
 		node.add_child(_trees(data.trees))
 	if data.has("turbines"):
 		var tb: PackedFloat32Array = data.turbines
-		for i in range(0, tb.size(), 3):
-			var tr: Array = Props.turbine(tb[i + 2])
+		for i in range(0, tb.size(), 4):
+			var tr: Array = Props.turbine(tb[i + 3])
 			var root: Node3D = tr[0]
-			root.position = Vector3(tb[i], 0.0, tb[i + 1])
+			root.position = Vector3(tb[i], tb[i + 2], tb[i + 1])
 			root.rotation.y = -0.6
 			node.add_child(root)
 			_rotors.append(tr[1])
@@ -258,19 +259,19 @@ func _mesh_instance(n: String, arrays: Array, mat: Material, shadows: bool) -> M
 
 
 func _trees(tr: PackedFloat32Array) -> MultiMeshInstance3D:
-	var count := tr.size() / 3
+	var count := tr.size() / 4
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.mesh = Props.broadleaf()
 	mm.instance_count = count
 	for i in count:
-		var s := tr[i * 3 + 2]
-		var b := Basis(Vector3.UP, fmod(tr[i * 3] * 13.37 + tr[i * 3 + 1] * 7.1, TAU)).scaled(Vector3(s, s, s))
-		mm.set_instance_transform(i, Transform3D(b, Vector3(tr[i * 3], BASE_Y_TREES, tr[i * 3 + 1])))
+		var k := i * 4
+		var s := tr[k + 3]
+		var b := Basis(Vector3.UP, fmod(tr[k] * 13.37 + tr[k + 1] * 7.1, TAU)).scaled(Vector3(s, s, s))
+		mm.set_instance_transform(i, Transform3D(b, Vector3(tr[k], tr[k + 2] - 0.1, tr[k + 1])))
 	var mmi := MultiMeshInstance3D.new()
 	mmi.name = "Trees"
 	mmi.multimesh = mm
 	mmi.visibility_range_end = 1600.0
 	return mmi
 
-const BASE_Y_TREES := -0.09
