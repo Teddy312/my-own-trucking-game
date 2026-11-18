@@ -29,6 +29,7 @@ Rebuilding the map (normally Claude does this):
 | Space | handbrake |
 | C | switch camera (chase / cab) |
 | Right mouse + move | look around. The mouse wheel zooms the chase camera |
+| N | GPS: next destination (cycles through the port destinations, then off) |
 | L | speed limiter on/off (90 km/h, like real EU trucks) |
 | R | reset the truck upright |
 | B | report a bug (pauses, screenshot + full state saved to `bug_reports/`) |

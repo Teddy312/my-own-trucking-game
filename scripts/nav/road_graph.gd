@@ -1,0 +1,327 @@
+class_name RoadGraph
+extends RefCounted
+## The drivable road network (map_data/<name>.roads, written by tools/map/road_graph.py):
+## nodes at junctions, edges with their shape, one-way flag, class, lanes and speed limit.
+## Coordinates are RD metres relative to (base_e, base_n); heights are m NAP.
+##
+## An edge is travelled in a direction: ref = edge * 2 + dir (dir 0 = a -> b, 1 = b -> a).
+
+const ONEWAY := 1
+const ROUNDABOUT := 2
+const BRIDGE := 4
+const TUNNEL := 8
+const CLASSES := ["motorway", "motorway_link", "trunk", "trunk_link", "primary", "primary_link", "secondary",
+		"secondary_link", "tertiary", "tertiary_link", "unclassified", "residential", "living_street",
+		"service", "road"]
+const CELL := 100.0
+const TRUCK_MAX_KMH := 85.0
+
+var base_e := 0.0
+var base_n := 0.0
+var node_count := 0
+var edge_count := 0
+var nodes: PackedFloat32Array      # x, y, h per node
+var e_a: PackedInt32Array
+var e_b: PackedInt32Array
+var e_p0: PackedInt32Array
+var e_np: PackedInt32Array
+var e_name: PackedInt32Array
+var e_len: PackedFloat32Array
+var e_flags: PackedByteArray
+var e_cls: PackedByteArray
+var e_lanes: PackedByteArray
+var e_speed: PackedByteArray
+var pts: PackedFloat32Array        # x, y, h
+var names: Array = []
+var out_refs: Array = []           # per node: Array of refs leaving it
+var _grid := {}                    # Vector2i -> Array of edges
+
+
+static func load_file(path: String) -> RoadGraph:
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		push_error("Road graph not found: " + path)
+		return null
+	var g := RoadGraph.new()
+	if f.get_buffer(4).get_string_from_ascii() != "NLRG":
+		push_error("Not a road graph: " + path)
+		return null
+	var _version := f.get_32()
+	g.base_e = f.get_double()
+	g.base_n = f.get_double()
+	g.node_count = f.get_32()
+	g.edge_count = f.get_32()
+	var npts := f.get_32()
+	var names_len := f.get_32()
+	var n := g.edge_count
+	g.nodes = f.get_buffer(g.node_count * 12).to_float32_array()
+	g.e_a = f.get_buffer(n * 4).to_int32_array()
+	g.e_b = f.get_buffer(n * 4).to_int32_array()
+	g.e_p0 = f.get_buffer(n * 4).to_int32_array()
+	g.e_np = f.get_buffer(n * 4).to_int32_array()
+	g.e_name = f.get_buffer(n * 4).to_int32_array()
+	g.e_len = f.get_buffer(n * 4).to_float32_array()
+	g.e_flags = f.get_buffer(n)
+	g.e_cls = f.get_buffer(n)
+	g.e_lanes = f.get_buffer(n)
+	g.e_speed = f.get_buffer(n)
+	g.pts = f.get_buffer(npts * 12).to_float32_array()
+	g.names = JSON.parse_string(f.get_buffer(names_len).get_string_from_utf8())
+	g._index()
+	return g
+
+
+func _index() -> void:
+	out_refs.resize(node_count)
+	for v in node_count:
+		out_refs[v] = []
+	for e in edge_count:
+		(out_refs[e_a[e]] as Array).append(e * 2)
+		if e_flags[e] & ONEWAY == 0:
+			(out_refs[e_b[e]] as Array).append(e * 2 + 1)
+	for e in edge_count:
+		var seen := {}
+		var p0 := e_p0[e]
+		for k in e_np[e]:
+			var i := (p0 + k) * 3
+			var c := Vector2i(floori(pts[i] / CELL), floori(pts[i + 1] / CELL))
+			if not seen.has(c):
+				seen[c] = true
+		# also cells crossed between far-apart points (long straight edges)
+		for k in range(1, e_np[e]):
+			var i0 := (p0 + k - 1) * 3
+			var i1 := (p0 + k) * 3
+			var d := Vector2(pts[i1] - pts[i0], pts[i1 + 1] - pts[i0 + 1])
+			var steps := int(d.length() / (CELL * 0.5))
+			for s in range(1, steps + 1):
+				var t := float(s) / float(steps + 1)
+				var c := Vector2i(floori((pts[i0] + d.x * t) / CELL), floori((pts[i0 + 1] + d.y * t) / CELL))
+				seen[c] = true
+		for c in seen:
+			if not _grid.has(c):
+				_grid[c] = []
+			(_grid[c] as Array).append(e)
+
+
+# --- geometry ------------------------------------------------------------------
+
+func point(i: int) -> Vector3:
+	return Vector3(pts[i * 3], pts[i * 3 + 1], pts[i * 3 + 2])
+
+
+func node_xy(v: int) -> Vector2:
+	return Vector2(nodes[v * 3], nodes[v * 3 + 1])
+
+
+func from_node(ref: int) -> int:
+	return e_a[ref >> 1] if ref & 1 == 0 else e_b[ref >> 1]
+
+
+func to_node(ref: int) -> int:
+	return e_b[ref >> 1] if ref & 1 == 0 else e_a[ref >> 1]
+
+
+## Shape of an edge in travel direction, as (x, y, h) points.
+func shape(ref: int) -> PackedVector3Array:
+	var e := ref >> 1
+	var out := PackedVector3Array()
+	var p0 := e_p0[e]
+	var n := e_np[e]
+	out.resize(n)
+	for k in n:
+		out[k] = point(p0 + (k if ref & 1 == 0 else n - 1 - k))
+	return out
+
+
+func name_of(e: int) -> String:
+	return names[e_name[e]] if e_name[e] < names.size() else ""
+
+
+func cls_of(e: int) -> String:
+	return CLASSES[e_cls[e]]
+
+
+## Seconds to drive an edge; minor roads cost a bit extra so trucks stay on main roads.
+func cost(e: int, length := -1.0) -> float:
+	var l := e_len[e] if length < 0.0 else length
+	var v := minf(float(e_speed[e]), TRUCK_MAX_KMH) / 3.6
+	var c: int = e_cls[e]
+	var f := 1.0
+	if c >= 11:          # residential, living_street, service, road
+		f = 1.6
+	elif c >= 8:         # tertiary, unclassified
+		f = 1.2
+	return l / maxf(v, 1.0) * f
+
+
+## Nearest point on the network to (x, y) at height h (graph coordinates).
+## heading (unit 2D, optional) prefers edges and a travel direction that match it.
+## Returns {} or {edge, dir, ref, along (m from the ref's start), dist, pos}.
+func nearest(x: float, y: float, h := NAN, heading := Vector2.ZERO, radius := 80.0) -> Dictionary:
+	var best := {}
+	var best_score := INF
+	var cx := floori(x / CELL)
+	var cy := floori(y / CELL)
+	var r := int(ceil(radius / CELL))
+	var seen := {}
+	var p := Vector2(x, y)
+	for gy in range(cy - r, cy + r + 1):
+		for gx in range(cx - r, cx + r + 1):
+			var cell: Variant = _grid.get(Vector2i(gx, gy))
+			if cell == null:
+				continue
+			for e: int in cell:
+				if seen.has(e):
+					continue
+				seen[e] = true
+				var p0 := e_p0[e]
+				var along := 0.0
+				for k in range(1, e_np[e]):
+					var a := point(p0 + k - 1)
+					var b := point(p0 + k)
+					var ab := Vector2(b.x - a.x, b.y - a.y)
+					var l2 := ab.length_squared()
+					var t := 0.0 if l2 < 1e-6 else clampf((p - Vector2(a.x, a.y)).dot(ab) / l2, 0.0, 1.0)
+					var q := Vector2(a.x, a.y) + ab * t
+					var d := q.distance_to(p)
+					var seg_len := sqrt(l2)
+					if d < radius:
+						var qh := lerpf(a.z, b.z, t)
+						var score := d
+						if not is_nan(h):
+							var dh := absf(qh - h)
+							if dh > 4.0:
+								score += 100.0 + dh * 10.0        # a road above/below us
+						var dir := 0
+						if heading != Vector2.ZERO and seg_len > 0.01:
+							var c := heading.dot(ab / seg_len)
+							var oneway := e_flags[e] & ONEWAY != 0
+							if c < 0.0 and not oneway:
+								dir = 1
+								c = -c
+							score += (1.0 - c) * 25.0
+						if score < best_score:
+							best_score = score
+							var at := along + seg_len * t
+							best = {"edge": e, "dir": dir, "ref": e * 2 + dir,
+								"along": at if dir == 0 else e_len[e] - at, "dist": d,
+								"pos": Vector3(q.x, q.y, qh)}
+					along += seg_len
+	return best
+
+
+# --- routing -------------------------------------------------------------------
+
+## Fastest route from a position on a ref to a position on another edge.
+## start/goal are results of nearest(). Returns refs in order ([] if none):
+## the first is the start ref, the last the ref that reaches the goal.
+func route(start: Dictionary, goal: Dictionary) -> PackedInt32Array:
+	var result := PackedInt32Array()
+	if start.is_empty() or goal.is_empty():
+		return result
+	var s_ref: int = start.ref
+	var g_edge: int = goal.edge
+	var g_along_a: float = goal.along if goal.dir == 0 else e_len[g_edge] - goal.along   # from node a
+	# same edge, ahead of us
+	if s_ref >> 1 == g_edge:
+		var s_along: float = start.along
+		var ahead: float = (g_along_a - s_along) if s_ref & 1 == 0 else ((e_len[g_edge] - g_along_a) - s_along)
+		if ahead >= 0.0:
+			result.append(s_ref)
+			return result
+	var goal_xy := Vector2(goal.pos.x, goal.pos.y)
+	var dist := {}
+	var prev := {}
+	var heap := _Heap.new()
+	var first := to_node(s_ref)
+	dist[first] = cost(s_ref >> 1, e_len[s_ref >> 1] - float(start.along))
+	prev[first] = s_ref
+	heap.push(dist[first] + node_xy(first).distance_to(goal_xy) / 27.0, first)
+	var best_total := INF
+	var best_last := -1
+	var done := {}
+	while not heap.empty():
+		var item := heap.pop()
+		var v: int = item[1]
+		if done.has(v):
+			continue
+		done[v] = true
+		var dv: float = dist[v]
+		if float(item[0]) >= best_total:
+			break
+		for ref: int in out_refs[v]:
+			var e := ref >> 1
+			if prev.get(v, -1) == (ref ^ 1) and e_a[e] != e_b[e]:
+				continue        # no U-turn back along the edge we came from
+			if e == g_edge:
+				var part := g_along_a if ref & 1 == 0 else e_len[e] - g_along_a
+				var tot := dv + cost(e, part)
+				if tot < best_total:
+					best_total = tot
+					best_last = ref
+					prev[-1] = v
+			var u := to_node(ref)
+			var du := dv + cost(e)
+			if du < float(dist.get(u, INF)):
+				dist[u] = du
+				prev[u] = ref
+				heap.push(du + node_xy(u).distance_to(goal_xy) / 27.0, u)
+	if best_last < 0:
+		return result
+	var refs: Array[int] = [best_last]
+	var v: int = prev[-1]
+	while true:
+		var ref: int = prev[v]
+		refs.append(ref)
+		if ref == s_ref and v == first:
+			break
+		v = from_node(ref)
+		if refs.size() > 100000:
+			return PackedInt32Array()
+	refs.reverse()
+	for r in refs:
+		result.append(r)
+	return result
+
+
+## Binary min-heap of [priority, value].
+class _Heap:
+	var a: Array = []
+
+	func empty() -> bool:
+		return a.is_empty()
+
+	func push(p: float, v: int) -> void:
+		a.append([p, v])
+		var i := a.size() - 1
+		while i > 0:
+			var parent := (i - 1) >> 1
+			if a[parent][0] <= a[i][0]:
+				break
+			var t: Array = a[parent]
+			a[parent] = a[i]
+			a[i] = t
+			i = parent
+
+	func pop() -> Array:
+		var top: Array = a[0]
+		var last: Array = a.pop_back()
+		if not a.is_empty():
+			a[0] = last
+			var i := 0
+			var n := a.size()
+			while true:
+				var l := i * 2 + 1
+				var r := l + 1
+				var m := i
+				if l < n and a[l][0] < a[m][0]:
+					m = l
+				if r < n and a[r][0] < a[m][0]:
+					m = r
+				if m == i:
+					break
+				var t: Array = a[m]
+				a[m] = a[i]
+				a[i] = t
+				i = m
+		return top

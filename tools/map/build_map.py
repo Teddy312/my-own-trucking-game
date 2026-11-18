@@ -762,10 +762,15 @@ class Builder:
         embankment). The ends are pinned to one value per OSM node so connected roads meet."""
         from scipy.ndimage import gaussian_filter1d
         t0 = time.time()
+        from scipy.ndimage import median_filter
         roads = self.R.roads
         nkey = lambda p: (round(p[0], 2), round(p[1], 2))
         node_vals = defaultdict(list)
-        for r in roads:
+        # bridges, to know where the surface model (DSM) sees a deck above a road
+        br = [i for i, r in enumerate(roads) if r["tags"].get("bridge") not in (None, "no")]
+        br_tree = shapely.STRtree([roads[i]["line"].buffer(roads[i]["width"] / 2 + 2.5, quad_segs=2) for i in br])
+        br_layer = np.array([eff_layer(roads[i]["tags"]) for i in br])
+        for idx_r, r in enumerate(roads):
             c = r["c"]
             if len(c) < 2:
                 r["g"] = self.T.raster(c[:, 0], c[:, 1]) if len(c) else np.zeros(0)
@@ -774,8 +779,26 @@ class Builder:
             total = s[-1]
             raw = self.T.raster(c[:, 0], c[:, 1])
             ok = self.T.measured(c[:, 0], c[:, 1])
-            if ok.sum() >= 2 and not ok.all():
-                raw = np.interp(s, s[ok], raw[ok])
+            if not ok.all():
+                # No ground measurement (structures, unmeasured embankments): the surface model
+                # sees the road itself, unless a higher bridge passes over it there.
+                d = self.T.dsm_at(c[:, 0], c[:, 1])
+                use_d = ~ok & np.isfinite(d)
+                if use_d.any():
+                    my_layer = eff_layer(r["tags"])
+                    pi, gi = br_tree.query(shapely.points(c[use_d]), predicate="within")
+                    under = np.zeros(int(use_d.sum()), bool)
+                    for p_idx, j in zip(pi, gi):
+                        if br[j] != idx_r and br_layer[j] > my_layer:
+                            under[p_idx] = True
+                    cand = np.nonzero(use_d)[0][~under]
+                    raw[cand] = d[cand]
+                    ok = ok.copy()
+                    ok[cand] = True
+                if ok.sum() >= 2 and not ok.all():
+                    raw = np.interp(s, s[ok], raw[ok])
+                if len(raw) >= 5:
+                    raw = median_filter(raw, size=7, mode="nearest")     # cars, lamp posts, trees
             if total > 8.0:
                 u = np.linspace(0.0, total, max(3, int(total / 2.0) + 1))
                 g = np.interp(s, u, gaussian_filter1d(np.interp(u, s, raw), 7.0 / (u[1] - u[0]), mode="nearest"))
@@ -1280,6 +1303,15 @@ class Builder:
                     if v in fixed_dn or v in dn:
                         val = fixed_dn.get(v, dn.get(v))
                         h = np.minimum(h, val + gr * np.abs(S - way_s[i][k]))
+                # meet a bridge deck / tunnel floor exactly where this road joins it
+                for end, v in ((0, ids[0]), (1, ids[-1])):
+                    tgt = fixed_up.get(v, fixed_dn.get(v))
+                    if tgt is None:
+                        continue
+                    delta = tgt - (h[0] if end == 0 else h[-1])
+                    if 0.02 < abs(delta) < 4.0:
+                        dist_end = r["s"] if end == 0 else r["s"][-1] - r["s"]
+                        h = h + delta * smoothstep(1.0 - dist_end / 40.0)
                 r["h"] = h
             else:
                 r["h"] = r["g"].copy()
@@ -1353,8 +1385,10 @@ class Builder:
                 if not deep and not is_tunnel:
                     # solid ramp / trough: the ground is cut away below it, walls close the sides
                     self.cut_by_tile[tile].append(Polygon([L0, L1, R1, R0]))
-                if prev_deep is not None and deep != prev_deep and not is_tunnel:
-                    # abutment where an open span meets a solid ramp
+                if prev_deep is not None and deep != prev_deep and not is_tunnel \
+                        and min(gl[k], gr[k]) - 0.3 < z0 - 0.3:
+                    # abutment where an open span meets a solid ramp (only below the road,
+                    # never across it where the ground is higher than the deck)
                     zt = z0
                     bot = min(gl[k], gr[k]) - 0.3
                     face = u if deep else -u           # faces the open span
@@ -2077,11 +2111,15 @@ def main():
         for tx, ty, off, clen, rlen in index:
             f.write(struct.pack("<iiQII", tx, ty, off, clen, rlen))
 
+    from road_graph import export as export_roads
+    export_roads(B, os.path.join(args.out_dir, args.name + ".roads"), tx0 * TILE, ty0 * TILE)
+
     spawn = find_spawn(R)
     spawn["h"] = round(road_height_at(B, spawn["e"], spawn["n"], 0.0), 2)
     manifest = {
         "name": args.name, "version": 2, "tile_size": TILE, "crs": "EPSG:28992", "heights": "m NAP (AHN)",
         "pack": args.name + ".nlmap",
+        "roads": args.name + ".roads",
         "tiles": {"x0": tx0, "y0": ty0, "x1": tx1, "y1": ty1, "count": len(tiles)},
         "spawn": spawn,
         "built": time.strftime("%Y-%m-%d %H:%M"),

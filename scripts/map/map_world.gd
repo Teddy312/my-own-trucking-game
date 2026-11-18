@@ -7,6 +7,7 @@ const DEFAULT_MAP := "rotterdam_a15"
 
 var pack: MapPack
 var streamer: MapStreamer
+var roads: RoadGraph
 
 
 static func manifest_path(map_name := DEFAULT_MAP) -> String:
@@ -28,6 +29,11 @@ func _ready() -> void:
 	var sp: Dictionary = pack.manifest.spawn
 	streamer.set_origin(float(sp.e), float(sp.n))
 	add_child(streamer)
+	if pack.manifest.has("roads"):
+		var t0 := Time.get_ticks_msec()
+		roads = RoadGraph.load_file(MAP_DIR.path_join(pack.manifest.roads))
+		if roads:
+			print("Road graph: %d junctions, %d roads (%d ms)" % [roads.node_count, roads.edge_count, Time.get_ticks_msec() - t0])
 
 
 ## Spawn on the road from the manifest; heading is a compass bearing (0 = north, 90 = east).

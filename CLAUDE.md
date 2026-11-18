@@ -30,7 +30,10 @@ When the user reports a bug:
 - Headless: `godot --headless --path . --fixed-fps 60 res://tests/drive_test.tscn -- --test-world`
   and `res://tests/map_drive_test.tscn` (needs map_data/ copied into the repo checkout here)
 - Route autopilot: `res://tests/route_drive_test.tscn -- <route> [kmh] [seconds]`, routes in tests/data/routes.json
-  (botlektunnel, flyover, a15_hartel = 2026-11-18 crash spot at 120 km/h). `res://tests/view_shot.tscn -- out.png <route> <idx> <yaw> <pitch> <dist>` renders a view.
+  (botlektunnel, flyover, a15_hartel = 2026-11-18 crash spot at 120 km/h); `gps:<n>` plans a GPS route
+  from the spawn to destination n and drives it (gps:2 completes; longer ones still trip the simple
+  centreline autopilot at lane splits/gores - it needs lane-level paths, planned with AI traffic).
+  view_shot takes an optional 7th argument `nav:<n>` to render the GPS route + panel. `res://tests/view_shot.tscn -- out.png <route> <idx> <yaw> <pitch> <dist>` renders a view.
 - Screenshots: xvfb-run + `--rendering-driver vulkan` with lavapipe (`VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json`,
   apt package mesa-vulkan-drivers). This is slow (around 3 min). `--rendering-driver opengl3` is fast but its colours are off.
 - Nodes that must keep running while the game is paused need `process_mode = PROCESS_MODE_ALWAYS`.
@@ -77,8 +80,18 @@ When the user reports a bug:
   height are left out.
 - tests/data/routes.json points are [E, N, height NAP, height above ground]; `--routes` re-heights them.
 - Bug report heading_deg is a compass bearing (0 = north) since 2026-11-18; older reports used atan2(x, z).
+- Unmeasured stretches on at-grade roads (DTM gaps: structures, embankments AHN didn't classify as ground)
+  take the DSM (median-filtered) unless a higher bridge is overhead; roads ending at a bridge/tunnel blend
+  into its height over 40 m. tools/map/patch_pack.py swaps --only tiles into a full pack (cloud testing).
+- Road graph: tools/map/road_graph.py writes <name>.roads (drivable, truck-legal roads split at junctions,
+  one-way incl. oneway=-1, roundabout/bridge/tunnel flags, lanes, speed, shape with heights; largest
+  connected part only). Game: scripts/nav/road_graph.gd (load, grid index, nearest(), A* route() on
+  travel time; refs = edge*2+dir), scripts/nav/navigator.gd (GPS: route, tracking, reroute after 2 s
+  > 35 m off, maneuvers, orange route line). Destinations: data/destinations.json (N cycles).
+  GDScript gotcha: Packed*Array values are copied out of Arrays/Dictionaries, so append() on
+  `dict[k] as PackedInt32Array` changes a copy; use plain Arrays for buckets.
 - Known limits: open North Sea missing (extractor skips natural=coastline), rail bridges are not raised
-  (rails follow the AHN ground), no road graph/AI yet. AHN only covers the Rotterdam blocks above.
+  (rails follow the AHN ground), no AI traffic yet. AHN only covers the Rotterdam blocks above.
 
 ## Conventions
 - VehicleBody3D: +Z forward, +X = left/driver side, origin at ground between axles.

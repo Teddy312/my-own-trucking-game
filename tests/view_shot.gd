@@ -2,6 +2,7 @@ extends Node
 ## Renders a screenshot from a given spot:
 ##   godot --path . res://tests/view_shot.tscn -- <out.png> <route> <point_index> <orbit_yaw> <pitch> <distance>
 ##   godot --path . res://tests/view_shot.tscn -- <out.png> rd <e,n,h,heading_deg> <orbit_yaw> <pitch> <distance>
+##   optional 7th argument nav:<n> shows the GPS route to destination n (data/destinations.json)
 var main: Node3D
 var f := 0
 var args: PackedStringArray
@@ -29,8 +30,14 @@ func _ready() -> void:
 	main.truck.global_transform = Transform3D(Basis.looking_at(-dir, Vector3.UP), map.rd_to_local(p0[0], p0[1], p0[2] + 0.7))
 	main.truck.reset_physics_interpolation()
 	map.load_around_now()
-	main.hud.visible = false
-	for c in main.hud.get_children(): c.visible = false
+	if args.size() > 6 and args[6].begins_with("nav:") and main.nav:
+		# show the GPS: route to destination n, HUD visible except the help text
+		main.nav.dest_index = int(args[6].substr(4)) - 2
+		main.nav.next_destination()
+		main.hud._help.visible = false
+	else:
+		main.hud.visible = false
+		for c in main.hud.get_children(): c.visible = false
 	main.cam.orbit_yaw = float(args[3])
 	main.cam.orbit_pitch = float(args[4])
 	main.cam.distance = float(args[5])

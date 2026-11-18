@@ -1,0 +1,192 @@
+"""
+Road graph for routing (GPS, jobs, AI): the drivable roads split at junctions.
+
+Written next to the tile pack as <name>.roads (little endian), read by scripts/nav/road_graph.gd:
+  "NLRG" u32 version, f64 base_e, f64 base_n, u32 n_nodes, u32 n_edges, u32 n_points, u32 names_len
+  nodes  f32[n_nodes*3]   (x, y, h)    x = E - base_e, y = N - base_n, h = m NAP
+  edges  as columns of n_edges each: u32 a, u32 b, u32 first_point, u32 n_points, u32 name,
+         f32 length, u8 flags, u8 cls (index in DRIVABLE), u8 lanes, u8 speed_kmh
+         flags: 1 = one-way (only a -> b), 2 = roundabout, 4 = bridge, 8 = tunnel
+  points f32[n_points*3]  (x, y, h) shape of each edge from a to b (both ends included)
+  names  utf-8 JSON array of road names ("A15", "Europaweg", ...); name 0 = ""
+"""
+import json
+import re
+import struct
+from collections import defaultdict
+
+import numpy as np
+import shapely
+from shapely import LineString
+
+DRIVABLE = ["motorway", "motorway_link", "trunk", "trunk_link", "primary", "primary_link", "secondary",
+            "secondary_link", "tertiary", "tertiary_link", "unclassified", "residential", "living_street",
+            "service", "road"]
+DEFAULT_SPEED = {"motorway": 100, "motorway_link": 60, "trunk": 80, "trunk_link": 50, "primary": 70,
+                 "primary_link": 50, "secondary": 60, "secondary_link": 50, "tertiary": 50,
+                 "tertiary_link": 40, "unclassified": 50, "residential": 30, "living_street": 15,
+                 "service": 20, "road": 40}
+NL_ZONE = {"nl:urban": 50, "nl:rural": 80, "nl:motorway": 100, "nl:trunk": 100, "nl:living_street": 15,
+           "nl:zone30": 30, "nl:zone60": 60}
+
+
+def speed_of(t, cls):
+    v = t.get("maxspeed:hgv") or t.get("maxspeed")
+    if v:
+        v = v.strip().lower()
+        if v in NL_ZONE:
+            return NL_ZONE[v]
+        m = re.match(r"(\d+)", v)
+        if m:
+            return max(5, min(130, int(m.group(1))))
+    if cls == "service" and t.get("service") in ("parking_aisle", "driveway"):
+        return 10
+    return DEFAULT_SPEED[cls]
+
+
+def truck_allowed(t):
+    if t.get("area") == "yes":
+        return False
+    for k in ("hgv", "motor_vehicle", "vehicle", "access"):
+        v = t.get(k)
+        if v in ("no", "private", "agricultural", "forestry", "delivery_no"):
+            # an explicit permission for lorries further down the list overrides a general ban
+            if k != "hgv" and t.get("hgv") in ("yes", "designated", "destination", "delivery"):
+                continue
+            return False
+        if v in ("yes", "designated", "destination", "delivery", "permissive"):
+            return True
+    return True
+
+
+def _slice(c, h, s, s0, s1):
+    """Points of polyline c (heights h, cumulative s) between s0 and s1, ends interpolated."""
+    k0 = np.searchsorted(s, s0, side="right")
+    k1 = np.searchsorted(s, s1, side="left")
+    xs = np.r_[s0, s[k0:k1], s1]
+    pts = np.column_stack([np.interp(xs, s, c[:, 0]), np.interp(xs, s, c[:, 1]), np.interp(xs, s, h)])
+    keep = np.r_[True, np.hypot(*np.diff(pts[:, :2], axis=0).T) > 0.05]
+    keep[-1] = True
+    return pts[keep]
+
+
+def _simplify(p, tol=0.3):
+    """Drop points that lie within tol of the line (2D) and on a straight grade (height)."""
+    if len(p) <= 2:
+        return p
+    ls = shapely.simplify(LineString(p[:, :2]), tol, preserve_topology=False)
+    keep2d = {(round(x, 4), round(y, 4)) for x, y in np.asarray(ls.coords)}
+    keep = np.array([(round(x, 4), round(y, 4)) in keep2d for x, y in p[:, :2]])
+    # keep height breaks too (ramps)
+    if len(p) > 2:
+        d = np.r_[0.0, np.cumsum(np.hypot(*np.diff(p[:, :2], axis=0).T))]
+        g = np.diff(p[:, 2]) / np.maximum(np.diff(d), 1e-3)
+        keep[1:-1] |= np.abs(np.diff(g)) > 0.01
+    keep[0] = keep[-1] = True
+    return p[keep]
+
+
+def export(B, path, base_e, base_n):
+    roads = B.R.roads
+    sel = [i for i, r in enumerate(roads)
+           if r["cls"] in DRIVABLE and len(r["c"]) >= 2 and truck_allowed(r["tags"])]
+    key = lambda p: (round(p[0], 2), round(p[1], 2))
+    use = defaultdict(int)
+    for i in sel:
+        co = roads[i]["line"].coords
+        for p in co:
+            use[key(p)] += 1
+        use[key(co[0])] += 1           # way ends are always nodes
+        use[key(co[-1])] += 1
+
+    node_id, nodes = {}, []
+    names = [""]
+    name_id = {"": 0}
+    edges, points = [], []
+    npts = 0
+
+    def node(p, hgt):
+        k = key(p)
+        v = node_id.get(k)
+        if v is None:
+            v = node_id[k] = len(nodes)
+            nodes.append((p[0] - base_e, p[1] - base_n, hgt))
+        return v
+
+    for i in sel:
+        r = roads[i]
+        t = r["tags"]
+        co = np.asarray(r["line"].coords)
+        so = np.r_[0.0, np.cumsum(np.hypot(*np.diff(co, axis=0).T))]
+        c, h, s = r["c"], r["h"], r["s"]
+        scale = s[-1] / max(so[-1], 1e-6)
+        cuts = [k for k in range(len(co)) if k == 0 or k == len(co) - 1 or use[key(co[k])] >= 2]
+        rev = t.get("oneway") == "-1"
+        flags = (1 if r["oneway"] else 0) | (2 if t.get("junction") in ("roundabout", "circular") else 0) \
+            | (4 if r["H"] > 0 else 0) | (8 if r["H"] < 0 else 0)
+        nm = t.get("ref") or t.get("name") or ""
+        if nm not in name_id:
+            name_id[nm] = len(names)
+            names.append(nm)
+        spd = speed_of(t, r["cls"])
+        for k0, k1 in zip(cuts[:-1], cuts[1:]):
+            p = _slice(c, h, s, so[k0] * scale, so[k1] * scale)
+            if len(p) < 2:
+                continue
+            p = _simplify(p)
+            a = node(co[k0], p[0, 2])
+            b = node(co[k1], p[-1, 2])
+            if a == b and len(p) < 3:
+                continue
+            if rev:
+                p = p[::-1]
+                a, b = b, a
+            length = float(np.hypot(*np.diff(p[:, :2], axis=0).T).sum())
+            edges.append((a, b, npts, len(p), flags, DRIVABLE.index(r["cls"]), min(r["lanes"], 255),
+                          min(spd, 255), name_id[nm], length))
+            q = p.copy()
+            q[:, 0] -= base_e
+            q[:, 1] -= base_n
+            points.append(q.astype(np.float32))
+            npts += len(p)
+
+    # keep the largest connected part (stray private roads, roads cut by the map edge)
+    parent = list(range(len(nodes)))
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    for e in edges:
+        ra, rb = find(e[0]), find(e[1])
+        if ra != rb:
+            parent[ra] = rb
+    roots = np.array([find(v) for v in range(len(nodes))])
+    big = np.bincount(roots).argmax()
+    keep_node = roots == big
+    new_id = np.cumsum(keep_node) - 1
+    kept_edges, kept_pts, off = [], [], 0
+    for e, p in zip(edges, points):
+        if not keep_node[e[0]]:
+            continue
+        kept_edges.append((int(new_id[e[0]]), int(new_id[e[1]]), off) + e[3:])
+        kept_pts.append(p)
+        off += len(p)
+    nodes = np.asarray(nodes, np.float32)[keep_node]
+    pts = np.concatenate(kept_pts) if kept_pts else np.zeros((0, 3), np.float32)
+    nb = json.dumps(names, ensure_ascii=False).encode("utf-8")
+    with open(path, "wb") as f:
+        f.write(b"NLRG" + struct.pack("<IddIIII", 1, base_e, base_n, len(nodes), len(kept_edges), len(pts), len(nb)))
+        f.write(nodes.tobytes())
+        E = list(zip(*kept_edges)) if kept_edges else [[]] * 10
+        for col in (0, 1, 2, 3, 8):
+            f.write(np.asarray(E[col], np.uint32).tobytes())
+        f.write(np.asarray(E[9], np.float32).tobytes())
+        for col in (4, 5, 6, 7):
+            f.write(np.asarray(E[col], np.uint8).tobytes())
+        f.write(pts.astype(np.float32).tobytes())
+        f.write(nb)
+    total = sum(e[-1] for e in kept_edges) / 1000
+    print(f"  road graph: {len(nodes):,} nodes, {len(kept_edges):,} edges, {total:,.0f} km, "
+          f"{len(pts):,} shape points ({len(edges) - len(kept_edges)} edges outside the main network)", flush=True)

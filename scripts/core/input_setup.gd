@@ -28,6 +28,7 @@ func _enter_tree() -> void:
 
 	_keys("toggle_limiter", [KEY_L])
 	_keys("toggle_help", [KEY_F1])
+	_keys("nav_next", [KEY_N])
 	# Not F7-F9: the Godot editor uses those to pause/stop the running game.
 	_keys("bug_report", [KEY_B])
 	_ensure("bug_replay")

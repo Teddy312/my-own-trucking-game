@@ -8,6 +8,7 @@ var map: MapStreamer
 var truck: Truck
 var cam: TruckCamera
 var hud: Hud
+var nav: Navigator
 
 
 func _ready() -> void:
@@ -35,6 +36,12 @@ func _ready() -> void:
 		map.target = truck
 		map.origin_shifted.connect(truck.shift_origin)
 		map.load_around_now()
+		var roads: RoadGraph = (world as MapWorld).roads
+		if roads:
+			nav = Navigator.new(roads, map)
+			nav.truck = truck
+			add_child(nav)
+			map.origin_shifted.connect(func(_d: Vector3) -> void: nav._update_line())
 
 	cam = TruckCamera.new()
 	cam.name = "Camera"
@@ -46,11 +53,16 @@ func _ready() -> void:
 	hud.truck = truck
 	hud.camera = cam
 	hud.map = map
+	hud.nav = nav
 	add_child(hud)
+	if nav:
+		nav.arrived.connect(hud.show_arrival)
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("reset_truck"):
 		truck.reset_upright()
+	elif event.is_action_pressed("nav_next") and nav:
+		nav.next_destination()
 	elif event.is_action_pressed("ui_cancel"):
 		get_tree().quit()

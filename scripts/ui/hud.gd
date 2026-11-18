@@ -5,12 +5,19 @@ extends CanvasLayer
 var truck: Truck
 var camera: TruckCamera
 var map: MapStreamer
+var nav: Navigator
 
 var _speed: Label
 var _info: Label
 var _rpm_bar: ProgressBar
 var _help: Label
 var _debug: Label
+var _gps: PanelContainer
+var _gps_dist: Label
+var _gps_text: Label
+var _gps_info: Label
+var _arrived_until := 0.0
+var _arrived_text := ""
 
 const HELP_TEXT := """W / S      throttle / brake (hold S when stopped to reverse)
 A / D      steer
@@ -18,6 +25,7 @@ Space      handbrake
 C          switch camera (chase / cab)
 Right mouse look around   ·   Wheel  zoom
 L          speed limiter on/off
+N          GPS: next destination (cycles, then off)
 R          reset truck
 B          report a bug   ·   Shift+B  replay last bug position
 F1         hide this help   ·   Esc  quit
@@ -57,6 +65,29 @@ func _ready() -> void:
 	_info = Label.new()
 	_info.add_theme_font_size_override("font_size", 18)
 	box.add_child(_info)
+
+	_gps = PanelContainer.new()
+	_gps.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_gps.offset_left = -420.0
+	_gps.offset_top = 20.0
+	_gps.offset_right = -20.0
+	_gps.add_theme_stylebox_override("panel", style)
+	root.add_child(_gps)
+	var gbox := VBoxContainer.new()
+	_gps.add_child(gbox)
+	_gps_dist = Label.new()
+	_gps_dist.add_theme_font_size_override("font_size", 34)
+	gbox.add_child(_gps_dist)
+	_gps_text = Label.new()
+	_gps_text.add_theme_font_size_override("font_size", 20)
+	_gps_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_gps_text.custom_minimum_size = Vector2(370, 0)
+	gbox.add_child(_gps_text)
+	_gps_info = Label.new()
+	_gps_info.add_theme_font_size_override("font_size", 15)
+	_gps_info.add_theme_color_override("font_color", Color(1, 1, 1, 0.7))
+	gbox.add_child(_gps_info)
+	_gps.visible = false
 
 	_help = Label.new()
 	_help.text = HELP_TEXT
@@ -98,3 +129,38 @@ func _process(_delta: float) -> void:
 		dbg += "   RD %.0f, %.0f   tiles %d (+%d loading)" % [rd[0], rd[1], map.loaded_count(), map.pending_count()]
 	dbg += "\nMap data © OpenStreetMap contributors" if map else ""
 	_debug.text = dbg
+	_update_gps()
+
+
+func show_arrival(dest_name: String) -> void:
+	_arrived_text = "You have arrived at " + dest_name
+	_arrived_until = Time.get_ticks_msec() / 1000.0 + 6.0
+
+
+func _update_gps() -> void:
+	if nav and nav.has_route():
+		_gps.visible = true
+		var m := nav.next_maneuver()
+		if m.is_empty():
+			_gps_dist.text = ""
+			_gps_text.text = "Follow the road"
+		else:
+			_gps_dist.text = _fmt_dist(m.dist)
+			_gps_text.text = m.text
+		var mins := roundi(nav.remaining_s() / 60.0)
+		_gps_info.text = "%s  ·  %s  ·  %d min" % [nav.dest_name, _fmt_dist(nav.remaining_m()), mins]
+	elif Time.get_ticks_msec() / 1000.0 < _arrived_until:
+		_gps.visible = true
+		_gps_dist.text = "Arrived"
+		_gps_text.text = _arrived_text
+		_gps_info.text = "Press N for the next destination"
+	else:
+		_gps.visible = false
+
+
+static func _fmt_dist(m: float) -> String:
+	if m >= 1000.0:
+		return "%.1f km" % (m / 1000.0)
+	if m >= 100.0:
+		return "%d m" % (roundi(m / 50.0) * 50)
+	return "%d m" % (roundi(m / 10.0) * 10)
