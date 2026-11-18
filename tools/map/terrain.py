@@ -51,9 +51,13 @@ class Terrain:
         nx = int((x1 - self.x0) / RES)
         ny = int((y1 - self.y0) / RES)
         cache = os.path.join(cache_dir or ahn_dir, "terrain_cache.npz")
+        z = None
         if os.path.exists(cache) and os.path.getmtime(cache) > max(os.path.getmtime(f) for f in files):
             z = np.load(cache)
-            self.dtm, self.dsm = z["dtm"], z["dsm"]
+            if "valid" not in z:
+                z = None
+        if z is not None:
+            self.dtm, self.dsm, self.valid = z["dtm"], z["dsm"], z["valid"]
             print(f"  terrain: cached {self.dtm.shape} ({time.time() - t0:.0f}s)", flush=True)
         else:
             dtm = np.full((ny, nx), np.nan, np.float32)
@@ -69,6 +73,7 @@ class Terrain:
                         if a.shape == (px, px):
                             arr[row:row + px, col:col + px] = a
             valid = np.isfinite(dtm)
+            self.valid = valid
             print(f"  terrain: {valid.mean() * 100:.0f}% of DTM cells measured, filling the rest...", flush=True)
             from scipy import ndimage
             if valid.any():
@@ -78,7 +83,7 @@ class Terrain:
                 dtm[:] = 0.0
             dtm = ndimage.gaussian_filter(dtm, sigma=1.0).astype(np.float32)
             self.dtm, self.dsm = dtm, dsm
-            np.savez(cache, dtm=dtm, dsm=dsm)
+            np.savez(cache, dtm=dtm, dsm=dsm, valid=valid)
             print(f"  terrain: {dtm.shape[1]}x{dtm.shape[0]} cells, {np.nanmin(dtm):.1f}..{np.nanmax(dtm):.1f} m NAP "
                   f"({time.time() - t0:.0f}s)", flush=True)
         self._grid_cache = {}
@@ -100,6 +105,19 @@ class Terrain:
         d = self.dtm
         return ((d[iy, ix] * (1 - ux) + d[iy, ix + 1] * ux) * (1 - uy)
                 + (d[iy + 1, ix] * (1 - ux) + d[iy + 1, ix + 1] * ux) * uy)
+
+    def measured(self, e, n):
+        """True where the DTM cell holds a real ground measurement (not a filled hole:
+        water, buildings, under bridges)."""
+        e = np.asarray(e, np.float64)
+        n = np.asarray(n, np.float64)
+        ix = ((e - self.x0) / RES).astype(np.int64)
+        iy = ((self.y1 - n) / RES).astype(np.int64)
+        ny, nx = self.valid.shape
+        ok = (ix >= 0) & (ix < nx) & (iy >= 0) & (iy < ny)
+        out = np.zeros(e.shape, bool)
+        out[ok] = self.valid[iy[ok], ix[ok]]
+        return out
 
     def dsm_at(self, e, n):
         """Nearest DSM value (NaN where nothing was measured, e.g. water)."""

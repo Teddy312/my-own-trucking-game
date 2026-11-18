@@ -30,7 +30,7 @@ When the user reports a bug:
 - Headless: `godot --headless --path . --fixed-fps 60 res://tests/drive_test.tscn -- --test-world`
   and `res://tests/map_drive_test.tscn` (needs map_data/ copied into the repo checkout here)
 - Route autopilot: `res://tests/route_drive_test.tscn -- <route> [kmh] [seconds]`, routes in tests/data/routes.json
-  (botlektunnel, flyover). `res://tests/view_shot.tscn -- out.png <route> <idx> <yaw> <pitch> <dist>` renders a view.
+  (botlektunnel, flyover, a15_hartel = 2026-11-18 crash spot at 120 km/h). `res://tests/view_shot.tscn -- out.png <route> <idx> <yaw> <pitch> <dist>` renders a view.
 - Screenshots: xvfb-run + `--rendering-driver vulkan` with lavapipe (`VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json`,
   apt package mesa-vulkan-drivers). This is slow (around 3 min). `--rendering-driver opengl3` is fast but its colours are off.
 - Nodes that must keep running while the game is paused need `process_mode = PROCESS_MODE_ALWAYS`.
@@ -41,7 +41,8 @@ When the user reports a bug:
   `data\rotterdam_a15.ndjson.gz` (~60 MB). Stage that plus `data\ahn\*.tif` (450 files, stage in batches of 50)
   and build here (needs scipy, tifffile, shapely 2.2, pyproj):
   `python3 tools/map/build_map.py rotterdam_a15.ndjson.gz <out> --ahn <ahn dir> [--routes tests/data/routes.json]`
-  (~5 min prep + ~25 min for 1029 tiles; use --jobs 1: each worker copies the ~5 GB builder). `--cache builder.pkl` pickles the prepared builder so
+  (~5 min prep + ~16 min for 1029 tiles with --jobs 2; gc.freeze() before fork keeps the ~5 GB builder shared,
+  but each extra worker still costs ~1 GB). `--cache builder.pkl` pickles the prepared builder so
   tile-only changes rebuild fast (delete it after changing anything before build_tile). `--only tx0,ty0,tx1,ty1`.
 - Deliver `<name>.nlmap` + `<name>.json` to the checkout's `map_data\` with device_commit_files (git-ignored;
   files over the commit limit go SendUserFile -> fileUuid).
@@ -52,7 +53,9 @@ When the user reports a bug:
   DTM holes (water, under bridges) are filled from the nearest cell, smoothed (sigma 5 m), cached as
   terrain_cache.npz. Terrain = 20 m triangle grid; per tile, roads/rails/landuse/land form one non-overlapping
   cover draped on it (tile format NLT2: FLAT + GROUND count = its collision). Vertex height = AHN, or on
-  at-grade roads the road's own profile g (smoothed AHN along the centreline, ends pinned to the OSM node).
+  at-grade roads the road's own profile g (smoothed AHN along the centreline; DTM gaps bridged along the
+  road from its measured samples; ends pinned to one value per OSM node, from the at-grade roads there).
+  A point on several roads takes the highest class (motorway over cycle path), then the nearest centreline.
   Ground mesh uses `LowPoly.ground_material()` (flat normals from screen derivatives).
 - Water: areas > 200,000 m2 at +0.3 NAP, smaller at bank p10 - 0.8 (clamped -7..0.3). Banks/quays (section 3)
   from bank height down to level - 1.5. Water bed collision at -30 (group "water_bed"); the truck resets
@@ -60,7 +63,9 @@ When the user reports a bug:
 - Elevation: bridges use the DSM deck height along the road (median + smoothing) when >= 50% measured, else
   max ground + _structure_height (6 m per layer, 10 m over >250 m water, 3.5 m over 40-250 m). Tunnels:
   ground min - 8, or min(ground, 0) - 14 under water. Ramps spread via multi-source Dijkstra over the road
-  vertex graph (4-8% grades) until they meet the real ground, so real embankments are used as-is.
+  vertex graph (4-8% grades) until they meet the real ground; per road h = max(g, ramp cones) (min for
+  tunnels), so real embankments are used as-is and dips in g can't add to a ramp. Ramp parts within
+  LOW_RAMP (0.5 m) of g are draped like at-grade roads (low_by_tile), only the rest is built.
   elev = structure or |h - g| > 0.3: built as ribbons (sections 7 LIT + 8 COLL). Deep spans (>= 3.5 m, bridges
   >= 2 m) get deck slab + pillars over the ground; other ribbon segments cut the ground away and get walls
   down/up to the AHN ground (+ abutments where they meet a span). Walls/pillars inside another road at that
