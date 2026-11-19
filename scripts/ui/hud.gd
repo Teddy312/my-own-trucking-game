@@ -44,7 +44,8 @@ N          GPS: next company (cycles, then off)
 R          reset truck
 B          report a bug   ·   Shift+B  replay last bug position
 F2         driving settings (gearbox, controller, wheel)   ·   F4  repair (test)
-F1         hide this help   ·   Esc  quit
+F5         quick save   ·   Esc  menu (save, load, new game, quit)
+F1         hide this help
 Gamepad: RT/LT throttle/brake, left stick steer, LB/RB shift, Y camera, Start engine"""
 
 

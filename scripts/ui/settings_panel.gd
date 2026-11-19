@@ -7,6 +7,7 @@ extends CanvasLayer
 const GEARBOXES := [["automated", "Automated"], ["sequential", "Sequential"], ["h_shifter", "H-shifter + clutch"]]
 const LAYOUTS := [["6_range", "6 slots + range (gears 1-6 / 7-12)"], ["3_range_split", "3 slots + range + splitter"], ["12", "12 slots"]]
 const PARKING := [["ask", "Ask on arrival"], ["easy", "Easy (yellow box)"], ["hard", "Hard (back into a dock)"]]
+const AUTOSAVE := [[5, "Every 5 minutes"], [10, "Every 10 minutes"], [0, "Off (still saves after deliveries)"]]
 const CONTROLLERS := [["keyboard", "Keyboard"], ["controller", "Controller"], ["wheel", "Steering wheel"]]
 
 var _root: PanelContainer
@@ -52,6 +53,7 @@ func _build() -> void:
 	_option("Gearbox", "gearbox", GEARBOXES)
 	_option("H-shifter layout", "h_layout", LAYOUTS)
 	_option("Parking at delivery", "parking", PARKING)
+	_option("Autosave", "autosave_minutes", AUTOSAVE)
 	var ac := CheckBox.new()
 	ac.text = "Automatic clutch for the H-shifter"
 	ac.button_pressed = Settings.get_value("auto_clutch", false)
@@ -96,10 +98,11 @@ func _option(label: String, key: String, items: Array) -> void:
 	row.add_child(l)
 	var ob := OptionButton.new()
 	ob.custom_minimum_size.x = 300
-	var cur: String = Settings.get_value(key, items[0][0])
+	var cur: Variant = Settings.get_value(key, items[0][0])
 	for i in items.size():
 		ob.add_item(items[i][1], i)
-		if items[i][0] == cur:
+		var num := typeof(cur) in [TYPE_INT, TYPE_FLOAT] and typeof(items[i][0]) in [TYPE_INT, TYPE_FLOAT]
+		if (num and float(items[i][0]) == float(cur)) or (not num and str(items[i][0]) == str(cur)):
 			ob.select(i)
 	ob.item_selected.connect(func(i: int) -> void:
 		Settings.set_value(key, items[i][0])

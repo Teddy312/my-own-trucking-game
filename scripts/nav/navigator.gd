@@ -19,6 +19,8 @@ var truck: Node3D
 var destinations: Array = []      # [{name, e, n}]
 var dest_index := -1
 var dest_name := ""
+var dest_e := 0.0                 # grid E/N of the destination (for saves)
+var dest_n := 0.0
 
 # The active route: polyline in graph coordinates (x, y, h) with cumulative distance
 # and time, and maneuvers [{s, text, kind}] sorted by s.
@@ -93,6 +95,8 @@ func next_destination() -> void:
 
 func set_destination(e: float, n: float, label: String) -> bool:
 	dest_name = label
+	dest_e = e
+	dest_n = n
 	_goal = graph.nearest(e - graph.base_e, n - graph.base_n, NAN, Vector2.ZERO, 300.0)
 	if _goal.is_empty():
 		push_warning("No road near destination %s" % label)

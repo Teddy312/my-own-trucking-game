@@ -158,6 +158,17 @@ When the user reports a bug:
   repair; prints RESULT ok). tests/damage_shot.tscn -- out.png [panel] --test-world renders dents / the panel.
   In tests use Settings.set_value(k, v, false) so nothing is saved.
 
+## Saves (2026-11-19)
+- scripts/core/save_manager.gd (node "Saves" in main): user://saves/<id>.json, FORMAT 1 (+ _migrate for future
+  formats; newer formats are refused). Snapshot on the main thread (truck grid pos/heading/gear/engine/limiter/
+  damage, career = JobManager.career_to_dict, job = job_to_dict incl. coupled trailer, GPS target), written on a
+  worker thread to .tmp then renamed. Autosave every Settings "autosave_minutes" (5/10/0) into 3 rotating
+  auto_N slots, only after 3 s of calm driving (upright, no impact, not falling), plus after each delivery/repair
+  (JobManager.saved). F5 = quick save; Esc = scripts/ui/pause_menu.gd (resume/save/load/new game/settings/quit,
+  pauses the tree). On start the newest save loads (skip with -- --new-game). Saves are only active when
+  main.tscn is the running scene (not in tests) unless saves.enabled is set; tests/save_test.tscn uses
+  user://saves_test. career.json is only read as a legacy starting point.
+
 ## Conventions
 - VehicleBody3D: +Z forward, +X = left/driver side, origin at ground between axles.
 - Low-poly look: flat-shaded vertex-coloured meshes via `LowPoly` (scripts/core/low_poly.gd), one shared material.

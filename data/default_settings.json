@@ -4,6 +4,7 @@
   "h_layout": "6_range",
   "auto_clutch": false,
   "parking": "ask",
+  "autosave_minutes": 5,
   "controller": "keyboard",
   "rumble": 0.7,
   "wheel": {

@@ -12,6 +12,8 @@ signal changed
 signal delivered(result: Dictionary)
 ## The HUD shows this as a choice (1 easy, 2 hard, 3 skip); empty text hides it.
 signal prompt(text: String)
+## Something worth saving happened (delivery, repair): SaveManager autosaves.
+signal saved
 
 enum State { IDLE, TO_PICKUP, TO_DELIVERY }
 
@@ -769,15 +771,10 @@ func _unhandled_input(event: InputEvent) -> void:
 
 # --- save -----------------------------------------------------------------------
 
-func _exit_tree() -> void:
-	_save()
-
-
+## Money and stats live in save games now (SaveManager); career.json from before saves
+## existed is read once as the starting point.
 func _save() -> void:
-	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
-	if f:
-		f.store_string(JSON.stringify({"version": SAVE_VERSION, "money": money, "jobs_done": jobs_done,
-			"km": km_driven, "stats": stats}))
+	saved.emit()
 
 
 func _load() -> void:
@@ -785,10 +782,75 @@ func _load() -> void:
 		return
 	var d: Variant = JSON.parse_string(FileAccess.get_file_as_string(SAVE_PATH))
 	if d is Dictionary:
-		money = int(d.get("money", 0))
-		jobs_done = int(d.get("jobs_done", 0))
-		km_driven = float(d.get("km", 0.0))
-		var s: Variant = d.get("stats", {})
-		if s is Dictionary:
-			for k in s:
-				stats[k] = int(s[k])
+		career_from_dict(d)
+
+
+func career_to_dict() -> Dictionary:
+	return {"money": money, "jobs_done": jobs_done, "km": km_driven, "stats": stats.duplicate()}
+
+
+func career_from_dict(d: Dictionary) -> void:
+	money = int(d.get("money", 0))
+	jobs_done = int(d.get("jobs_done", 0))
+	km_driven = float(d.get("km", 0.0))
+	for k in stats:
+		stats[k] = 0
+	var s: Variant = d.get("stats", {})
+	if s is Dictionary:
+		for k in s:
+			stats[k] = int(s[k])
+
+
+## Current job + trailer for a save game (trailer: coupled or not; a waiting trailer respawns).
+func job_to_dict() -> Dictionary:
+	if state == State.IDLE:
+		return {}
+	var j := job.duplicate()
+	j.state = state
+	j.coupled = trailer != null
+	return j
+
+
+## Restore a job from a save. Call after the truck is placed and the tiles are loaded.
+func job_from_dict(d: Dictionary) -> void:
+	if trailer:
+		var old := trailer
+		_uncouple()
+		old.queue_free()
+	if waiting:
+		waiting.queue_free()
+		waiting = null
+	_clear_highlights()
+	_set_prompt(false)
+	state = State.IDLE
+	job = {}
+	_beacon.visible = false
+	nav.clear()
+	if d.is_empty() or not d.has("from") or company(str(d.from)).is_empty() or company(str(d.to)).is_empty():
+		make_offers()
+		return
+	job = d.duplicate()
+	for k in ["pickup_bay", "delivery_bay", "tonnes"]:
+		job[k] = int(job.get(k, 0))
+	for k in ["elapsed", "time_limit", "km_start", "damage_start", "km", "pay"]:
+		job[k] = float(job.get(k, 0.0))
+	var st := int(d.get("state", State.TO_PICKUP))
+	job.erase("state")
+	job.erase("coupled")
+	if st == State.TO_DELIVERY and d.get("coupled", false):
+		var t := _make_trailer()
+		get_parent().add_child(t)
+		_place_behind_truck(t)
+		couple(t)
+		_go_deliver()
+	else:
+		state = State.TO_PICKUP
+		var src := company(job.from)
+		var yd := yard_of(job.from)
+		if yd:
+			var g := yd.entrance_grid()
+			nav.set_destination(g.x, g.y, src.name)
+		else:
+			_show_beacon(src.spot, Color(1.0, 0.6, 0.1, 0.35))
+			nav.set_destination(float(src.e), float(src.n), src.name)
+	changed.emit()

@@ -10,6 +10,7 @@ var cam: TruckCamera
 var hud: Hud
 var nav: Navigator
 var jobs: JobManager
+var saves: SaveManager
 
 
 func _ready() -> void:
@@ -80,11 +81,24 @@ func _ready() -> void:
 	if nav:
 		nav.arrived.connect(hud.show_arrival)
 
+	# Saves: only when this scene is the game itself (tests run main.tscn inside their own scene).
+	saves = SaveManager.new()
+	saves.name = "Saves"
+	saves.main = self
+	saves.enabled = map != null and get_tree().current_scene == self and not OS.get_cmdline_user_args().has("--no-saves")
+	add_child(saves)
+	saves.message.connect(hud.show_message)
+	var pause := PauseMenu.new()
+	pause.name = "PauseMenu"
+	pause.saves = saves
+	pause.settings_panel = settings_panel
+	add_child(pause)
+	if saves.enabled and not OS.get_cmdline_user_args().has("--new-game"):
+		saves.load_newest.call_deferred()
+
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("reset_truck"):
 		truck.reset_upright()
 	elif event.is_action_pressed("nav_next") and nav:
 		nav.next_destination()
-	elif event.is_action_pressed("ui_cancel"):
-		get_tree().quit()
