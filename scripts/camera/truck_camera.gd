@@ -2,16 +2,17 @@ class_name TruckCamera
 extends Camera3D
 ## Chase, cab and top-down cameras; C cycles through them. Hold the right mouse button to
 ## look around, mouse wheel to zoom (chase distance / top-down height).
-## Cab: a wide field of view (Settings "cab_fov", vertical degrees) looking a little down and
-## right, so the instrument cluster and the sat nav are in view without moving the camera.
+## Cab: looks straight ahead; the eye point sits far enough back from the dash and the field of
+## view (Settings "cab_fov", vertical degrees) is wide enough that the instrument cluster and
+## the sat nav are in view without moving the camera.
 ## Top-down: heading-up from above; the view slides ahead of the truck when driving forwards
 ## and behind it (over the trailer) when reversing.
 
 enum Mode { CHASE, CAB, TOP }
 
-const SEAT := Vector3(0.55, 2.62, 2.30)   # driver's eyes (left-hand drive)
-const CAB_PITCH := -0.22                  # default cab view: down to see the dash...
-const CAB_YAW := -0.08                    # ...and a little right, towards the sat nav
+const SEAT := Vector3(0.55, 2.62, 2.05)   # driver's eyes (left-hand drive)
+const CAB_PITCH := 0.0                    # default cab view: straight ahead
+const CAB_YAW := 0.0
 const CHASE_FOV := 62.0
 
 var target: Truck
@@ -107,7 +108,7 @@ func _process(delta: float) -> void:
 		# straight down, truck's forward at the top of the screen
 		global_basis = Basis.looking_at(Vector3.DOWN, fw)
 	else:
-		fov = float(Settings.get_value("cab_fov", 75.0))
+		fov = float(Settings.get_value("cab_fov", 72.0))
 		if not _dragging:
 			look_yaw = lerpf(look_yaw, 0.0, 1.0 - exp(-2.0 * delta))
 			look_pitch = lerpf(look_pitch, CAB_PITCH, 1.0 - exp(-2.0 * delta))

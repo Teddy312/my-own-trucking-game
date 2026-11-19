@@ -449,7 +449,7 @@ func _build_interior() -> void:
 	_interior.add_child(m.instance("Cab"))
 
 	_steering_wheel = Node3D.new()
-	_steering_wheel.position = Vector3(0.55, 2.2, 2.62)
+	_steering_wheel.position = Vector3(0.55, 1.98, 2.5)
 	_steering_wheel.rotation.x = 0.7
 	_interior.add_child(_steering_wheel)
 	var sw := LowPoly.new()
