@@ -242,6 +242,9 @@ def road_geometry(t):
     if not oneway and lanes == 1 and cls in ("tertiary", "unclassified", "residential", "secondary", "primary"):
         lanes = 2
     w = lanes * lane_w
+    if oneway and lanes == 1 and cls in ("primary", "secondary", "tertiary", "unclassified", "residential",
+                                          "primary_link", "secondary_link", "tertiary_link", "trunk_link"):
+        w += 0.8                # a one-lane one-way road (roundabout legs, slip roads) gets edges
     if cls == "motorway":
         w += 3.5 + 0.8          # hard shoulder + left verge strip
     elif cls in ("motorway_link", "trunk"):
@@ -720,6 +723,10 @@ class Builder:
         self._link_roads()
         self._ground_profiles()
         self._compute_heights()
+        for i in getattr(self, "_opp", {}):
+            r = R.roads[i]
+            if r.get("elev"):
+                r["pave"] = self._median_pave(i, r)
         self.road_polys = [self._road_polygon(r) for r in R.roads]
         self.road_tree = shapely.STRtree(self.road_polys)
         self.road_lines = np.array([LineString(r["c"]) if len(r["c"]) >= 2 else r["line"] for r in R.roads])
@@ -1016,6 +1023,8 @@ class Builder:
             pts = shapely.points(c)
             d_best = np.full(len(c), np.inf)
             w_best = np.zeros(len(c))
+            j_best = np.full(len(c), -1)
+            s_best = np.zeros(len(c))
             for b in tree.query(LineString(c).buffer(40.0, quad_segs=1)):
                 j = idx[b]
                 if j == i:
@@ -1034,7 +1043,9 @@ class Builder:
                     wl = o["half"] + self._shoulders(o)[0]
                     d_best[ok] = d[ok]
                     w_best[ok] = np.interp(sj[ok], o["s"], wl)
-            out[i] = (d_best, w_best)
+                    j_best[ok] = j
+                    s_best[ok] = sj[ok]
+            out[i] = (d_best, w_best, j_best, s_best)
         return out
 
     def _separate_carriageways(self):
@@ -1055,7 +1066,7 @@ class Builder:
         moved, worst = 0, []
         for i in idx:
             r = roads[i]
-            d, wj = pairs[i]
+            d, wj = pairs[i][:2]
             if not np.isfinite(d).any():
                 continue
             wl = r["half"] + self._shoulders(r)[0]
@@ -1191,6 +1202,30 @@ class Builder:
         """Small render offset so overlapping elevated ribbons don't z-fight."""
         return GROUP_Y[ROAD[r["cls"]][2]] + 0.012 + 0.004 * RANK.get(r["cls"], 0)
 
+    def _median_pave(self, i, r):
+        """Extra left width that paves a narrow median of a structure (trough, viaduct, ramp)
+        up to its middle when the opposite carriageway is a structure at the same height: two
+        separate cuts left a 12 m high ground ridge between the halves of the Botlek tunnel
+        approach, and moved-apart decks left a slot between them."""
+        d, w, j, sj = self._opp[i]
+        hh, sl = r["half"], self._shoulder_profile(r)[0]
+        roads = self.R.roads
+        out = np.zeros(len(r["c"]))
+        for k in range(len(out)):
+            if j[k] < 0 or not np.isfinite(d[k]):
+                continue
+            o = roads[j[k]]
+            if not o.get("elev"):
+                continue
+            gap = d[k] - (hh[k] + sl[k]) - w[k]
+            ho = float(np.interp(sj[k], o["s"], o["h"]))
+            if 0.0 < gap < 14.0 and abs(ho - r["h"][k]) < 1.0:
+                out[k] = gap / 2.0 + 0.1
+        if out.any() and len(out) >= 3:
+            from scipy.ndimage import maximum_filter1d, gaussian_filter1d
+            out = gaussian_filter1d(maximum_filter1d(out, 5, mode="nearest"), 1.5, mode="nearest")
+        return out
+
     def _edges(self, r):
         """Left/right road edges (E/N) and heights per vertex, with short straight
         extensions at joints so consecutive pieces meet without wedges."""
@@ -1198,10 +1233,8 @@ class Builder:
         if r["cls"] in RANK and r["oneway"]:
             sl, sr = self._shoulder_profile(r)
             hh, f = r["half"], r["fade"]
-            if r.get("elev") and "shift" in r:
-                # moved-apart carriageway built as a structure (trough, ramp, viaduct): pave the
-                # median back across, or a slot opens between the two decks
-                sl = sl + np.maximum(0.0, r["shift"] - MEDIAN_GAP / 2 + 0.1)
+            if "pave" in r:
+                sl = sl + r["pave"]
             lw, rw = (hh + sl) * f, (hh + sr) * f
             e0 = 1.5 if r["pred"] is not None else 0.0
             e1 = 1.5 if r["succ"] is not None else 0.0
@@ -1375,6 +1408,49 @@ class Builder:
             e = float(np.median(v)) if len(v) else ge
             ends.append(max(ge, min(e, ge + 1.5)))
         floor = min(ends) - 0.5
+        # Built after the AHN survey (A24 Blankenburgverbinding, new A16): the surface model
+        # still sees the old ground, so the "deck" lies on the road it should cross. A deck
+        # must clear every lower road it crosses; if it doesn't, fall back to the heuristic.
+        line = r["line"]
+        cl = LineString(c)
+        # over water the surface model sees a deck that exists; a new bridge (Suurhoffbrug over
+        # the Hartelkanaal) leaves only water (no returns) and banks there
+        wi, wk = self.water_tree.query(shapely.points(c), predicate="within")
+        wlen = sum(line.intersection(self.water_geoms[k]).length
+                   for k in self.water_tree.query(line, predicate="intersects"))
+        if wlen > 20.0 and len(wi) >= 3:
+            dw = d[wi]
+            seen = np.isfinite(dw) & (dw > np.asarray(self.water_level)[wk] + 1.0)
+            if seen.mean() < 0.3:
+                self._deck_unseen.append((r["tags"].get("ref") or r["tags"].get("name", ""), round(float(s[-1])),
+                                          "water", round(float(wlen)), [round(float(x)) for x in c[wi[len(wi) // 2]]]))
+                return None
+        for j in self._line_tree.query(line, predicate="crosses"):
+            r2 = self.R.roads[j]
+            t2 = r2["tags"]
+            if j == i or eff_layer(t2) >= my_layer or t2.get("tunnel") not in (None, "no"):
+                continue
+            # clearance a deck needs over that road: cycle/foot underpasses are low and are
+            # often dug in a little (their own ground profile g is lower than the land beside)
+            slow = t2.get("highway") in ("cycleway", "footway", "path", "steps", "pedestrian",
+                                         "bridleway", "track")
+            need = 2.0 if slow else 3.5
+            x = line.intersection(r2["line"])
+            l2 = LineString(r2["c"])
+            for pt in getattr(x, "geoms", [x]):
+                if pt.geom_type != "Point":
+                    continue
+                sk = cl.project(pt)
+                dk = float(np.interp(sk, s, np.maximum(out, floor)))
+                gk = float(np.interp(l2.project(pt), r2["s"], r2["g"]))
+                # unseen = the surface model there sees the road below, not a deck over it
+                # (a tight but real deck keeps its measured height)
+                near = np.isfinite(d) & (np.abs(s - sk) < 6.0)
+                dm = float(np.median(d[near])) if near.any() else gk
+                if dk < gk + need and dm < gk + 1.5:
+                    self._deck_unseen.append((r["tags"].get("ref") or r["tags"].get("name", ""), round(float(s[-1])),
+                                              t2.get("highway"), round(dk - gk, 1), [round(pt.x), round(pt.y)]))
+                    return None
         if np.any(out < floor - 0.5):
             self._deck_raised = getattr(self, "_deck_raised", [])
             k = int(np.argmin(out))
@@ -1445,11 +1521,31 @@ class Builder:
         over_tree = shapely.STRtree([roads[i]["line"].buffer(roads[i]["width"] / 2 + 2.5, quad_segs=2)
                                      for i in over_ids])
         over_layer = [eff_layer(roads[i]["tags"]) for i in over_ids]
+        self._line_tree = line_tree
+        self._deck_unseen = []
         for i, r in enumerate(roads):
             if H[i] > 0:
                 p = self._deck_profile(i, r, over_tree, over_ids, over_layer)
                 if p is not None:
                     deck[i] = p
+        # decks measured separately meet at one height where they join (a 0.7 m step between
+        # two pieces of the Beneluxplein viaduct caught trucks)
+        ends_at = defaultdict(list)
+        for i in deck:
+            ends_at[way_vids[i][0]].append((i, 0))
+            ends_at[way_vids[i][-1]].append((i, 1))
+        shift_end = defaultdict(lambda: [0.0, 0.0])
+        for v, lst in ends_at.items():
+            if len(lst) < 2:
+                continue
+            vals = [deck[i][0] if e == 0 else deck[i][-1] for i, e in lst]
+            tgt = float(np.mean(vals))
+            for (i, e), x in zip(lst, vals):
+                shift_end[i][e] = tgt - x
+        for i, (d0, d1) in shift_end.items():
+            s_ = roads[i]["s"]
+            L = max(min(40.0, s_[-1] / 2.0), 1.0)
+            deck[i] = deck[i] + d0 * smoothstep(1.0 - s_ / L) + d1 * smoothstep(1.0 - (s_[-1] - s_) / L)
         # the rest: connected structure pieces share one heuristic height
         parent = list(range(len(roads)))
 
@@ -1475,7 +1571,14 @@ class Builder:
         for members in group.values():
             gs = np.concatenate([G[way_vids[m]] for m in members])
             if H[members[0]] > 0:
-                v = float(gs.max()) + max(H[m] for m in members)
+                # clearance over what's under the deck; the ends sit on the approach
+                # embankments and only set a minimum (Suurhoffbrug: 10 m dike, canal below)
+                mid = np.concatenate([G[way_vids[m][1:-1]] for m in members])
+                ends = np.concatenate([G[[way_vids[m][0], way_vids[m][-1]]] for m in members])
+                if len(mid):
+                    v = max(float(mid.max()) + max(H[m] for m in members), float(ends.max()))
+                else:
+                    v = float(gs.max()) + max(H[m] for m in members)
             else:
                 v = min((min(float(gs.min()), 0.0) if H[m] <= -14 else float(gs.min())) + H[m] for m in members)
             for m in members:
@@ -1557,7 +1660,8 @@ class Builder:
                     delta = tgt - (h[0] if end == 0 else h[-1])
                     if 0.02 < abs(delta) < 4.0:
                         dist_end = r["s"] if end == 0 else r["s"][-1] - r["s"]
-                        h = h + delta * smoothstep(1.0 - dist_end / 40.0)
+                        # within this road only, so its other end stays where its neighbour is
+                        h = h + delta * smoothstep(1.0 - dist_end / max(min(40.0, r["s"][-1]), 1.0))
                 r["h"] = h
             else:
                 r["h"] = r["g"].copy()
@@ -1569,6 +1673,11 @@ class Builder:
         nt = sum(1 for h in H if h < 0)
         print(f"  heights: {nb} bridge ways ({len(deck)} with measured deck), {nt} tunnel ways, "
               f"{elevated} elevated/sunken ways ({time.time() - t0:.0f}s)", flush=True)
+        unseen = getattr(self, "_deck_unseen", [])
+        print(f"  {len(unseen)} bridge decks the surface model doesn't see over the road below (newer than "
+              f"AHN): heuristic height", flush=True)
+        for x in unseen[:12]:
+            print("     ", x, flush=True)
         raised = getattr(self, "_deck_raised", [])
         print(f"  {len(raised)} bridge decks raised to their lower end (narrow decks)", flush=True)
         for x in sorted(raised, key=lambda x: -x[3])[:40]:
@@ -1792,8 +1901,8 @@ class Builder:
                     median = np.isfinite(d) & (d < 40.0)
                     # in the middle of a narrow median, else 0.45 m off the edge
                     gap = d - self._pad_ends(r, r["half"] + self._shoulders(r)[0]) - self._pad_ends(r, opp[1])
-                    if r.get("elev") and "shift" in r:
-                        gap = gap - 2.0 * self._pad_ends(r, np.maximum(0.0, r["shift"] - MEDIAN_GAP / 2 + 0.1))
+                    if "pave" in r:
+                        gap = gap - 2.0 * self._pad_ends(r, r["pave"])
                     off = np.where(np.isfinite(gap), np.clip(gap / 2.0, -0.6, 0.45), 0.45)
                 probe = P + nrm * 4.0
                 g = T.raster(probe[:, 0], probe[:, 1])
@@ -1881,6 +1990,19 @@ class Builder:
         self._cands.append((i, pc, base, ztop, bin_, lit, coll))
 
     # ---- markings ----------------------------------------------------------------
+    def _crosses_at(self, i, j, pt):
+        """True where road o meets road r at a real angle (a junction box), not a shallow merge:
+        lane lines of crossing roads used to run straight through each other's junction."""
+        def tangent(rr, line, p):
+            sk = line.project(shapely.Point(p))
+            k = int(np.clip(np.searchsorted(rr["s"], sk), 1, len(rr["c"]) - 1))
+            t = rr["c"][k] - rr["c"][k - 1]
+            return t / max(np.hypot(*t), 1e-6)
+        roads = self.R.roads
+        a = tangent(roads[i], self.road_lines[i], pt)
+        b = tangent(roads[j], self.road_lines[j], pt)
+        return abs(float(a @ b)) < 0.85          # more than ~32 degrees apart
+
     def _build_markings(self):
         roads = self.R.roads
         ranked = [i for i, r in enumerate(roads) if r["cls"] in RANK]
@@ -1938,8 +2060,10 @@ class Builder:
             pi, gi = inner_tree.query(shapely.points(centres), predicate="within")
             for p_idx, g_idx in zip(pi, gi):
                 j = ranked[g_idx]
-                if j == i or j in r.get("nbrs", ()):
+                if j == i or j == r["pred"] or j == r["succ"]:
                     continue
+                if j in r.get("nbrs", ()) and not self._crosses_at(i, j, centres[p_idx]):
+                    continue                    # slip road merging / splitting: keep its lines
                 if RANK[roads[j]["cls"]] >= my_rank:
                     o = roads[j]
                     if r["elev"] or o["elev"]:          # different levels: flyover, not a junction
@@ -2125,6 +2249,28 @@ class Builder:
         use = np.abs(d[qi] - hr) < 1.5
         h[ci[qi[use]]] = d[qi[use]]
 
+    @staticmethod
+    def _robust_intersection(g, remaining):
+        """Intersection that survives GEOS topology errors: snap both sides, else clean them with
+        a tiny buffer, else intersect piece by piece and skip only the pieces that still fail."""
+        for fix in (lambda x: shapely.set_precision(shapely.make_valid(x), SNAP),
+                    lambda x: shapely.make_valid(x).buffer(0.002).buffer(-0.002)):
+            try:
+                return shapely.intersection(fix(g), fix(remaining), grid_size=SNAP)
+            except shapely.errors.GEOSException:
+                pass
+        out = []
+        rem = shapely.make_valid(remaining).buffer(0)
+        for p in polys_of(shapely.make_valid(g)):
+            try:
+                out.append(shapely.intersection(p.buffer(0), rem, grid_size=SNAP))
+            except shapely.errors.GEOSException:
+                try:
+                    out.append(p.buffer(0).intersection(rem))
+                except shapely.errors.GEOSException:
+                    pass
+        return unary_union(out) if out else None
+
     def build_tile(self, tx, ty):
         e0, n0 = tx * TILE, ty * TILE
         tb = box(e0, n0, e0 + TILE, n0 + TILE)
@@ -2207,7 +2353,12 @@ class Builder:
                 try:
                     g = shapely.intersection(shapely.make_valid(g), remaining, grid_size=SNAP)
                 except shapely.errors.GEOSException:
-                    continue
+                    # a topology error used to drop the whole layer: every road of one kind in
+                    # the tile vanished while its markings stayed (Industrieweg, Rotterdamseweg)
+                    g = self._robust_intersection(g, remaining)
+                    if g is None:
+                        print(f"  tile {tx},{ty}: cover layer {colour} lost (topology error)", flush=True)
+                        continue
                 g = MultiPolygon([p for p in polys_of(g) if p.area > 0.01]) if polys_of(g) else Polygon()
                 if g.is_empty:
                     continue
@@ -2304,7 +2455,11 @@ class Builder:
 
         # ---- trees
         tree_pts = []
-        road_cut = unary_union([self.road_polys[i].intersection(tb) for i in road_idx]) if len(road_idx) else None
+        # trees keep their crowns off the road: 4 m clear of main roads, 2.5 m of others
+        tbb = tb.buffer(5.0)
+        road_cut = unary_union([self.road_polys[i].buffer(4.0 if self.R.roads[i]["cls"] in RANK else 2.5,
+                                                          quad_segs=1).intersection(tbb)
+                                for i in road_idx]) if len(road_idx) else None
         ntrees = 0
         for g in self._query(self.trees_tree, self.R.trees_src, tb):
             g2 = g.intersection(tb)

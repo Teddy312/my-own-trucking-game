@@ -119,6 +119,19 @@ When the user reports a bug:
   edge; also along troughs/ramps below 2 m), and any main-road edge where the ground 4 m out is > 1.5 m lower;
   never on bridges/tunnels/built parts, stops where another road begins (not the opposite carriageway), runs
   < 12 m dropped. OSM barrier=guard_rail ways (379 in the extract) are not used yet.
+- Bridge fixes 2026-11-19 (evening reports): decks built after AHN (new A16, A24 Blankenburg, Suurhoffbrug,
+  Ridderkerk) are detected in _deck_profile - a crossing with a lower road where the deck lacks clearance (2 m over
+  cycle/foot, 3.5 m else, against that road's own g) AND the DSM there sees the road below, or > 20 m of water
+  where < 30% of the DSM is above water level + 1 - and get the heuristic height (build prints the list, ~129).
+  Heuristic deck = max(interior ground + H, end ground), so embankment ends don't add H. Deck pieces sharing a node
+  are blended to one height (was a 0.7 m step on the Beneluxplein viaduct). Ramp blends into a deck stay within
+  the road (short pieces no longer step at their other end). _median_pave: structures whose opposite carriageway
+  is a structure at the same height (< 1 m) pave the median to its middle when the gap is < 14 m (Botlek trough
+  had a 12 m ground ridge between the halves); r["pave"], also used by the median guardrail offset.
+  Markings: lane lines of a neighbour road that crosses at > 32 deg (_crosses_at) are dropped inside the junction.
+  Cover: a GEOS error on a layer no longer drops it (_robust_intersection); that made roads invisible
+  (asphalt gone, markings left) e.g. Industrieweg / Rotterdamseweg near CG Roosweg. Trees are cleared 4 m
+  (main roads) / 2.5 m from road edges; one-way single-lane non-main roads +0.8 m wide.
 - Road profiles use the DSM where it is smooth along the road (|2nd difference| filtered < 0.25, so trees,
   vehicles and lamp posts don't count) and no ground was measured or it is > 2 m above the DTM
   (structures, sand bodies AHN didn't classify as ground) - not under a higher, unconnected bridge.
