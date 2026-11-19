@@ -17,7 +17,7 @@ At the start of a session and before starting the next work-order item: db_list 
 updatedAt newer than the last check below, and search the project's chats (recent_chats / conversation_search
 "brainstorm") for new decisions. Fold changes into the work order in the project doc
 `claude/architecture-and-setup.md`, tell Jessie what changed, then update the date here.
-Last check: 2026-11-19 07:45 UTC (whiteboard elements e93/e109 edited by Claude at that time).
+Last check: 2026-11-19 13:50 UTC (new since the previous check: e155-e181 - triple monitor, toll, zero-emission zones, licences, truck stops, KNMI weather, sun times, low viaducts/weight limits in GPS, supermarket rounds, photo mode, accessibility, telemetry export, volumetric fog/clouds, style mock-ups).
 
 ## Bug reports
 The user presses B in-game (not F8: the Godot editor uses F7-F9 to pause/stop the game). Reports land in
