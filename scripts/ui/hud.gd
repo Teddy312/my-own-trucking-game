@@ -359,17 +359,14 @@ func _build_cab_displays() -> void:
 	_cab_dash = DashGauges.new()
 	_cab_dash.truck = truck
 	_cab_dash.cab_style = true
-	_screen(interior, _cab_dash, Vector2i(640, 240), Vector3(0.55, 2.27, 2.705), Vector2(0.46, 0.17), eye, 1.0)
+	_screen(interior, _cab_dash, Vector2i(640, 240), Vector3(0.55, 2.36, 2.765), Vector2(0.42, 0.13), eye, 0.0)
 	if nav:
 		_cab_nav = Minimap.new()
 		_cab_nav.nav = nav
 		_cab_nav.truck = truck
 		_cab_nav.satnav = true
-		var mount := _screen(interior, _cab_nav, Vector2i(480, 360), Vector3(0.11, 2.39, 2.80), Vector2(0.28, 0.21), eye, 0.8)
-		var m := LowPoly.new()
-		m.box(Vector3(0, 0, -0.02), Vector3(0.31, 0.24, 0.035), Color(0.08, 0.08, 0.09))   # housing
-		m.box(Vector3(0, -0.15, -0.03), Vector3(0.04, 0.1, 0.04), Color(0.08, 0.08, 0.09))  # mount arm
-		mount.add_child(m.instance("SatNavHousing"))
+		# built into the dash right of the wheel (bezel is part of the cab model)
+		_screen(interior, _cab_nav, Vector2i(560, 320), Vector3(0.08, 2.29, 2.735), Vector2(0.33, 0.20), eye, 0.0)
 
 
 ## A screen in the cab: content rendered into a texture on a quad at pos, turned towards the

@@ -199,8 +199,10 @@ When the user reports a bug:
   redrawn at 20 Hz. Minimap/DashGauges `active` = false while their cab screen isn't shown (no redraws). Speed limit = min(road maxspeed, 80) from RoadGraph.nearest every 0.5 s.
 - Cameras (scripts/camera/truck_camera.gd, 2026-11-19): C cycles CHASE -> CAB -> TOP. Cab: looks straight ahead
   (CAB_PITCH/CAB_YAW 0) from SEAT z 2.05 (eyes ~0.65 m behind the dash), vertical fov Settings "cab_fov"
-  (66/72/80, panel "Cab view"), so the cluster and the sat nav ((0.11, 2.39, 2.80), turned 0.8 towards the
-  eyes) are in view; steering wheel lowered to (0.55, 1.98, 2.5) so it doesn't cover the cluster. TOP: straight down,
+  (66/72/80, panel "Cab view"), cab laid out like ETS2's modern cabs (truck.gd _build_interior):
+  dash top 2.44, cluster in a hood at (0.55, 2.36, 2.765) seen through the upper half of the steering wheel
+  (centre (0.55, 2.29, 2.62), leaning 0.5 rad, radius 0.22), sat nav built into the dash right of the wheel
+  ((0.08, 2.29, 2.735), silver bezel), camera-mirror monitor on the driver's A-pillar (static, no view yet). TOP: straight down,
   heading-up, height top_height (wheel zoom 14-120 m); view slides ahead with speed and back by 6 m + 0.6 x
   trailer length when reversing. ui_shot args `top`, `reverse`.
 - Truck: fuel (700 L, ~200 g/kWh + idle, empty = engine stops; refuel at yards, job board key 8, € 1.75/L;

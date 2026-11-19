@@ -431,8 +431,29 @@ func _build_interior() -> void:
 	var dark := Color(0.12, 0.12, 0.13)
 	var body := Color(0.62, 0.10, 0.08)
 	var m := LowPoly.new()
-	m.box(Vector3(0.0, 1.85, 2.85), Vector3(2.3, 0.6, 0.45), dark)          # dashboard
-	m.box(Vector3(0.55, 2.2, 2.82), Vector3(0.6, 0.18, 0.2), dark)          # instrument hood
+	var silver := Color(0.66, 0.68, 0.70)
+	var panel := Color(0.17, 0.17, 0.18)
+	# dashboard (modern truck layout: wheel close to the driver, digital cluster seen through
+	# the upper half of the wheel, wide sat nav screen built into the dash on its right)
+	# placed to match a modern cab seen from the driver's eyes (TruckCamera.SEAT): windscreen
+	# bottom ~12 deg below eye level, cluster ~20 deg, sat nav ~24 deg down and ~33 deg right
+	m.box(Vector3(0.0, 2.115, 2.955), Vector3(2.36, 0.65, 0.33), dark)      # main dash, top at 2.44
+	m.box(Vector3(0.55, 2.465, 2.83), Vector3(0.50, 0.05, 0.12), dark)      # hood over the cluster
+	m.box(Vector3(0.55, 2.445, 2.772), Vector3(0.50, 0.012, 0.012), silver) # hood edge
+	for sx in [0.33, 0.77]:
+		m.box(Vector3(sx, 2.36, 2.785), Vector3(0.025, 0.14, 0.02), silver) # cluster bezel sides
+	m.box(Vector3(0.08, 2.29, 2.79), Vector3(0.37, 0.24, 0.02), silver)     # sat nav bezel
+	m.box(Vector3(-0.48, 2.30, 2.785), Vector3(0.56, 0.16, 0.012), panel)   # centre panel (buttons)
+	for i in 4:
+		m.box(Vector3(-0.28 - i * 0.12, 2.30, 2.777), Vector3(0.07, 0.035, 0.01), Color(0.3, 0.3, 0.32))
+	m.box(Vector3(-0.2, 2.13, 2.785), Vector3(1.8, 0.022, 0.015), silver)   # trim strip across the dash
+	m.box(Vector3(0.55, 1.85, 2.70), Vector3(0.45, 0.6, 0.16), panel)       # column cover / knee panel
+	m.box(Vector3(-0.15, 1.65, 2.40), Vector3(0.45, 0.45, 0.7), dark)       # centre console
+	m.box(Vector3(0.0, 3.12, 2.55), Vector3(2.3, 0.18, 0.75), panel)        # overhead storage
+	m.box(Vector3(0.0, 3.025, 2.92), Vector3(2.3, 0.012, 0.02), silver)
+	# camera mirror monitor on the driver's A-pillar
+	m.box(Vector3(0.93, 2.62, 2.93), Vector3(0.15, 0.42, 0.04), dark)
+	m.box(Vector3(0.93, 2.62, 2.905), Vector3(0.12, 0.38, 0.01), Color(0.42, 0.48, 0.55))
 	for sx in [1.0, -1.0]:
 		m.box(Vector3(1.18 * sx, 2.62, 3.0), Vector3(0.14, 1.0, 0.14), trim)  # A-pillars
 		m.box(Vector3(1.22 * sx, 1.9, 1.9), Vector3(0.06, 0.7, 2.3), body)    # door panels
@@ -448,21 +469,26 @@ func _build_interior() -> void:
 	m.box(Vector3(1.4, 2.55, 2.75), Vector3(0.08, 0.7, 0.12), dark)         # driver mirror
 	_interior.add_child(m.instance("Cab"))
 
+	# steering wheel: close to the driver, leaning forward; the cluster shows above the hub
 	_steering_wheel = Node3D.new()
-	_steering_wheel.position = Vector3(0.55, 1.98, 2.5)
-	_steering_wheel.rotation.x = 0.7
+	_steering_wheel.position = Vector3(0.55, 2.29, 2.62)
+	_steering_wheel.rotation.x = 0.5
 	_interior.add_child(_steering_wheel)
 	var sw := LowPoly.new()
-	for i in 10:
-		var a := TAU * i / 10.0
+	for i in 14:
+		var a := TAU * i / 14.0
 		var seg := LowPoly.new()
-		seg.box(Vector3(0.0, 0.23, 0.0), Vector3(0.15, 0.04, 0.04), dark)
+		seg.box(Vector3(0.0, 0.215, 0.0), Vector3(0.105, 0.042, 0.048), Color(0.07, 0.07, 0.08))
 		var mi := seg.instance("Rim")
 		mi.rotation.z = a
 		_steering_wheel.add_child(mi)
-	sw.box(Vector3.ZERO, Vector3(0.1, 0.1, 0.06), trim)
-	sw.box(Vector3(0.11, 0.0, 0.0), Vector3(0.22, 0.04, 0.03), dark)
-	sw.box(Vector3(-0.11, 0.0, 0.0), Vector3(0.22, 0.04, 0.03), dark)
+	sw.box(Vector3(0.0, -0.02, 0.0), Vector3(0.17, 0.14, 0.07), Color(0.09, 0.09, 0.1))   # hub
+	var knob := Color(0.36, 0.37, 0.39)
+	sw.box(Vector3(0.0, -0.005, -0.037), Vector3(0.06, 0.018, 0.004), knob)                # badge
+	for side in [1.0, -1.0]:
+		sw.box(Vector3(0.14 * side, -0.01, 0.0), Vector3(0.13, 0.05, 0.035), Color(0.09, 0.09, 0.1))  # spokes
+		sw.box(Vector3(0.13 * side, -0.01, -0.019), Vector3(0.035, 0.022, 0.004), knob)             # spoke buttons
+	sw.box(Vector3(0.0, -0.14, 0.0), Vector3(0.06, 0.12, 0.035), Color(0.09, 0.09, 0.1))         # lower spoke
 	_steering_wheel.add_child(sw.instance("Hub"))
 
 
