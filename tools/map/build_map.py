@@ -798,7 +798,9 @@ class Builder:
             ok = self.T.measured(c[:, 0], c[:, 1])
             d = self.T.dsm_at(c[:, 0], c[:, 1])
             fin = np.isfinite(d)
-            if fin.sum() >= 5:
+            # on a bridge the surface model sees the deck: its ground is the ground below
+            is_bridge = r["tags"].get("bridge") not in (None, "no")
+            if fin.sum() >= 5 and not is_bridge:
                 # The surface model sees the road itself on structures and embankments AHN didn't
                 # classify as ground. Use it where it is smooth along the road (trees, vehicles and
                 # lamp posts are not) and either no ground was measured or it is well above it.
@@ -830,15 +832,23 @@ class Builder:
             else:
                 g = raw.copy()
             r["g"] = g
+        self._smooth_chains()
+        for r in roads:
+            if len(r["c"]) < 2:
+                continue
             t = r["tags"]
+            g = r["g"]
             struct_ = t.get("bridge") not in (None, "no") or t.get("tunnel") not in (None, "no")
-            node_vals[nkey(r["line"].coords[0])].append((struct_, g[0]))
-            node_vals[nkey(r["line"].coords[-1])].append((struct_, g[-1]))
-        # at a bridge/tunnel end the at-grade road's ground counts, not the ground under the deck
+            rank = RANK.get(r["cls"], 0)
+            node_vals[nkey(r["line"].coords[0])].append((struct_, rank, g[0]))
+            node_vals[nkey(r["line"].coords[-1])].append((struct_, rank, g[-1]))
+        # at a bridge/tunnel end the at-grade road's ground counts, not the ground under the deck;
+        # where a main road meets smaller ones, the main road's (smoothed) profile wins
         self.node_ground = {}
         for k, v in node_vals.items():
-            at_grade = [x for st, x in v if not st]
-            self.node_ground[k] = float(np.mean(at_grade if at_grade else [x for _, x in v]))
+            at_grade = [(rk, x) for st, rk, x in v if not st] or [(rk, x) for _, rk, x in v]
+            top = max(rk for rk, _ in at_grade)
+            self.node_ground[k] = float(np.mean([x for rk, x in at_grade if rk == top]))
         for r in roads:
             if len(r["c"]) < 2:
                 continue
@@ -849,6 +859,56 @@ class Builder:
             L = min(30.0, total * 0.5)
             r["g"] = g + (p0 - g[0]) * smoothstep(1.0 - s / L) + (p1 - g[-1]) * smoothstep(1.0 - (total - s) / L)
         print(f"  road ground profiles ({time.time() - t0:.0f}s)", flush=True)
+
+    def _smooth_chains(self):
+        """Main roads (one-way carriageways linked straight on, see _link_roads) are smoothed as
+        one long profile: AHN dips at culverts and short bridges must not become bumps, and a
+        motorway has no 0.5 m dips over 20 m. Chains break at bridges and tunnels."""
+        from scipy.ndimage import median_filter, gaussian_filter1d
+        roads = self.R.roads
+
+        def plain(i):
+            r = roads[i]
+            t = r["tags"]
+            return (len(r["c"]) >= 2 and r["cls"] in RANK and t.get("bridge") in (None, "no")
+                    and t.get("tunnel") in (None, "no", "building_passage", "culvert"))
+        done = set()
+        n_chains = 0
+        for i in range(len(roads)):
+            if i in done or not plain(i):
+                continue
+            j, seen = i, {i}
+            while roads[j].get("pred") is not None and roads[j]["pred"] not in seen and plain(roads[j]["pred"]):
+                j = roads[j]["pred"]
+                seen.add(j)
+            chain = [j]
+            while (roads[chain[-1]].get("succ") is not None and roads[chain[-1]]["succ"] not in chain
+                   and plain(roads[chain[-1]]["succ"])):
+                chain.append(roads[chain[-1]]["succ"])
+            done.update(chain)
+            off, S, G = 0.0, [], []
+            for k in chain:
+                S.append(roads[k]["s"] + off)
+                G.append(roads[k]["g"])
+                off += roads[k]["s"][-1]
+            if off < 80.0:
+                continue
+            S = np.concatenate(S)
+            G = np.concatenate(G)
+            o = np.argsort(S, kind="stable")
+            S, G = S[o], G[o]
+            u = np.arange(0.0, off + 2.0, 2.0)
+            p = np.interp(u, S, G)
+            m = median_filter(p, size=31, mode="nearest")            # 62 m
+            bad = np.abs(p - m) > 0.15
+            p[bad] = m[bad]
+            p = gaussian_filter1d(p, 12.0 / 2.0, mode="nearest")
+            off = 0.0
+            for k in chain:
+                roads[k]["g"] = np.interp(roads[k]["s"] + off, u, p)
+                off += roads[k]["s"][-1]
+            n_chains += 1
+        print(f"  main-road profiles smoothed as {n_chains} chains", flush=True)
 
     # ---- road chains + lane profiles ------------------------------------------
     def _link_roads(self):
@@ -1133,6 +1193,14 @@ class Builder:
                 return 10.0
             if wlen > 40:
                 return 3.5
+            # nothing mapped below (a viaduct over fields, or over the road it splits from),
+            # but the surface model sees the deck well above the ground: still a structure
+            c = r["c"]
+            if len(c) >= 3:
+                d = self.T.dsm_at(c[:, 0], c[:, 1])
+                fin = np.isfinite(d)
+                if fin.mean() > 0.5 and np.median(d[fin] - self.T.raster(c[fin, 0], c[fin, 1])) > 2.0:
+                    return 5.8
             return 0.0
         if wlen > 30:
             return -14.0
@@ -1140,7 +1208,9 @@ class Builder:
 
     def _deck_profile(self, i, r, over_tree, over_geoms, over_layer):
         """Bridge deck height along the road from the AHN surface model (DSM), or None.
-        Samples under a bridge on a higher layer are ignored (the DSM only sees the top deck)."""
+        Samples under a bridge on a higher layer are ignored (the DSM only sees the top deck).
+        The deck is the lower envelope of what the DSM sees: trusses, arches, lift towers and
+        raised spans stand above it. Its grade is limited like a road's."""
         c, g = r["c"], r["g"]
         if len(c) < 3:
             return None
@@ -1153,12 +1223,24 @@ class Builder:
                 ok[p_idx] = False
         if ok.sum() < 3 or ok.mean() < 0.5:
             return None
-        from scipy.ndimage import median_filter, gaussian_filter1d
+        from scipy.ndimage import median_filter, gaussian_filter1d, percentile_filter
         s = r["s"]
+        if r["tags"].get("bridge") == "movable":
+            # lift / bascule spans may have been up when AHN was flown: a movable bridge is flat
+            return np.full(len(s), float(np.percentile(d[ok], 10)))
         prof = np.interp(s, s[ok], d[ok])
         u = np.linspace(0.0, s[-1], max(3, int(s[-1] / 2.0) + 1))
-        pu = median_filter(np.interp(u, s, prof), size=max(3, int(36.0 / (u[1] - u[0])) | 1), mode="nearest")
-        pu = gaussian_filter1d(pu, 6.0 / (u[1] - u[0]), mode="nearest")
+        du = max(u[1] - u[0], 1e-3)
+        pu = np.interp(u, s, prof)
+        pu = percentile_filter(pu, 20, size=max(3, int(60.0 / du) | 1), mode="nearest")
+        pu = median_filter(pu, size=max(3, int(20.0 / du) | 1), mode="nearest")
+        pu = gaussian_filter1d(pu, 6.0 / du, mode="nearest")
+        # grade limit (lower envelope: spikes come down, nothing is raised)
+        gmax = max(grade_of(r["cls"]), 0.03) * 1.25 * du
+        for k in range(1, len(pu)):
+            pu[k] = min(pu[k], pu[k - 1] + gmax)
+        for k in range(len(pu) - 2, -1, -1):
+            pu[k] = min(pu[k], pu[k + 1] + gmax)
         return np.interp(s, u, pu)
 
     def _compute_heights(self):

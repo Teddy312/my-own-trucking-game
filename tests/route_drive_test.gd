@@ -39,6 +39,24 @@ func _ready() -> void:
 			print("   %6.0f m  %s" % [m.s, m.text])
 		route = nav.path_grid(5.0)
 		min_speed = 15.0
+	elif route_name.begins_with("a2b:"):
+		# a2b:e0,n0,heading_deg,e1,n1[,h0] - GPS route between two grid points (start on the nearest road)
+		var v := route_name.substr(4).split(",")
+		var g: RoadGraph = main.nav.graph
+		var hd := deg_to_rad(float(v[2]))
+		var sp := g.nearest(float(v[0]) - g.base_e, float(v[1]) - g.base_n, float(v[5]) if v.size() > 5 else NAN, Vector2(sin(hd), cos(hd)), 60.0)
+		var p: Vector3 = sp.pos
+		var e0 := p.x + g.base_e
+		var n0 := p.y + g.base_n
+		main.map.recentre(e0, n0)
+		var fwd := Vector3(sin(hd), 0.0, -cos(hd))
+		main.truck.global_transform = Transform3D(Basis.looking_at(-fwd, Vector3.UP), main.map.grid_to_local(e0, n0, p.z + 0.8))
+		main.nav.set_destination(float(v[3]), float(v[4]), "B")
+		route = main.nav.path_grid(5.0)
+		print("a2b route: %.1f km" % (main.nav.remaining_m() / 1000.0))
+		for m in main.nav.maneuvers:
+			print("   %6.0f m  %s" % [m.s, m.text])
+		min_speed = 15.0
 	else:
 		route = JSON.parse_string(FileAccess.get_file_as_string("res://tests/data/routes.json"))[route_name]
 	var map: MapStreamer = main.map

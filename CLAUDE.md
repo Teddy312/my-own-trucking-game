@@ -92,6 +92,13 @@ When the user reports a bug:
   height are left out.
 - tests/data/routes.json points are [E, N, height NAP, height above ground]; `--routes` re-heights them.
 - Bug report heading_deg is a compass bearing (0 = north) since 2026-11-18; older reports used atan2(x, z).
+- Height fixes 2026-11-19 (Botlek reports): bridge-tagged ways never take the DSM for their ground profile g
+  (it sees the deck); bridges with nothing mapped below but DSM > 2 m above the ground are structures (H 5.8);
+  deck = lower envelope of the DSM (20th percentile over 60 m, then median/gaussian, grade-limited), so trusses,
+  arches and lift towers don't lift it; bridge=movable decks are flat (10th percentile). One-way main roads
+  linked straight on (pred/succ) are smoothed as chains (median 62 m, outliers > 0.15 m replaced, gaussian 12 m),
+  breaking at bridges/tunnels; node pinning prefers the highest-RANK at-grade road. tests/probe_profile.tscn
+  -- e,n,heading back ahead raycasts the surface (lists all hits); route_drive_test "a2b:e0,n0,hd,e1,n1[,h0]".
 - Road profiles use the DSM where it is smooth along the road (|2nd difference| filtered < 0.25, so trees,
   vehicles and lamp posts don't count) and no ground was measured or it is > 2 m above the DTM
   (structures, sand bodies AHN didn't classify as ground) - not under a higher, unconnected bridge.
