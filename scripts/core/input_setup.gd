@@ -26,6 +26,25 @@ func _enter_tree() -> void:
 	_keys("reset_truck", [KEY_R])
 	_button("reset_truck", JOY_BUTTON_BACK)
 
+	# Gearbox (see Drivetrain): sequential/automated override, clutch, H-shifter slots.
+	_keys("shift_up", [KEY_E])
+	_button("shift_up", JOY_BUTTON_RIGHT_SHOULDER)
+	_keys("shift_down", [KEY_Q])
+	_button("shift_down", JOY_BUTTON_LEFT_SHOULDER)
+	_keys("clutch", [KEY_SHIFT])
+	_keys("range", [KEY_Z])
+	_keys("splitter", [KEY_V])
+	_keys("engine", [KEY_I])
+	_button("engine", JOY_BUTTON_START)
+	var pad := [KEY_KP_1, KEY_KP_2, KEY_KP_3, KEY_KP_4, KEY_KP_5, KEY_KP_6, KEY_KP_7, KEY_KP_8, KEY_KP_9,
+		KEY_KP_DIVIDE, KEY_KP_MULTIPLY, KEY_KP_SUBTRACT]
+	for i in 12:
+		_keys("gear_slot_%d" % (i + 1), [pad[i]])
+	_keys("gear_slot_r", [KEY_KP_0])
+	_keys("gear_neutral", [KEY_KP_PERIOD])
+	_keys("settings", [KEY_F2])
+	_keys("repair", [KEY_F4])
+
 	_keys("toggle_limiter", [KEY_L])
 	_keys("toggle_help", [KEY_F1])
 	_keys("nav_next", [KEY_N])
@@ -41,6 +60,22 @@ func _enter_tree() -> void:
 	replay.physical_keycode = KEY_B
 	replay.shift_pressed = true
 	InputMap.action_add_event("bug_replay", replay)
+
+
+## Wheel mode: the controller's default stick/trigger bindings would pick up the wheel's
+## axes too (wheels are joypads), so they are switched off; the wheel is read from its
+## own bindings in DriverInput instead.
+func set_gamepad_enabled(on: bool) -> void:
+	for action in InputMap.get_actions():
+		for e in InputMap.action_get_events(action):
+			if e is InputEventJoypadMotion or e is InputEventJoypadButton:
+				e.device = -1 if on else 64
+
+
+func _ready() -> void:
+	set_gamepad_enabled(Settings.get_value("controller", "keyboard") != "wheel")
+	Settings.changed.connect(func() -> void:
+		set_gamepad_enabled(Settings.get_value("controller", "keyboard") != "wheel"))
 
 
 func _ensure(action: StringName) -> void:

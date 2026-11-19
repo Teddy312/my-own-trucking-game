@@ -40,10 +40,19 @@ def colored(mesh, colour):
     return mesh
 
 
+# Body panels that can be dented are split into small triangles (max edge DENT_EDGE m), so
+# the game can push vertices in on a collision. Flat shading hides the extra triangles until then.
+DENT_EDGE = 0.30
+DENTABLE = {"cab", "cab_dark", "grille", "glass"}
+
+
 def box(x0, x1, y0, y1, z0, z1, colour):
     ext = (x1 - x0, y1 - y0, z1 - z0)
     m = trimesh.creation.box(extents=ext)
     m.apply_translation(((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2))
+    if colour in DENTABLE and max(ext) > DENT_EDGE:
+        v, f = trimesh.remesh.subdivide_to_size(m.vertices, m.faces, max_edge=DENT_EDGE)
+        m = trimesh.Trimesh(v, f, process=False)
     return colored(m, PALETTE[colour])
 
 

@@ -121,6 +121,23 @@ When the user reports a bug:
 - Known limits: open North Sea missing (extractor skips natural=coastline), rail bridges are not raised
   (rails follow the AHN ground), no AI traffic yet. AHN only covers the Rotterdam blocks above.
 
+## Truck (rewrite 2026-11-19)
+- scripts/vehicle: truck.gd reads a DriverInput (driver_input.gd; keyboard/controller via InputMap actions,
+  wheel via Settings "wheel" bindings: steer axis absolute, pedals mapped rest->full) unless read_devices = false.
+  drivetrain.gd: modes automated / sequential / h_shifter (Settings "gearbox"), gear -1 = R, 0 = N, 1..12;
+  h_layout 6_range | 3_range_split | 12 (gear_for_slot); manual clutch model with bite point, idle governor,
+  stall below 330 rpm, grind (no gear) without the clutch; auto clutch never stalls. truck_damage.gd: contact
+  impulses (dv > 1.2 m/s, ignores floor scrapes) -> cab/engine/chassis wear + dents (incremental vertex push on
+  the exterior meshes; the cab boxes are subdivided to 0.3 m in tools/models/build_truck.py), less power,
+  steering pull; to_dict/from_dict; F4 repairs (test key).
+- Settings autoload (scripts/core/settings.gd): data/default_settings.json merged with user://settings.json;
+  F2 opens scripts/ui/settings_panel.gd (pauses the game; Bind detects wheel axes/buttons). Wheel mode
+  switches the controller's joypad bindings off (InputSetup.set_gamepad_enabled). Godot has no wheel force
+  feedback (SDL3 haptics not exposed); controllers rumble on impacts.
+- Tests: res://tests/gearbox_test.tscn -- --test-world (sequential, H + clutch, grind, stall, restart, damage,
+  repair; prints RESULT ok). tests/damage_shot.tscn -- out.png [panel] --test-world renders dents / the panel.
+  In tests use Settings.set_value(k, v, false) so nothing is saved.
+
 ## Conventions
 - VehicleBody3D: +Z forward, +X = left/driver side, origin at ground between axles.
 - Low-poly look: flat-shaded vertex-coloured meshes via `LowPoly` (scripts/core/low_poly.gd), one shared material.

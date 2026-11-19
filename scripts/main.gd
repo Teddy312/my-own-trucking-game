@@ -66,6 +66,10 @@ func _ready() -> void:
 		jobs.message.connect(hud.show_message)
 		jobs.changed.connect(hud.on_jobs_changed)
 	add_child(hud)
+	truck.notice.connect(hud.show_message)
+	var settings_panel := SettingsPanel.new()
+	settings_panel.name = "SettingsPanel"
+	add_child(settings_panel)
 	if nav:
 		nav.arrived.connect(hud.show_arrival)
 

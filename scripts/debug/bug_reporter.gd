@@ -126,10 +126,10 @@ func _physics_process(delta: float) -> void:
 		return
 	var p := truck.global_position
 	var dt: Drivetrain = truck.drivetrain
-	_telemetry.append("%.2f,%.2f,%.2f,%.2f,%.1f,%s,%d,%.2f,%.2f,%.3f,%.3f,%.1f" % [
+	_telemetry.append("%.2f,%.2f,%.2f,%.2f,%.1f,%s,%d,%.2f,%.2f,%.3f,%.3f,%.1f,%.2f,%.2f,%d" % [
 		_time, p.x, p.y, p.z, truck.speed_kmh, dt.gear_label(), roundi(dt.rpm),
 		truck.throttle_input, truck.brake_input, truck.steer_angle, truck.global_basis.y.y,
-		Engine.get_frames_per_second()])
+		Engine.get_frames_per_second(), truck.clutch_input, dt.clutch_engagement, 1 if dt.running else 0])
 	var max_rows := int(TELEMETRY_SECONDS / TELEMETRY_INTERVAL)
 	if _telemetry.size() > max_rows:
 		_telemetry = _telemetry.slice(_telemetry.size() - max_rows)
@@ -193,7 +193,7 @@ func _save() -> void:
 		_pending_shot.save_png(dir.path_join("screenshot.png"))
 	_write(dir.path_join("state.json"), JSON.stringify(_pending_state, "  "))
 	_write(dir.path_join("telemetry.csv"),
-		"time,x,y,z,speed_kmh,gear,rpm,throttle,brake,steer,up_y,fps\n" + "\n".join(_telemetry) + "\n")
+		"time,x,y,z,speed_kmh,gear,rpm,throttle,brake,steer,up_y,fps,clutch_pedal,clutch_engaged,engine_on\n" + "\n".join(_telemetry) + "\n")
 	_write(dir.path_join("log.txt"), "\n".join(_logger.snapshot()) + "\n")
 	_write(dir.path_join("report.md"), _report_markdown(stamp, desc))
 
@@ -215,6 +215,9 @@ func _report_markdown(stamp: String, desc: String) -> String:
 		md += "- Truck position: local %s, heading %.0f°%s\n" % [str(t.position), t.heading_deg,
 			(", grid E/N %s" % str(t.grid)) if t.has("grid") else ""]
 		md += "- Speed %.1f km/h, gear %s, %d rpm, limiter %s\n" % [t.speed_kmh, t.gear, t.rpm, "on" if t.limiter_on else "off"]
+		if t.has("gearbox"):
+			md += "- Gearbox %s (%s), controller %s, engine %s, damage %s\n" % [t.gearbox, t.h_layout, t.controller,
+				"on" if t.engine_on else "off", str(t.damage.get("cab", 0.0)).pad_decimals(2)]
 		md += "- Inputs: throttle %.2f, brake %.2f, steer %.3f, upright %.3f\n" % [t.throttle, t.brake, t.steering, t.up_y]
 	md += "- Camera: %s\n" % s.get("camera", "?")
 	md += "- Play time: %.1f s\n" % _time
@@ -275,6 +278,11 @@ func _collect_state() -> Dictionary:
 			"gear": truck.drivetrain.gear_label(),
 			"rpm": truck.drivetrain.rpm,
 			"reverse": truck.drivetrain.reverse,
+			"gearbox": truck.drivetrain.mode_name(),
+			"h_layout": truck.drivetrain.h_layout,
+			"controller": Settings.get_value("controller", "keyboard"),
+			"engine_on": truck.drivetrain.running,
+			"damage": truck.damage.to_dict(),
 			"limiter_on": truck.limiter_on,
 			"throttle": truck.throttle_input,
 			"brake": truck.brake_input,
@@ -317,6 +325,10 @@ func _replay_latest() -> void:
 	truck.drivetrain.reverse = t.reverse
 	if not t.reverse:
 		truck.drivetrain.gear = String(t.gear).to_int()
+	truck.drivetrain.running = t.get("engine_on", true)
+	if t.has("damage"):
+		truck.damage.from_dict(t.damage)
+		truck.damage.update_meshes()
 	truck.reset_physics_interpolation()
 	_show_toast("Replayed state from %s" % latest.get_file(), 3.0)
 

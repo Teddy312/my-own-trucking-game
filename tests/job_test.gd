@@ -71,8 +71,8 @@ func _physics_process(delta: float) -> void:
 			if _phase_t > 4.0:
 				jobs.use()
 				var ok := jobs.state == JobManager.State.IDLE and jobs.money > money0
-				print("RESULT %s: money %d -> %d, max trailer angle %.1f°, max kingpin gap %.2f m, min up %.3f" % [
-					"delivered" if ok else "FAILED", money0, jobs.money, max_angle, max_gap, min_up])
+				print("RESULT %s: money %d -> %d, max trailer angle %.1f°, max kingpin gap %.2f m, min up %.3f, damage %.2f" % [
+					"delivered" if ok else "FAILED", money0, jobs.money, max_angle, max_gap, min_up, main.truck.damage.total()])
 				# don't keep the test's earnings
 				jobs.money = money0
 				jobs.jobs_done -= 1 if ok else 0

@@ -17,6 +17,7 @@ config/features=PackedStringArray("4.7", "Forward Plus")
 
 [autoload]
 
+Settings="*res://scripts/core/settings.gd"
 InputSetup="*res://scripts/core/input_setup.gd"
 BugReporter="*res://scripts/debug/bug_reporter.gd"
 

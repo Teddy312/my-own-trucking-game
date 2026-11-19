@@ -130,5 +130,5 @@ func _finish(why: String) -> void:
 	_release()
 	var rd: Array = main.map.local_to_grid_precise(main.truck.global_position)
 	print("final E/N %.1f, %.1f" % [rd[0], rd[1]])
-	print("RESULT %s: t=%.0fs  max lateral err %.1f m, y range %.2f..%.2f, time off expected height %.1fs" % [why, t, max_err, min_h, max_h, off_route])
+	print("RESULT %s: t=%.0fs  max lateral err %.1f m, y range %.2f..%.2f, time off expected height %.1fs, damage %.2f" % [why, t, max_err, min_h, max_h, off_route, main.truck.damage.total()])
 	get_tree().quit()

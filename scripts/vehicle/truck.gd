@@ -21,12 +21,21 @@ const ANTI_ROLL_STIFFNESS := 30.0  # x mass -> N·m per rad of body roll
 const ANTI_ROLL_DAMPING := 8.0
 const REVERSE_HOLD_TIME := 0.5   # seconds holding brake at standstill
 const REAR_STIFFNESS := 40.0
+const MAX_LOCK := 0.55           # rad, road-wheel angle at full lock
 
 signal was_reset
+## Short messages for the HUD (stalls, grinding gears, damage).
+signal notice(text: String)
 
 @export var speed_limit_kmh := 90.0
 
 var drivetrain := Drivetrain.new()
+var input := DriverInput.new()
+var damage := TruckDamage.new()
+## false when something else (network, AI, a test) fills `input` itself.
+var read_devices := true
+var clutch_input := 0.0
+var last_impact := 0.0
 var limiter_on := true
 var speed_kmh := 0.0
 var throttle_input := 0.0
@@ -56,67 +65,100 @@ func _ready() -> void:
 	# No built-in damping: we model aero drag and rolling resistance ourselves.
 	linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
 	linear_damp = 0.0
+	contact_monitor = true
+	max_contacts_reported = 8
 	_build_collision()
 	_build_visual()
+	_apply_settings()
+	Settings.changed.connect(_apply_settings)
+	drivetrain.event.connect(func(t: String) -> void: notice.emit(t))
 	for side in [1.0, -1.0]:
 		_front.append(_add_wheel(Vector3(1.03 * side, 0.74, FRONT_AXLE_Z), true, false, false))
 	for side in [1.0, -1.0]:
 		_rear.append(_add_wheel(Vector3(0.92 * side, 0.74, REAR_AXLE_Z), false, true, true))
 
 
+func _apply_settings() -> void:
+	drivetrain.set_mode_name(Settings.get_value("gearbox", "automated"))
+	drivetrain.h_layout = Settings.get_value("h_layout", "6_range")
+	drivetrain.auto_clutch = Settings.get_value("auto_clutch", false)
+
+
 func _physics_process(delta: float) -> void:
 	var fwd_speed := linear_velocity.dot(global_basis.z)
 	speed_kmh = fwd_speed * 3.6
+	if read_devices:
+		input.poll()
+	var dt := drivetrain
+	var throttle := input.throttle
+	var brake := input.brake
+	var steer_in := input.steer
+	clutch_input = input.clutch
 
-	var throttle := Input.get_action_strength("throttle")
-	var brake := Input.get_action_strength("brake")
-	var steer_in := Input.get_axis("steer_right", "steer_left")
-
-	# Arcade reverse like ETS2: hold brake at standstill to back up.
-	if drivetrain.reverse:
-		if throttle > 0.1 and fwd_speed > -0.5:
-			drivetrain.reverse = false
-	elif brake > 0.1 and throttle < 0.05 and absf(fwd_speed) < 0.3:
-		_reverse_hold += delta
-		if _reverse_hold > REVERSE_HOLD_TIME:
-			drivetrain.reverse = true
-			drivetrain.gear = 1
-	else:
-		_reverse_hold = 0.0
+	# Gearbox commands.
+	if input.engine_toggle:
+		dt.start_engine(input.clutch > 0.6)
+	dt.range_high = input.range_high
+	dt.splitter_high = input.splitter_high
+	match dt.mode:
+		Drivetrain.Mode.H_SHIFTER:
+			var g := dt.gear_for_slot(input.slot)
+			if input.slot_changed or (g != dt.gear and (input.clutch > 0.6 or dt.uses_auto_clutch())):
+				dt.select_slot(input.slot, input.clutch > 0.6)
+		_:
+			if input.shift_up:
+				dt.shift_up()
+			if input.shift_down:
+				dt.shift_down()
 
 	var drive := throttle
 	var stop := brake
-	if drivetrain.reverse:
-		drive = brake
-		stop = throttle
+	if dt.mode == Drivetrain.Mode.AUTOMATED:
+		# Arcade reverse like ETS2: hold brake at standstill to back up.
+		if dt.reverse:
+			if throttle > 0.1 and fwd_speed > -0.5:
+				dt.gear = 1
+		elif brake > 0.1 and throttle < 0.05 and absf(fwd_speed) < 0.3:
+			_reverse_hold += delta
+			if _reverse_hold > REVERSE_HOLD_TIME:
+				dt.gear = -1
+		else:
+			_reverse_hold = 0.0
+		if dt.reverse:
+			drive = brake
+			stop = throttle
 	throttle_input = drive
 	brake_input = stop
 
-	# Engine force with speed limiter and traction cap.
-	var force := drivetrain.update(delta, absf(fwd_speed), drive, WHEEL_RADIUS)
-	var limit := REVERSE_MAX_KMH if drivetrain.reverse else (speed_limit_kmh if limiter_on else 200.0)
-	force *= clampf((limit - absf(speed_kmh)) / 3.0, 0.0, 1.0)
-	force = minf(force, mass * MAX_DRIVE_ACCEL)
-	if stop > 0.05:
+	# Engine force (signed) with speed limiter and traction cap.
+	dt.power_factor = damage.power_factor()
+	var force := dt.update(delta, fwd_speed, drive, clutch_input, WHEEL_RADIUS)
+	var limit := REVERSE_MAX_KMH if dt.reverse else (speed_limit_kmh if limiter_on else 200.0)
+	if force * (-1.0 if dt.reverse else 1.0) > 0.0:
+		force *= clampf((limit - absf(speed_kmh)) / 3.0, 0.0, 1.0)
+	force = clampf(force, -mass * MAX_DRIVE_ACCEL, mass * MAX_DRIVE_ACCEL)
+	if stop > 0.05 and dt.mode == Drivetrain.Mode.AUTOMATED:
 		force = 0.0
-	var dir := -1.0 if drivetrain.reverse else 1.0
+	if dt.over_rev > 0.0:
+		damage.add_engine_wear(dt.over_rev * 0.02)
+		dt.over_rev = 0.0
 
 	# Brakes are impulses per physics tick in VehicleBody3D.
 	var ticks := float(Engine.physics_ticks_per_second)
 	var wheel_count := float(_front.size() + _rear.size())
 	var brake_per_wheel := MAX_BRAKE_DECEL * stop * mass / (ticks * wheel_count)
-	var coast := 0.0
-	if drive < 0.05 and stop < 0.05:
-		coast = ENGINE_BRAKE_DECEL * mass / (ticks * _rear.size())
+	var coast := ENGINE_BRAKE_DECEL * dt.engine_brake_factor(drive) * mass / (ticks * _rear.size())
 	var handbrake := 0.0
-	if Input.is_action_pressed("handbrake"):
+	if input.handbrake:
 		handbrake = 6.0 * mass / (ticks * _rear.size())
 
 	for w in _rear:
-		w.engine_force = force * dir / _rear.size()
+		w.engine_force = force / _rear.size()
 		w.brake = maxf(brake_per_wheel + coast, handbrake)
 	for w in _front:
 		w.brake = brake_per_wheel
+
+	_check_impacts()
 
 	# Aerodynamic drag + rolling resistance.
 	var v := linear_velocity
@@ -138,14 +180,64 @@ func _physics_process(delta: float) -> void:
 		var roll_rate := angular_velocity.dot(fwd_axis)
 		apply_torque(-fwd_axis * (roll * ANTI_ROLL_STIFFNESS + roll_rate * ANTI_ROLL_DAMPING) * mass)
 
-	# Steering assist: limit lock to what the tyres can hold at this speed.
-	var v2 := maxf(fwd_speed * fwd_speed, 1.0)
-	var max_steer := minf(0.55, atan(WHEELBASE * MAX_LATERAL_ACCEL / v2) * 1.15)
-	_steer = move_toward(_steer, steer_in * max_steer, delta * 1.4)
+	if input.steer_direct:
+		# Steering wheel: the road wheels follow it directly, full rotation = full lock.
+		_steer = move_toward(_steer, steer_in * MAX_LOCK, delta * 6.0)
+	else:
+		# Keys / stick: limit lock to what the tyres can hold at this speed.
+		var v2 := maxf(fwd_speed * fwd_speed, 1.0)
+		var max_steer := minf(MAX_LOCK, atan(WHEELBASE * MAX_LATERAL_ACCEL / v2) * 1.15)
+		_steer = move_toward(_steer, steer_in * max_steer, delta * 1.4)
+	# A bent chassis pulls to one side once rolling.
+	var pull := damage.pull * clampf(absf(fwd_speed) / 10.0, 0.0, 1.0)
 	for w in _front:
-		w.steering = _steer
+		w.steering = _steer + pull
 	if _steering_wheel:
 		_steering_wheel.rotation.z = -_steer * 6.0
+
+
+## Collisions: the strongest contact impulse this tick becomes a dent + wear.
+func _check_impacts() -> void:
+	var st := PhysicsServer3D.body_get_direct_state(get_rid())
+	if st == null:
+		return
+	var best := 0.0
+	var best_p := Vector3.ZERO
+	var best_d := Vector3.ZERO
+	for i in st.get_contact_count():
+		var imp := st.get_contact_impulse(i)
+		var dv := imp.length() / mass
+		var n := st.get_contact_local_normal(i)
+		if n.y > 0.75 and dv < 4.0:
+			continue          # frame scraping the road over a kerb or ramp
+		if dv > best:
+			best = dv
+			best_p = st.get_contact_local_position(i)
+			best_d = imp.normalized()
+	if best < TruckDamage.MIN_DV:
+		return
+	var p_local := to_local(best_p)
+	var d_local := (global_basis.inverse() * best_d).normalized()
+	var amount := damage.hit(p_local, d_local, best)
+	damage.update_meshes()
+	last_impact = amount
+	_rumble(clampf(best / 8.0, 0.2, 1.0), 0.25 + amount)
+	if amount > 0.08:
+		notice.emit("Damage: %d %%" % roundi(damage.total() * 100.0))
+
+
+func repair() -> void:
+	damage.repair()
+	damage.update_meshes()
+	notice.emit("Truck repaired")
+
+
+func _rumble(strength: float, seconds: float) -> void:
+	var k: float = Settings.get_value("rumble", 0.7)
+	if k <= 0.0:
+		return
+	for id in Input.get_connected_joypads():
+		Input.start_joy_vibration(id, strength * k * 0.6, strength * k, seconds)
 
 
 ## Cab camera shows the interior instead of the (inside-out) exterior shell.
@@ -229,6 +321,8 @@ func set_fifth_wheel_load(kg: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("toggle_limiter"):
 		toggle_limiter()
+	elif event.is_action_pressed("repair"):
+		repair()
 
 
 # --- construction --------------------------------------------------------
@@ -252,6 +346,7 @@ func _build_visual() -> void:
 	_exterior = scene.instantiate()
 	add_child(_exterior)
 	LowPoly.apply_material(_exterior)
+	damage.attach(_exterior, self)
 	_build_interior()
 
 

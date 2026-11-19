@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "gearbox": "automated",
+  "h_layout": "6_range",
+  "auto_clutch": false,
+  "controller": "keyboard",
+  "rumble": 0.7,
+  "wheel": {
+    "rotation_deg": 900,
+    "steer": {},
+    "throttle": {},
+    "brake": {},
+    "clutch": {},
+    "buttons": {}
+  }
+}

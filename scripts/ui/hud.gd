@@ -25,8 +25,11 @@ var _toast_until := 0.0
 var _board: PanelContainer
 var _board_text: RichTextLabel
 
-const HELP_TEXT := """W / S      throttle / brake (hold S when stopped to reverse)
+const HELP_TEXT := """W / S      throttle / brake (automated: hold S when stopped to reverse)
 A / D      steer
+Q / E      shift down / up (sequential; automated: override)
+Shift      clutch   ·   Numpad 1-9 / 0 / .  H-shifter slot / R / neutral
+Z / V      range / splitter   ·   I  engine on/off
 Space      handbrake
 C          switch camera (chase / cab)
 Right mouse look around   ·   Wheel  zoom
@@ -36,8 +39,9 @@ T          load trailer / deliver (stop at the beacon)
 N          GPS: next company (cycles, then off)
 R          reset truck
 B          report a bug   ·   Shift+B  replay last bug position
+F2         driving settings (gearbox, controller, wheel)   ·   F4  repair (test)
 F1         hide this help   ·   Esc  quit
-Gamepad: RT/LT throttle/brake, left stick steer, Y camera"""
+Gamepad: RT/LT throttle/brake, left stick steer, LB/RB shift, Y camera, Start engine"""
 
 
 func _ready() -> void:
@@ -50,6 +54,7 @@ func _ready() -> void:
 	panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	panel.offset_left = -300.0
 	panel.offset_top = -195.0
+	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	panel.offset_right = -20.0
 	panel.offset_bottom = -20.0
 	var style := StyleBoxFlat.new()
@@ -212,7 +217,18 @@ func _process(_delta: float) -> void:
 	_speed.text = "%d km/h" % roundi(absf(truck.speed_kmh))
 	_rpm_bar.value = dt.rpm
 	var lim := "limiter %d" % roundi(truck.speed_limit_kmh) if truck.limiter_on else "limiter off"
-	_info.text = "Gear %s   %4d rpm   %s" % [dt.gear_label(), roundi(dt.rpm), lim]
+	var g := dt.gear_label()
+	if dt.mode == Drivetrain.Mode.AUTOMATED and dt.gear > 0:
+		g = "A" + g
+	elif dt.mode == Drivetrain.Mode.H_SHIFTER and dt.h_layout != "12":
+		g += "  " + ("H" if dt.range_high else "L") + ("" if dt.h_layout == "6_range" else ("+" if dt.splitter_high else "-"))
+	_info.text = "Gear %s   %4d rpm   %s" % [g, roundi(dt.rpm), lim]
+	if not dt.running:
+		_info.text += "\nEngine off (I to start)"
+	elif truck.clutch_input > 0.05 and not dt.uses_auto_clutch():
+		_info.text += "\nClutch %d %%" % roundi(truck.clutch_input * 100.0)
+	if truck.damage.total() > 0.005:
+		_info.text += "\nDamage %d %%" % roundi(truck.damage.total() * 100.0)
 	if jobs:
 		_info.text += "\n€ %s" % JobManager._money_str(jobs.money)
 		_job_status.text = jobs.status_text()
