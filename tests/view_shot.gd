@@ -2,9 +2,11 @@ extends Node
 ## Renders a screenshot from a given spot:
 ##   godot --path . res://tests/view_shot.tscn -- <out.png> <route> <point_index> <orbit_yaw> <pitch> <distance>
 ##   godot --path . res://tests/view_shot.tscn -- <out.png> grid <e,n,h,heading_deg> <orbit_yaw> <pitch> <distance>
+##   extra argument traffic: AI traffic on (spawned close, shot after 8 s)
 ##   optional 7th argument nav:<n> shows the GPS route to destination n (data/destinations.json)
 var main: Node3D
 var f := 0
+var shot_frame := 40
 var args: PackedStringArray
 func _ready() -> void:
 	args = OS.get_cmdline_user_args()
@@ -36,6 +38,13 @@ func _ready() -> void:
 			var key := a.substr(8)
 			main.jobs.job = {"cargo": key, "tonnes": 20, "colour": main.jobs.cargo[key].colours[0]}
 			main.jobs._spawn_trailer()
+	if "traffic" in args and main.traffic:
+		# traffic: AI traffic on, spawned close by, shot after 8 s of driving
+		main.traffic.enabled = true
+		main.traffic.initial_min = 15.0
+		Engine.time_scale = 4.0      # 8 s of traffic in 120 rendered frames
+		Engine.max_physics_steps_per_frame = 10
+		shot_frame = 120
 	if "board" in args and main.jobs:
 		main.hud._board.visible = true
 		main.hud._help.visible = false
@@ -47,14 +56,15 @@ func _ready() -> void:
 		main.hud._help.visible = false
 	elif not "board" in args:
 		main.hud.visible = false
-		for c in main.hud.get_children(): c.visible = false
+		for c in main.hud.get_children():
+			if c is CanvasItem: c.visible = false
 	main.cam.orbit_yaw = float(args[3])
 	main.cam.orbit_pitch = float(args[4])
 	main.cam.distance = float(args[5])
 	main.cam._initialised = false
 func _process(_d: float) -> void:
 	f += 1
-	if f == 40:
+	if f == shot_frame:
 		get_viewport().get_texture().get_image().save_png(args[0])
 		print("saved ", args[0])
 		get_tree().quit()

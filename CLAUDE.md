@@ -139,7 +139,7 @@ When the user reports a bug:
   Maps without yards fall back to v1 beacons. Trailer kinds: BOX, TANK, CONTAINER, REEFER, CURTAIN (cargo.json).
   job_test (seed arg, default 7) covers drive, dock delivery, pickup coupling, ask->skip, hitched start.
 - Known limits: open North Sea missing (extractor skips natural=coastline), rail bridges are not raised
-  (rails follow the AHN ground), no AI traffic yet. AHN only covers the Rotterdam blocks above.
+  (rails follow the AHN ground). AHN only covers the Rotterdam blocks above.
 
 ## Truck (rewrite 2026-11-19)
 - scripts/vehicle: truck.gd reads a DriverInput (driver_input.gd; keyboard/controller via InputMap actions,
@@ -181,6 +181,26 @@ When the user reports a bug:
 - Truck: fuel (700 L, ~200 g/kWh + idle, empty = engine stops; refuel at yards, job board key 8, € 1.75/L;
   saved), indicators ([ / ], H hazards, D-pad; self-cancel after a turn; amber lamps blink on the cab),
   handbrake_on. tests/ui_shot.tscn -- out.png [cab] [down] renders the HUD / cab screens.
+
+## AI traffic v1 (2026-11-19)
+- scripts/traffic/traffic_manager.gd (node "Traffic" in main, after jobs) + traffic_vehicle.gd (AnimatableBody3D,
+  CAR/VAN/RIGID/SEMI boxes + LowPoly model). Vehicles live on the road graph: ref, s, lane (0 = rightmost),
+  offset; two-way roads use lanes/2 per direction. Each plans ~230 m ahead (path, next_ref = path[0];
+  _pick_next prefers straight on / same class, no U-turns unless dead end). Per tick: index _by_ref and
+  _upcoming (ref -> who is heading into it, distance, lane, ref before); IDM leader = same lane ahead on this
+  edge or on the path; zip merging into the same lane of a ref: order decided once per pair (_zip, Vector3i
+  ids + ref), minor approach (_minor_approach: smaller road or roundabout entry) goes second, else by arrival
+  time. Give way at the end of a minor approach while priority traffic is within 16 m + 2 s (_must_yield).
+  Bend speed from curvature (LAT_ACC 2.2). Stops for the player's truck/trailer (_player_obstacles).
+- Bubble: spawn 450-1150 m away (first fill after start/teleport: initial_min 120 m, delayed 1.5 s so a
+  coupled trailer settles), despawn > 1300 m or stuck > 60 s out of sight. Count = 90 x Settings
+  "traffic_density" (0/0.5/1/1.5, settings panel "Traffic"). Origin shift > 2500 m = clear_all; a player
+  jump > 40 m removes vehicles within 40 m. process_physics_priority 100 (after teleports).
+- Only on when main.tscn is the running scene (like saves) or with `-- --traffic`; tests set
+  main.traffic.enabled. tests/traffic_test.tscn (70 s at the A15 spawn: count, moving, no same-lane overlap,
+  nobody hits the parked truck, physics < 8 ms avg). view_shot extra arg `traffic`.
+- Not yet: lane changes/overtaking, traffic lights, cyclists (cycleways aren't in the road graph), indicators,
+  AI reacting to a moving player beside them. Main menu with live traffic is next.
 
 ## Conventions
 - VehicleBody3D: +Z forward, +X = left/driver side, origin at ground between axles.

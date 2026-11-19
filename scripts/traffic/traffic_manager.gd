@@ -1,0 +1,577 @@
+class_name TrafficManager
+extends Node3D
+## AI traffic, simple version: cars, vans and lorries drive the road graph in a bubble around
+## the player. Each keeps to a lane (right-hand traffic, lane offsets from the edge's lane
+## count), follows the vehicle ahead with the Intelligent Driver Model, slows for bends, and
+## gives way at junctions when coming from a smaller road or onto a roundabout. At the end of
+## an edge it picks a plausible next edge (no U-turns unless it's a dead end).
+## Vehicles are kinematic bodies: the player can hit them; they stop for the player.
+## Density: Settings "traffic_density" (0 off, 0.5 quiet, 1 normal, 1.5 busy).
+
+const BUBBLE := 1300.0           # despawn beyond this (m)
+const SPAWN_MIN := 450.0         # spawn this far away or more (not in your face)...
+const SPAWN_MAX := 1150.0        # ...but within this
+const BASE_COUNT := 90           # vehicles at density 1
+const LANE_W := 3.4
+const A_MAX := 1.4               # IDM acceleration (m/s²), scaled per kind
+const B_COMF := 2.0              # comfortable braking
+const S0 := 2.5                  # standstill gap (m)
+const LAT_ACC := 2.2             # m/s² in bends
+const PLAYER_LEN := 7.0          # the tractor (bumper to frame end); a trailer adds its own length
+
+var graph: RoadGraph
+var streamer: MapStreamer
+var truck: Truck
+var jobs: JobManager             # to see the player's trailer
+var vehicles: Array[TrafficVehicle] = []
+var enabled := true
+var initial_min := 120.0         # first fill (start / teleport): this close, later spawns stay out of sight
+
+var _rng := RandomNumberGenerator.new()
+var _next_id := 1
+var _geo := {}                   # ref -> {pts: PackedVector3Array, s: PackedFloat32Array}
+var _spawn_t := 0.0
+var _by_ref := {}                # ref -> Array of vehicles on it (rebuilt each tick)
+var _initial := true
+var _last_pp := Vector2(INF, INF)  # player graph pos last tick (to spot teleports)
+var _zip := {}                   # Vector3i(lo id, hi id, merge ref) -> first id: sticky merge order
+var _upcoming := {}              # ref -> Array of [vehicle, dist to its start, lane on it, ref before, lane before]
+const LOOK := 230.0              # how far ahead vehicles plan / look for leaders and merges
+
+
+func _init(road_graph: RoadGraph, map: MapStreamer) -> void:
+	graph = road_graph
+	streamer = map
+	name = "Traffic"
+
+
+func _ready() -> void:
+	_rng.randomize()
+	process_physics_priority = 100   # after anything that teleports the truck this frame
+
+
+func target_count() -> int:
+	if not enabled:
+		return 0
+	return int(BASE_COUNT * float(Settings.get_value("traffic_density", 1.0)))
+
+
+# --- geometry ------------------------------------------------------------------
+
+func _geom(ref: int) -> Dictionary:
+	var g: Variant = _geo.get(ref)
+	if g != null:
+		return g
+	var pts := graph.shape(ref)
+	var s := PackedFloat32Array()
+	s.resize(pts.size())
+	var acc := 0.0
+	for i in pts.size():
+		if i > 0:
+			acc += Vector2(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y).length()
+		s[i] = acc
+	var d := {"pts": pts, "s": s, "len": acc}
+	_geo[ref] = d
+	return d
+
+
+func lanes_of(ref: int) -> int:
+	var e := ref >> 1
+	var n := maxi(1, graph.e_lanes[e])
+	if graph.e_flags[e] & RoadGraph.ONEWAY == 0:
+		n = maxi(1, n / 2)
+	return n
+
+
+## Lateral offset (+ = right of the drawn centreline, in travel direction) of a lane.
+func lane_offset(ref: int, lane: int) -> float:
+	var e := ref >> 1
+	var n := lanes_of(ref)
+	lane = clampi(lane, 0, n - 1)
+	if graph.e_flags[e] & RoadGraph.ONEWAY != 0:
+		return ((n - 1) / 2.0 - lane) * LANE_W
+	return (n - lane - 0.5) * LANE_W
+
+
+## Point (graph x, y, h) and unit direction on a ref at distance s.
+func sample(ref: int, s: float) -> Array:
+	var g := _geom(ref)
+	var pts: PackedVector3Array = g.pts
+	var ss: PackedFloat32Array = g.s
+	var n := pts.size()
+	if n < 2:
+		return [pts[0] if n > 0 else Vector3.ZERO, Vector2.UP]
+	s = clampf(s, 0.0, ss[n - 1])
+	var i := ss.bsearch(s)
+	i = clampi(i, 1, n - 1)
+	var a := pts[i - 1]
+	var b := pts[i]
+	var seg := maxf(ss[i] - ss[i - 1], 1e-4)
+	var t := (s - ss[i - 1]) / seg
+	var dir := Vector2(b.x - a.x, b.y - a.y).normalized()
+	return [a.lerp(b, t), dir]
+
+
+## Curvature-limited speed ahead on a ref from s (looks ~60 m ahead within the edge).
+func _bend_speed(ref: int, s: float, v_cap: float) -> float:
+	var g := _geom(ref)
+	var pts: PackedVector3Array = g.pts
+	var ss: PackedFloat32Array = g.s
+	var i := clampi(ss.bsearch(s), 1, pts.size() - 1)
+	var v := v_cap
+	var k := i
+	while k < pts.size() - 1 and ss[k] - s < 70.0:
+		var d0 := Vector2(pts[k].x - pts[k - 1].x, pts[k].y - pts[k - 1].y)
+		var d1 := Vector2(pts[k + 1].x - pts[k].x, pts[k + 1].y - pts[k].y)
+		var ang := absf(d0.angle_to(d1))
+		var seg := (d0.length() + d1.length()) * 0.5
+		if ang > 0.01 and seg > 0.1:
+			var r := seg / ang
+			var vb := sqrt(LAT_ACC * r)
+			# allow braking distance to it
+			var dist := maxf(0.0, ss[k] - s)
+			v = minf(v, sqrt(vb * vb + 2.0 * B_COMF * dist))
+		k += 1
+	return v
+
+
+func _pick_next(ref: int) -> int:
+	var node := graph.to_node(ref)
+	var outs: Array = graph.out_refs[node]
+	var back := ref ^ 1
+	var din := _dir_end(ref)
+	var best := -1
+	var cands: Array = []
+	var weights: Array = []
+	for r: int in outs:
+		if r == back:
+			continue
+		var dout := _dir_start(r)
+		var straight := din.dot(dout)          # 1 = straight on
+		var w := 0.3 + maxf(0.0, straight) * 2.0
+		# stay on the same kind of road a little more often
+		if graph.e_cls[r >> 1] == graph.e_cls[ref >> 1]:
+			w *= 1.6
+		if graph.e_cls[r >> 1] >= 12:          # living streets / service
+			w *= 0.3
+		cands.append(r)
+		weights.append(w)
+	if cands.is_empty():
+		return back if graph.e_flags[ref >> 1] & RoadGraph.ONEWAY == 0 else -1
+	var total := 0.0
+	for w in weights:
+		total += w
+	var x := _rng.randf() * total
+	for i in cands.size():
+		x -= weights[i]
+		if x <= 0.0:
+			best = cands[i]
+			break
+	return best if best >= 0 else cands[0]
+
+
+## Keep ~LOOK m of route planned ahead; next_ref = path[0] (-1 at a one-way dead end).
+func _extend_path(v: TrafficVehicle) -> void:
+	var ahead: float = _geom(v.ref).len - v.s
+	for r in v.path:
+		ahead += _geom(r).len
+	var last: int = v.path[v.path.size() - 1] if not v.path.is_empty() else v.ref
+	while ahead < LOOK and v.path.size() < 10:
+		var r := _pick_next(last)
+		if r < 0:
+			break
+		v.path.append(r)
+		ahead += _geom(r).len
+		last = r
+	v.next_ref = v.path[0] if not v.path.is_empty() else -1
+
+
+func _dir_start(ref: int) -> Vector2:
+	var p0: Array = sample(ref, 0.0)
+	var p1: Array = sample(ref, minf(8.0, _geom(ref).len))
+	return Vector2((p1[0] as Vector3).x - (p0[0] as Vector3).x, (p1[0] as Vector3).y - (p0[0] as Vector3).y).normalized()
+
+
+func _dir_end(ref: int) -> Vector2:
+	var L: float = _geom(ref).len
+	var p0: Array = sample(ref, maxf(0.0, L - 8.0))
+	var p1: Array = sample(ref, L)
+	return Vector2((p1[0] as Vector3).x - (p0[0] as Vector3).x, (p1[0] as Vector3).y - (p0[0] as Vector3).y).normalized()
+
+
+# --- spawning ------------------------------------------------------------------
+
+func _player_graph_pos() -> Vector2:
+	var g := streamer.local_to_grid_precise(truck.global_position)
+	return Vector2(g[0] - graph.base_e, g[1] - graph.base_n)
+
+
+func _spawn_one(pp: Vector2, rmin: float, rmax: float) -> void:
+	for attempt in 12:
+		var ang := _rng.randf() * TAU
+		var rad := sqrt(_rng.randf_range(rmin * rmin, rmax * rmax))
+		var p := pp + Vector2(cos(ang), sin(ang)) * rad
+		var cell: Variant = graph._grid.get(Vector2i(floori(p.x / RoadGraph.CELL), floori(p.y / RoadGraph.CELL)))
+		if cell == null or (cell as Array).is_empty():
+			continue
+		var e: int = cell[_rng.randi() % (cell as Array).size()]
+		var cls := graph.e_cls[e]
+		var w: float = [4.0, 1.5, 3.0, 1.5, 2.5, 1.0, 2.0, 1.0, 1.5, 0.8, 0.8, 0.4, 0.1, 0.15, 0.4][mini(cls, 14)]
+		if _rng.randf() * 4.0 > w:
+			continue
+		var dir := 0
+		if graph.e_flags[e] & RoadGraph.ONEWAY == 0 and _rng.randf() < 0.5:
+			dir = 1
+		var ref := e * 2 + dir
+		var L: float = _geom(ref).len
+		if L < 10.0:
+			continue
+		var s := _rng.randf_range(0.0, L)
+		var lane := _rng.randi() % lanes_of(ref)
+		if not _free(ref, lane, s, 25.0):
+			continue
+		var pos: Vector3 = sample(ref, s)[0]
+		if Vector2(pos.x, pos.y).distance_to(pp) < rmin:
+			continue
+		_add(ref, s, lane)
+		return
+
+
+func _free(ref: int, lane: int, s: float, gap: float) -> bool:
+	var p: Vector3 = sample(ref, s)[0]
+	var q := Vector2(p.x, p.y)
+	for v in vehicles:
+		if v.ref == ref and v.lane == lane and absf(v.s - s) < gap + v.length:
+			return false
+		# also across edge ends (the edge before/after) and other lanes close by
+		var vp: Vector3 = sample(v.ref, v.s)[0]
+		if Vector2(vp.x, vp.y).distance_to(q) < gap + v.length:
+			return false
+	return true
+
+
+func _add(ref: int, s: float, lane: int) -> void:
+	var cls := graph.e_cls[ref >> 1]
+	var k := TrafficVehicle.Kind.CAR
+	var x := _rng.randf()
+	var heavy := 0.35 if cls <= 3 else 0.12
+	if x < heavy * 0.6:
+		k = TrafficVehicle.Kind.SEMI
+	elif x < heavy:
+		k = TrafficVehicle.Kind.RIGID
+	elif x < heavy + 0.12:
+		k = TrafficVehicle.Kind.VAN
+	var palette := [Color(0.85, 0.85, 0.86), Color(0.12, 0.12, 0.13), Color(0.55, 0.57, 0.6), Color(0.7, 0.1, 0.1),
+		Color(0.1, 0.25, 0.55), Color(0.92, 0.92, 0.9), Color(0.2, 0.4, 0.25), Color(0.6, 0.5, 0.3)]
+	var v := TrafficVehicle.new()
+	v.setup(k, palette[_rng.randi() % palette.size()], _next_id)
+	_next_id += 1
+	v.ref = ref
+	v.s = s
+	v.lane = lane
+	v.offset = lane_offset(ref, lane)
+	v.desired_factor = _rng.randf_range(0.9, 1.08) if k == TrafficVehicle.Kind.CAR else _rng.randf_range(0.95, 1.0)
+	v.gap_time = _rng.randf_range(1.1, 1.8)
+	v.speed = _limit(ref, k) * 0.8
+	add_child(v)
+	vehicles.append(v)
+	_place(v)
+
+
+func _limit(ref: int, k: TrafficVehicle.Kind) -> float:
+	var kmh := float(graph.e_speed[ref >> 1])
+	if kmh <= 0.0:
+		kmh = 50.0
+	if k == TrafficVehicle.Kind.SEMI or k == TrafficVehicle.Kind.RIGID:
+		kmh = minf(kmh, 80.0)
+	return kmh / 3.6
+
+
+# --- simulation ----------------------------------------------------------------
+
+func _physics_process(delta: float) -> void:
+	if truck == null or graph == null:
+		return
+	var pp := _player_graph_pos()
+	var want := target_count()
+	if _last_pp.x != INF and pp.distance_to(_last_pp) > 40.0:
+		_clear_around_player(40.0)       # teleported: don't leave the truck inside a car
+	_last_pp = pp
+	# despawn far / stuck ones, spawn up to the target
+	for v in vehicles.duplicate():
+		var p: Vector3 = sample(v.ref, v.s)[0]
+		if Vector2(p.x, p.y).distance_to(pp) > BUBBLE or (v.waiting > 60.0 and Vector2(p.x, p.y).distance_to(pp) > 150.0):
+			_remove(v)
+	while vehicles.size() > want:
+		_remove(vehicles[vehicles.size() - 1])
+	_spawn_t -= delta
+	if vehicles.size() < want and _spawn_t <= 0.0:
+		var n := mini(want - vehicles.size(), want if _initial else 3)
+		for i in n:
+			_spawn_one(pp, initial_min if _initial else SPAWN_MIN, SPAWN_MAX)
+		_initial = false
+		_spawn_t = 0.5
+	# index by ref for leader search, and who is heading into which ref
+	_by_ref.clear()
+	_upcoming.clear()
+	for v in vehicles:
+		_extend_path(v)
+		if not _by_ref.has(v.ref):
+			_by_ref[v.ref] = []
+		(_by_ref[v.ref] as Array).append(v)
+		var d: float = _geom(v.ref).len - v.s
+		var lane := v.lane
+		var prev := v.ref
+		for r in v.path:
+			if d > LOOK:
+				break
+			var ln := clampi(lane, 0, lanes_of(r) - 1)
+			if not _upcoming.has(r):
+				_upcoming[r] = []
+			(_upcoming[r] as Array).append([v, d, ln, prev, lane])
+			d += _geom(r).len
+			prev = r
+			lane = ln
+	if _zip.size() > 300:
+		_prune_zip()
+	var obstacles := _player_obstacles()
+	var gone: Array = []
+	for v in vehicles:
+		if not _step(v, delta, obstacles):
+			gone.append(v)
+	for v in gone:
+		_remove(v)
+	for v in vehicles:
+		_place(v)
+
+
+func _remove(v: TrafficVehicle) -> void:
+	vehicles.erase(v)
+	if v.get_parent():
+		v.get_parent().remove_child(v)   # out of the physics space right away
+	v.queue_free()
+
+
+func _clear_around_player(r: float) -> void:
+	for ob in _player_obstacles():
+		var c: Vector2 = ob[0]
+		for v in vehicles.duplicate():
+			var p: Vector3 = sample(v.ref, v.s)[0]
+			if Vector2(p.x, p.y).distance_to(c) < r + float(ob[2]) * 0.5:
+				_remove(v)
+
+
+## The player's truck (and trailer) as obstacles: [graph pos, heading, half length, speed].
+func _player_obstacles() -> Array:
+	var out := []
+	var parts: Array = [[truck, PLAYER_LEN]]
+	if jobs and jobs.trailer:
+		parts.append([jobs.trailer, Trailer.LENGTH])
+	for part in parts:
+		var n: Node3D = part[0]
+		var g := streamer.local_to_grid_precise(n.global_position)
+		var fw := n.global_basis.z
+		out.append([Vector2(g[0] - graph.base_e, g[1] - graph.base_n), Vector2(fw.x, -fw.z).normalized(),
+			float(part[1]), truck.speed_kmh / 3.6])
+	return out
+
+
+## Returns false when the vehicle should go (dead end of a one-way road).
+func _step(v: TrafficVehicle, delta: float, obstacles: Array) -> bool:
+	var L: float = _geom(v.ref).len
+	var v0 := _limit(v.ref, v.kind) * v.desired_factor
+	v0 = minf(v0, _bend_speed(v.ref, v.s, v0))
+	# gap to the leader: same lane on this edge, else the first one in our lane further along the path
+	var gap := INF
+	var lead_v := 0.0
+	for o in _by_ref.get(v.ref, []):
+		if o != v and o.lane == v.lane and o.s > v.s:
+			var d: float = o.s - v.s - (o.length + v.length) * 0.5
+			if d < gap:
+				gap = d
+				lead_v = o.speed
+	var dist := L - v.s
+	var lane := v.lane
+	var prev := v.ref
+	var window := maxf(70.0, v.speed * 5.0 + 25.0)
+	for r in v.path:
+		if dist > LOOK or dist > gap:
+			break
+		var ln := clampi(lane, 0, lanes_of(r) - 1)
+		var found := false
+		for o in _by_ref.get(r, []):
+			if o.lane == ln:
+				found = true
+				var d: float = dist + o.s - (o.length + v.length) * 0.5
+				if d < gap:
+					gap = d
+					lead_v = o.speed
+		# merging: others heading into the same lane of r from another edge or lane go one
+		# after the other (zip). The order is decided once per pair and kept, so two cars side
+		# by side don't keep swapping who goes first; a minor road gives way to the main one.
+		if dist < window:
+			for e: Array in _upcoming.get(r, []):
+				var o: TrafficVehicle = e[0]
+				if o == v or int(e[2]) != ln:
+					continue
+				if int(e[3]) == prev and int(e[4]) == lane:
+					continue                   # same chain as us: a normal leader / follower
+				var o_to: float = e[1]
+				if _zip_first(v, o, r, prev, int(e[3]), dist, o_to) == o.id:
+					var d: float = dist - o_to - (o.length + v.length) * 0.5
+					if d < gap:
+						gap = d
+						lead_v = o.speed
+		if found:
+			break
+		dist += _geom(r).len
+		prev = r
+		lane = ln
+	# the player: anything within half a lane of our path ahead
+	var me: Array = sample(v.ref, v.s)
+	var mp: Vector3 = me[0]
+	var mdir: Vector2 = me[1]
+	var right := Vector2(mdir.y, -mdir.x)
+	var mpos := Vector2(mp.x, mp.y) + right * v.offset
+	for ob in obstacles:
+		var rel: Vector2 = ob[0] - mpos
+		var ahead := rel.dot(mdir)
+		var lat := absf(rel.dot(right))
+		if ahead > 0.0 and ahead < 80.0 and lat < 2.6:
+			var d: float = ahead - (float(ob[2]) * 0.5 + v.length * 0.5) - 1.0
+			if d < gap:
+				gap = d
+				lead_v = maxf(0.0, ob[3])
+	# give way: coming off a smaller road into a junction, or onto a roundabout
+	var to_end := L - v.s
+	v.yielding = to_end < 30.0 and v.next_ref >= 0 and _must_yield(v)
+	if v.yielding:
+		var d := to_end - 4.0 - v.length * 0.5
+		if d < gap:
+			gap = maxf(d, 0.0)
+			lead_v = 0.0
+	# IDM
+	var a := A_MAX * (0.6 if v.kind >= TrafficVehicle.Kind.RIGID else 1.0)
+	var free := 1.0 - pow(v.speed / maxf(v0, 0.5), 4.0)
+	var inter := 0.0
+	if gap < INF:
+		var s_star := S0 + maxf(0.0, v.speed * v.gap_time + v.speed * (v.speed - lead_v) / (2.0 * sqrt(a * B_COMF)))
+		inter = pow(s_star / maxf(gap, 0.3), 2.0)
+	var acc := clampf(a * (free - inter), -8.0, a)
+	v.speed = maxf(0.0, v.speed + acc * delta)
+	v.waiting = v.waiting + delta if v.speed < 0.3 else 0.0
+	v.s += v.speed * delta
+	# lane offset moves smoothly to its target (lane counts change along the road)
+	var target := lane_offset(v.ref, v.lane)
+	v.offset = move_toward(v.offset, target, 1.2 * delta)
+	while v.s >= L:
+		if v.next_ref < 0:
+			return false
+		v.s -= L
+		v.prev_ref = v.ref
+		v.ref = v.path.pop_front()
+		v.lane = clampi(v.lane, 0, lanes_of(v.ref) - 1)
+		_extend_path(v)
+		L = _geom(v.ref).len
+	return true
+
+
+func _prune_zip() -> void:
+	var live := {}
+	for r in _upcoming:
+		for e: Array in _upcoming[r]:
+			live[Vector2i((e[0] as TrafficVehicle).id, r)] = true
+	for key: Vector3i in _zip.keys():
+		if not live.has(Vector2i(key.x, key.z)) or not live.has(Vector2i(key.y, key.z)):
+			_zip.erase(key)
+
+
+## Which of two vehicles merging into the same lane of ref r goes first (decided once per pair).
+func _zip_first(v: TrafficVehicle, o: TrafficVehicle, r: int, v_prev: int, o_prev: int, v_to: float, o_to: float) -> int:
+	var key := Vector3i(mini(v.id, o.id), maxi(v.id, o.id), r)
+	var e: Variant = _zip.get(key)
+	if e != null:
+		return int(e)
+	var first: int
+	var v_minor := _minor_approach(v_prev, r)
+	var o_minor := _minor_approach(o_prev, r)
+	if v_minor != o_minor:
+		first = o.id if v_minor else v.id
+	else:
+		# whose front gets to the merge first at the current speeds
+		var tv := (v_to - v.length * 0.5) / maxf(v.speed, 3.0)
+		var t_o := (o_to - o.length * 0.5) / maxf(o.speed, 3.0)
+		first = o.id if (t_o < tv or (is_equal_approx(t_o, tv) and o.id < v.id)) else v.id
+	_zip[key] = first
+	return first
+
+
+## Static rule: does this approach give way at the end of ref (minor road into a bigger one,
+## or entering a roundabout)?
+func _minor_approach(ref: int, next_ref: int) -> bool:
+	if next_ref < 0:
+		return false
+	var node := graph.to_node(ref)
+	var outs: Array = graph.out_refs[node]
+	var entering_rb := (graph.e_flags[next_ref >> 1] & RoadGraph.ROUNDABOUT) != 0 and (graph.e_flags[ref >> 1] & RoadGraph.ROUNDABOUT) == 0
+	if entering_rb:
+		return true
+	if outs.size() <= 2:
+		return false
+	var my_cls := graph.e_cls[ref >> 1]
+	for r: int in outs:
+		if r != (ref ^ 1) and graph.e_cls[r >> 1] < my_cls - 1:
+			return true
+	return false
+
+
+## Minor road into a bigger one, or entering a roundabout: wait while the junction is busy.
+func _must_yield(v: TrafficVehicle) -> bool:
+	if not _minor_approach(v.ref, v.next_ref):
+		return false
+	var node := graph.to_node(v.ref)
+	var np := graph.node_xy(node)
+	for o in vehicles:
+		if o == v:
+			continue
+		var p: Vector3 = sample(o.ref, o.s)[0]
+		if Vector2(p.x, p.y).distance_to(np) < 16.0 + o.speed * 2.0 and o.ref != v.ref:
+			# only traffic that is approaching or crossing the node; other give-way approaches
+			# (another side street, the next roundabout entry) don't hold us up
+			if graph.from_node(o.ref) == node:
+				return true
+			if graph.to_node(o.ref) == node and not o.yielding and not _minor_approach(o.ref, o.next_ref):
+				return true
+	return false
+
+
+## Put the body at its lane position (graph coords -> current floating origin).
+func _place(v: TrafficVehicle) -> void:
+	var smp: Array = sample(v.ref, v.s)
+	var p: Vector3 = smp[0]
+	var dir: Vector2 = smp[1]
+	var back: Array = sample(v.ref, maxf(0.0, v.s - 3.0))
+	var ahead: Array = sample(v.ref, v.s + 3.0)
+	var dh := (ahead[0] as Vector3).z - (back[0] as Vector3).z
+	var right := Vector2(dir.y, -dir.x)
+	var q := Vector2(p.x, p.y) + right * v.offset
+	var pos := streamer.grid_to_local(q.x + graph.base_e, q.y + graph.base_n, p.z + 0.02)
+	var fwd := Vector3(dir.x, dh / 6.0, -dir.y).normalized()
+	v.global_transform = Transform3D(Basis.looking_at(-fwd, Vector3.UP), pos)
+
+
+## After a teleport (loading a save, hitched start) fill the new area at once.
+func on_origin_shifted(delta: Vector3) -> void:
+	if delta.length() > 2500.0:
+		clear_all()
+		return
+	# keep the bodies where they belong in the new frame right away
+	for v in vehicles:
+		_place(v)
+
+
+func clear_all() -> void:
+	for v in vehicles.duplicate():
+		_remove(v)
+	_initial = true
+	_spawn_t = 1.5                   # let the truck (and trailer) settle first

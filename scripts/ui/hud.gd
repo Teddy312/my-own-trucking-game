@@ -377,7 +377,6 @@ func _screen(parent: Node3D, content: Control, px: Vector2i, pos: Vector3, size_
 	vp.transparent_bg = false
 	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	content.set_anchors_preset(Control.PRESET_FULL_RECT)
-	content.size = Vector2(px)
 	vp.add_child(content)
 	add_child(vp)
 	_cab_viewports.append(vp)

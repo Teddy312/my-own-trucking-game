@@ -11,6 +11,7 @@ var hud: Hud
 var nav: Navigator
 var jobs: JobManager
 var saves: SaveManager
+var traffic: TrafficManager
 
 
 func _ready() -> void:
@@ -49,6 +50,13 @@ func _ready() -> void:
 			add_child(jobs)
 			map.origin_shifted.connect(jobs.shift_origin)
 			truck.was_reset.connect(jobs.on_truck_reset)
+			traffic = TrafficManager.new(roads, map)
+			traffic.truck = truck
+			traffic.jobs = jobs
+			# like saves: only in the real game (tests that want traffic switch it on)
+			traffic.enabled = get_tree().current_scene == self or OS.get_cmdline_user_args().has("--traffic")
+			add_child(traffic)
+			map.origin_shifted.connect(traffic.on_origin_shifted)
 
 	cam = TruckCamera.new()
 	cam.name = "Camera"
