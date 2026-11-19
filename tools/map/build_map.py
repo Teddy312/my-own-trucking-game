@@ -194,6 +194,9 @@ C_TUNNEL = rgb("#8d8b85")
 DECK_THICKNESS = 1.2       # deck slab under high bridges
 DEEP_BRIDGE = 3.5          # above this: slab + pillars; below: retaining walls to the ground
 PARAPET = 0.9
+C_RAIL = rgb("#b4b9bd")       # steel guardrail beam
+C_POST = rgb("#6c7276")
+MEDIAN_GAP = 1.2           # m: minimum between opposite carriageways' paved edges (barrier room)
 TUNNEL_CLEARANCE = 5.6     # road surface to tunnel roof
 PILLAR_SPACING = 35.0
 WATER_NAP = 0.3            # river/harbour water level (m NAP)
@@ -741,6 +744,7 @@ class Builder:
         self.cut_by_tile = defaultdict(list)     # ground cut away under ramps/troughs
         self.low_by_tile = defaultdict(list)     # (road, quad): near-grade parts of ramps, draped
         self._build_elevated()
+        self._build_guardrails()
         print(f"  done ({time.time() - t0:.0f}s)", flush=True)
 
     # ---- terrain -------------------------------------------------------------------
@@ -996,7 +1000,119 @@ class Builder:
                     f = np.minimum.accumulate(f[::-1])[::-1] if at_end else np.minimum.accumulate(f)
                     off += amount * smoothstep(f)
                 r["c"] = r["c"] + r["n"] * off[:, None]
+        self._separate_carriageways()
         self._merge_tapers()
+
+    def _opposite_pairs(self, idx, roads):
+        """For each one-way main carriageway (index into idx): per vertex, the distance to the
+        nearest opposite-direction carriageway on its LEFT, and that road's left paved width there."""
+        lines = [LineString(roads[i]["c"]) for i in idx]
+        tree = shapely.STRtree(lines)
+        out = {}
+        for a, i in enumerate(idx):
+            r = roads[i]
+            c, n = r["c"], r["n"]
+            u = np.column_stack([n[:, 1], -n[:, 0]])          # forward tangent (n is left normal)
+            pts = shapely.points(c)
+            d_best = np.full(len(c), np.inf)
+            w_best = np.zeros(len(c))
+            for b in tree.query(LineString(c).buffer(40.0, quad_segs=1)):
+                j = idx[b]
+                if j == i:
+                    continue
+                o = roads[j]
+                d = shapely.distance(pts, lines[b])
+                sj = shapely.line_locate_point(lines[b], pts)
+                kj = np.clip(np.searchsorted(o["s"], sj), 1, len(o["c"]) - 1)
+                tj = o["c"][kj] - o["c"][kj - 1]
+                tj = tj / np.maximum(np.hypot(tj[:, 0], tj[:, 1]), 1e-6)[:, None]
+                opposite = (u * tj).sum(axis=1) < -0.85
+                pj = np.column_stack([np.interp(sj, o["s"], o["c"][:, 0]), np.interp(sj, o["s"], o["c"][:, 1])])
+                on_left = ((pj - c) * n).sum(axis=1) > 0.0
+                ok = opposite & on_left & (d < d_best)
+                if ok.any():
+                    wl = o["half"] + self._shoulders(o)[0]
+                    d_best[ok] = d[ok]
+                    w_best[ok] = np.interp(sj[ok], o["s"], wl)
+            out[i] = (d_best, w_best)
+        return out
+
+    def _separate_carriageways(self):
+        """OSM often draws the two halves of a dual carriageway closer together than their lanes
+        need, so the paved areas overlapped and the edge lines in between were lost. Each one-way
+        main carriageway moves right by half the shortfall to the opposite one on its left
+        (both sides do this), keeping MEDIAN_GAP between the paved edges. Near the ends where the
+        halves come together into one road the shift fades out. Road graph shapes (AI traffic)
+        come from the same centrelines, so traffic lanes move with the roads."""
+        from scipy.ndimage import gaussian_filter1d, maximum_filter1d
+        roads = self.R.roads
+        idx = [i for i, r in enumerate(roads) if r["cls"] in RANK and r["oneway"] and len(r["c"]) >= 3
+               and not r["cls"].endswith("_link")
+               and r["tags"].get("junction") not in ("roundabout", "circular")]
+        pairs = self._opposite_pairs(idx, roads)
+        idx_set = set(idx)
+        shifts = {}
+        moved, worst = 0, []
+        for i in idx:
+            r = roads[i]
+            d, wj = pairs[i]
+            if not np.isfinite(d).any():
+                continue
+            wl = r["half"] + self._shoulders(r)[0]
+            need = wl + wj + MEDIAN_GAP
+            deficit = np.where(np.isfinite(d) & (d > 0.5), np.maximum(0.0, need - d), 0.0)
+            if deficit.max() < 0.3:
+                continue
+            sh = np.minimum(deficit / 2.0, 4.0)
+            sh = maximum_filter1d(sh, 7)
+            sh = gaussian_filter1d(sh, 4.0, mode="nearest")
+            shifts[i] = sh
+        # Continuity: where two pieces of the same carriageway meet (pred/succ) both blend to
+        # the same shift; at any other end (junction, where the halves join into one road,
+        # slip roads attached) the shift fades to zero, so nothing tears apart.
+        def end_target(i, at_end):
+            r = roads[i]
+            j = r["succ"] if at_end else r["pred"]
+            mine = shifts[i][-1 if at_end else 0] if i in shifts else 0.0
+            if j is None:
+                return 0.0
+            theirs = shifts[j][0 if at_end else -1] if j in shifts else 0.0
+            return 0.5 * (mine + theirs)
+        targets = {}
+        for i in set(shifts) | {roads[i]["pred"] for i in shifts if roads[i]["pred"] is not None} \
+                | {roads[i]["succ"] for i in shifts if roads[i]["succ"] is not None}:
+            if i in idx_set:
+                targets[i] = (end_target(i, False), end_target(i, True))
+        for i, (t0, t1) in targets.items():
+            r = roads[i]
+            sh = shifts.get(i, np.zeros(len(r["c"])))
+            s_, total = r["s"], r["s"][-1]
+            L = min(60.0, total * 0.5)
+            w0 = 1.0 - smoothstep(np.clip(s_ / L, 0.0, 1.0))
+            w1 = 1.0 - smoothstep(np.clip((total - s_) / L, 0.0, 1.0))
+            sh = sh + (t0 - sh[0]) * w0
+            sh = sh + (t1 - sh[-1]) * w1
+            if np.abs(sh).max() > 0.05:
+                shifts[i] = sh
+            else:
+                shifts.pop(i, None)
+        for i, sh in shifts.items():
+            r = roads[i]
+            moved += 1
+            k = int(np.argmax(sh))
+            worst.append((round(float(sh[k]), 1), r["cls"], r["tags"].get("ref", r["tags"].get("name", "")),
+                          [round(float(x)) for x in r["c"][k]]))
+        for i, sh in shifts.items():
+            r = roads[i]
+            r["shift"] = sh
+            r["c"] = r["c"] - r["n"] * sh[:, None]
+            r["n"] = vertex_normals(r["c"])
+            r["s"] = cumdist(r["c"])
+        self._opp = self._opposite_pairs(idx, roads)       # after moving: for median guardrails
+        print(f"  carriageways: {moved} of {len(idx)} one-way main roads moved apart from the opposite side "
+              f"(max {max([w[0] for w in worst], default=0)} m)", flush=True)
+        for w in sorted(worst, reverse=True)[:8]:
+            print("     ", w, flush=True)
 
     def _merge_tapers(self):
         """Slip roads that start/end inside a bigger road narrow down to a point there,
@@ -1082,6 +1198,10 @@ class Builder:
         if r["cls"] in RANK and r["oneway"]:
             sl, sr = self._shoulder_profile(r)
             hh, f = r["half"], r["fade"]
+            if r.get("elev") and "shift" in r:
+                # moved-apart carriageway built as a structure (trough, ramp, viaduct): pave the
+                # median back across, or a slot opens between the two decks
+                sl = sl + np.maximum(0.0, r["shift"] - MEDIAN_GAP / 2 + 0.1)
             lw, rw = (hh + sl) * f, (hh + sr) * f
             e0 = 1.5 if r["pred"] is not None else 0.0
             e1 = 1.5 if r["succ"] is not None else 0.0
@@ -1636,6 +1756,106 @@ class Builder:
         print(f"  structures: {segs:,} elevated/sunken road segments, {len(blocked):,} of "
               f"{len(self._cands):,} walls/pillars left out where roads cross", flush=True)
         self._cands = []
+
+    def _build_guardrails(self):
+        """Steel guardrails: along the median side of motorway/trunk carriageways (an opposite
+        carriageway within 40 m on the left), and along any main road edge where the ground drops
+        more than 1.5 m (embankments). A rail stops where another road begins (junctions, gores)
+        and on parts built as structures (they have parapets/walls). Beam + posts + collision."""
+        roads = self.R.roads
+        T = self.T
+        rails = 0
+        for i, r in enumerate(roads):
+            if r["cls"] not in RANK or len(r["c"]) < 3 or r["H"] != 0:
+                continue
+            if r["tags"].get("junction") in ("roundabout", "circular"):
+                continue
+            left, right, z = self._edges(r)
+            rel = self._pad_ends(r, r["rel"])
+            built = np.abs(rel) >= LOW_RAMP if r["elev"] else np.zeros(len(z), bool)
+            for side, P in ((1, left), (-1, right)):
+                # outward normal per vertex
+                e0, e1 = r.get("_ext", (False, False))
+                nrm = r["n"]
+                if e0:
+                    nrm = np.vstack([nrm[:1], nrm])
+                if e1:
+                    nrm = np.vstack([nrm, nrm[-1:]])
+                nrm = nrm * side
+                want = np.zeros(len(P), bool)
+                off = 0.6
+                opp = getattr(self, "_opp", {}).get(i)
+                median = np.zeros(len(P), bool)
+                off = np.full(len(P), 0.6)
+                if side == 1 and r["oneway"] and r["cls"] in ("motorway", "trunk") and opp is not None:
+                    d = self._pad_ends(r, opp[0])
+                    median = np.isfinite(d) & (d < 40.0)
+                    # in the middle of a narrow median, else 0.45 m off the edge
+                    gap = d - self._pad_ends(r, r["half"] + self._shoulders(r)[0]) - self._pad_ends(r, opp[1])
+                    if r.get("elev") and "shift" in r:
+                        gap = gap - 2.0 * self._pad_ends(r, np.maximum(0.0, r["shift"] - MEDIAN_GAP / 2 + 0.1))
+                    off = np.where(np.isfinite(gap), np.clip(gap / 2.0, -0.6, 0.45), 0.45)
+                probe = P + nrm * 4.0
+                g = T.raster(probe[:, 0], probe[:, 1])
+                if r["cls"] in RANK:
+                    want |= (z - g) > 1.5
+                want &= ~built
+                want |= median & (rel < 2.0)          # median barrier also along troughs and ramps
+                if not want.any():
+                    continue
+                pos = P + nrm * off[:, None]
+                # not where another road begins (junction, slip road, gore); the opposite
+                # carriageway never stops a median barrier
+                pts = shapely.points(pos)
+                pi, gi = self.road_tree.query(pts, predicate="within")
+                for p_idx, j in zip(pi, gi):
+                    if j == i or j == r["pred"] or j == r["succ"]:
+                        continue
+                    if median[p_idx] and roads[j]["oneway"] and roads[j]["cls"] in RANK \
+                            and not roads[j]["cls"].endswith("_link"):
+                        continue
+                    want[p_idx] = False
+                # drop runs shorter than 12 m (bits between junctions)
+                k = 0
+                while k < len(want):
+                    if not want[k]:
+                        k += 1
+                        continue
+                    k1 = k
+                    while k1 + 1 < len(want) and want[k1 + 1]:
+                        k1 += 1
+                    run = float(np.hypot(*(pos[k1] - pos[k]))) if k1 > k else 0.0
+                    if run < 12.0:
+                        want[k:k1 + 1] = False
+                    k = k1 + 1
+                post_d = 0.0
+                for k in range(len(pos) - 1):
+                    if not (want[k] and want[k + 1]):
+                        continue
+                    A, B = pos[k], pos[k + 1]
+                    seg = float(np.hypot(*(B - A)))
+                    if seg < 0.05 or seg > 20.0:
+                        continue
+                    za, zb = float(z[k]), float(z[k + 1])
+                    nn = (nrm[k] + nrm[k + 1]) / 2
+                    bin_ = self.elev_by_tile[tile_of(*((A + B) / 2))]
+                    beam = np.array([[*A, za + 0.85], [*B, zb + 0.85], [*B, zb + 0.5], [*A, za + 0.5]])
+                    bin_["lit"].append((beam, (nn[0], 0.0, nn[1]), C_RAIL))
+                    bin_["lit"].append((beam[[1, 0, 3, 2]], (-nn[0], 0.0, -nn[1]), C_RAIL))
+                    wall = np.array([[*A, za - 0.2], [*B, zb - 0.2], [*B, zb + 0.85], [*A, za + 0.85]])
+                    bin_["coll"].extend([wall[[0, 1, 2]], wall[[0, 2, 3]]])
+                    # posts every ~4 m
+                    post_d += seg
+                    if post_d >= 4.0:
+                        post_d = 0.0
+                        u = (B - A) / seg
+                        p0, p1 = B - u * 0.07, B + u * 0.07
+                        q = p0 + nn * 0.12
+                        q1 = p1 + nn * 0.12
+                        post = np.array([[*q, zb + 0.75], [*q1, zb + 0.75], [*q1, zb - 0.1], [*q, zb - 0.1]])
+                        bin_["lit"].append((post, (-nn[0], 0.0, -nn[1]), C_POST))
+                    rails += 1
+        print(f"  guardrails: {rails:,} segments", flush=True)
 
     def _ground_beside(self, P, z, g):
         """Ground at road edges P: AHN, or where AHN measured none (embankments it didn't classify

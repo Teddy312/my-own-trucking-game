@@ -109,6 +109,16 @@ When the user reports a bug:
   >= its lower end - 0.5 m (end = DSM median over the last 8 m, capped at ground + 1.5 m so buildings/trees
   beside an end don't count). Not the chord between the ends: long one-sided ramps are real (A15 near E 414.6k).
   The build prints how many decks were raised (51) and the biggest raises.
+- Carriageway spacing + guardrails (2026-11-19): _separate_carriageways (in _link_roads, before heights) moves
+  each one-way main carriageway (RANK, not *_link, not roundabouts) right by half the shortfall to the opposite
+  carriageway on its left (_opposite_pairs: opposite direction, left side, within 40 m) so the paved edges keep
+  MEDIAN_GAP 1.2 m; capped 4 m, smoothed; continuity: pred/succ pieces blend to a shared value at their joint,
+  other ends fade to 0 over 60 m. r["shift"] is kept; structures (elev) pave the median back across. Road graph
+  shapes = r["c"], so AI lanes move too. _build_guardrails: steel beam (0.5-0.85 m) + posts every 4 m + wall
+  collision into elev_by_tile: median side of motorway/trunk (middle of a narrow median, else 0.45 m off the
+  edge; also along troughs/ramps below 2 m), and any main-road edge where the ground 4 m out is > 1.5 m lower;
+  never on bridges/tunnels/built parts, stops where another road begins (not the opposite carriageway), runs
+  < 12 m dropped. OSM barrier=guard_rail ways (379 in the extract) are not used yet.
 - Road profiles use the DSM where it is smooth along the road (|2nd difference| filtered < 0.25, so trees,
   vehicles and lamp posts don't count) and no ground was measured or it is > 2 m above the DTM
   (structures, sand bodies AHN didn't classify as ground) - not under a higher, unconnected bridge.
