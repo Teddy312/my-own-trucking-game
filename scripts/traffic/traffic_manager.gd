@@ -8,10 +8,12 @@ extends Node3D
 ## Vehicles are kinematic bodies: the player can hit them; they stop for the player.
 ## Density: Settings "traffic_density" (0 off, 0.5 quiet, 1 normal, 1.5 busy).
 
-const BUBBLE := 1300.0           # despawn beyond this (m)
-const SPAWN_MIN := 450.0         # spawn this far away or more (not in your face)...
-const SPAWN_MAX := 1150.0        # ...but within this
-const BASE_COUNT := 90           # vehicles at density 1
+const BUBBLE := 1100.0           # despawn beyond this (m)
+const SPAWN_MIN := 380.0         # spawn this far away or more (not in your face)...
+const SPAWN_MAX := 950.0         # ...but within this
+const BASE_COUNT := 170          # vehicles at density 1 (busy 1.5 = 255)
+const DECIDE_EVERY := 4         # physics ticks per traffic decision (120 Hz physics -> 30 Hz)
+const GRID := 50.0               # m, spatial hash of vehicle positions (rebuilt every tick)
 const LANE_W := 3.4
 const A_MAX := 1.4               # IDM acceleration (m/s²), scaled per kind
 const B_COMF := 2.0              # comfortable braking
@@ -35,6 +37,10 @@ var _by_ref := {}                # ref -> Array of vehicles on it (rebuilt each 
 var _initial := true
 var _last_pp := Vector2(INF, INF)  # player graph pos last tick (to spot teleports)
 var _zip := {}                   # Vector3i(lo id, hi id, merge ref) -> first id: sticky merge order
+var _tick := 0
+var cost_ms := 0.0               # smoothed time per physics tick spent on traffic
+var _decide_dt := 0.0
+var _grid := {}                  # Vector2i cell -> Array of [vehicle, Vector2 pos]
 var _upcoming := {}              # ref -> Array of [vehicle, dist to its start, lane on it, ref before, lane before]
 const LOOK := 230.0              # how far ahead vehicles plan / look for leaders and merges
 
@@ -206,8 +212,8 @@ func _player_graph_pos() -> Vector2:
 	return Vector2(g[0] - graph.base_e, g[1] - graph.base_n)
 
 
-func _spawn_one(pp: Vector2, rmin: float, rmax: float) -> void:
-	for attempt in 12:
+func _spawn_one(pp: Vector2, rmin: float, rmax: float, attempts := 12) -> void:
+	for attempt in attempts:
 		var ang := _rng.randf() * TAU
 		var rad := sqrt(_rng.randf_range(rmin * rmin, rmax * rmax))
 		var p := pp + Vector2(cos(ang), sin(ang)) * rad
@@ -243,11 +249,25 @@ func _free(ref: int, lane: int, s: float, gap: float) -> bool:
 	for v in vehicles:
 		if v.ref == ref and v.lane == lane and absf(v.s - s) < gap + v.length:
 			return false
-		# also across edge ends (the edge before/after) and other lanes close by
-		var vp: Vector3 = sample(v.ref, v.s)[0]
-		if Vector2(vp.x, vp.y).distance_to(q) < gap + v.length:
+	# also across edge ends (the edge before/after) and other lanes close by
+	for e: Array in _near(q, gap + 17.0):
+		var v: TrafficVehicle = e[0]
+		if (e[1] as Vector2).distance_to(q) < gap + v.length:
 			return false
 	return true
+
+
+## Vehicles (as [vehicle, pos]) in the grid cells within r of p (positions from this tick).
+func _near(p: Vector2, r: float) -> Array:
+	var out: Array = []
+	var c0 := Vector2i(floori((p.x - r) / GRID), floori((p.y - r) / GRID))
+	var c1 := Vector2i(floori((p.x + r) / GRID), floori((p.y + r) / GRID))
+	for gy in range(c0.y, c1.y + 1):
+		for gx in range(c0.x, c1.x + 1):
+			var cell: Variant = _grid.get(Vector2i(gx, gy))
+			if cell != null:
+				out.append_array(cell)
+	return out
 
 
 func _add(ref: int, s: float, lane: int) -> void:
@@ -273,9 +293,14 @@ func _add(ref: int, s: float, lane: int) -> void:
 	v.desired_factor = _rng.randf_range(0.9, 1.08) if k == TrafficVehicle.Kind.CAR else _rng.randf_range(0.95, 1.0)
 	v.gap_time = _rng.randf_range(1.1, 1.8)
 	v.speed = _limit(ref, k) * 0.8
+	_place(v)                             # sets its transform before it enters the world
 	add_child(v)
 	vehicles.append(v)
-	_place(v)
+	var vp: Vector3 = sample(ref, s)[0]       # visible to _free() for the rest of this tick
+	var cell := Vector2i(floori(vp.x / GRID), floori(vp.y / GRID))
+	if not _grid.has(cell):
+		_grid[cell] = []
+	(_grid[cell] as Array).append([v, Vector2(vp.x, vp.y)])
 
 
 func _limit(ref: int, k: TrafficVehicle.Kind) -> float:
@@ -292,6 +317,21 @@ func _limit(ref: int, k: TrafficVehicle.Kind) -> float:
 func _physics_process(delta: float) -> void:
 	if truck == null or graph == null:
 		return
+	# Decisions (spawning, leaders, merging, giving way -> acceleration) run at ~30 Hz;
+	# motion and placement every physics tick. Traffic cost 4.5 ms/tick at 150 vehicles before.
+	var t0 := Time.get_ticks_usec()
+	_physics_tick(delta)
+	cost_ms = lerpf(cost_ms, (Time.get_ticks_usec() - t0) / 1000.0, 0.02)
+
+
+func _physics_tick(delta: float) -> void:
+	_tick += 1
+	_decide_dt += delta
+	if _tick % DECIDE_EVERY != 0:
+		_move_all(delta)
+		return
+	var ddt := _decide_dt
+	_decide_dt = 0.0
 	var pp := _player_graph_pos()
 	var want := target_count()
 	if _last_pp.x != INF and pp.distance_to(_last_pp) > 40.0:
@@ -304,16 +344,23 @@ func _physics_process(delta: float) -> void:
 			_remove(v)
 	while vehicles.size() > want:
 		_remove(vehicles[vehicles.size() - 1])
-	_spawn_t -= delta
+	_spawn_t -= ddt
 	if vehicles.size() < want and _spawn_t <= 0.0:
-		var n := mini(want - vehicles.size(), want if _initial else 3)
+		var n := mini(want - vehicles.size(), want if _initial else 10)
 		for i in n:
-			_spawn_one(pp, initial_min if _initial else SPAWN_MIN, SPAWN_MAX)
+			_spawn_one(pp, initial_min if _initial else SPAWN_MIN, SPAWN_MAX, 40 if _initial else 20)
 		_initial = false
 		_spawn_t = 0.5
 	# index by ref for leader search, and who is heading into which ref
 	_by_ref.clear()
 	_upcoming.clear()
+	_grid.clear()
+	for v in vehicles:
+		var vp: Vector3 = sample(v.ref, v.s)[0]
+		var cell := Vector2i(floori(vp.x / GRID), floori(vp.y / GRID))
+		if not _grid.has(cell):
+			_grid[cell] = []
+		(_grid[cell] as Array).append([v, Vector2(vp.x, vp.y)])
 	for v in vehicles:
 		_extend_path(v)
 		if not _by_ref.has(v.ref):
@@ -335,9 +382,15 @@ func _physics_process(delta: float) -> void:
 	if _zip.size() > 300:
 		_prune_zip()
 	var obstacles := _player_obstacles()
+	for v in vehicles:
+		_step(v, ddt, obstacles)
+	_move_all(delta)
+
+
+func _move_all(delta: float) -> void:
 	var gone: Array = []
 	for v in vehicles:
-		if not _step(v, delta, obstacles):
+		if not _advance(v, delta):
 			gone.append(v)
 	for v in gone:
 		_remove(v)
@@ -457,13 +510,25 @@ func _step(v: TrafficVehicle, delta: float, obstacles: Array) -> bool:
 	if gap < INF:
 		var s_star := S0 + maxf(0.0, v.speed * v.gap_time + v.speed * (v.speed - lead_v) / (2.0 * sqrt(a * B_COMF)))
 		inter = pow(s_star / maxf(gap, 0.3), 2.0)
-	var acc := clampf(a * (free - inter), -8.0, a)
-	v.speed = maxf(0.0, v.speed + acc * delta)
+	v.acc = clampf(a * (free - inter), -8.0, a)
+	return true
+
+
+## Motion, every physics tick: speed from the last decision, along the lane, onto the next edge.
+## Returns false when the vehicle should go (end of a one-way dead end).
+func _advance(v: TrafficVehicle, delta: float) -> bool:
+	if v.guard > 0:
+		v.guard -= 1
+		if v.guard == 0:
+			v.cs.disabled = false
+	v.speed = maxf(0.0, v.speed + v.acc * delta)
+	if v.speed <= 0.0 and v.acc < 0.0:
+		v.acc = 0.0
 	v.waiting = v.waiting + delta if v.speed < 0.3 else 0.0
 	v.s += v.speed * delta
 	# lane offset moves smoothly to its target (lane counts change along the road)
-	var target := lane_offset(v.ref, v.lane)
-	v.offset = move_toward(v.offset, target, 1.2 * delta)
+	v.offset = move_toward(v.offset, lane_offset(v.ref, v.lane), 1.2 * delta)
+	var L: float = _geom(v.ref).len
 	while v.s >= L:
 		if v.next_ref < 0:
 			return false
@@ -531,11 +596,11 @@ func _must_yield(v: TrafficVehicle) -> bool:
 		return false
 	var node := graph.to_node(v.ref)
 	var np := graph.node_xy(node)
-	for o in vehicles:
+	for e: Array in _near(np, 16.0 + 2.0 * 36.0):
+		var o: TrafficVehicle = e[0]
 		if o == v:
 			continue
-		var p: Vector3 = sample(o.ref, o.s)[0]
-		if Vector2(p.x, p.y).distance_to(np) < 16.0 + o.speed * 2.0 and o.ref != v.ref:
+		if (e[1] as Vector2).distance_to(np) < 16.0 + o.speed * 2.0 and o.ref != v.ref:
 			# only traffic that is approaching or crossing the node; other give-way approaches
 			# (another side street, the next roundabout entry) don't hold us up
 			if graph.from_node(o.ref) == node:
@@ -557,7 +622,17 @@ func _place(v: TrafficVehicle) -> void:
 	var q := Vector2(p.x, p.y) + right * v.offset
 	var pos := streamer.grid_to_local(q.x + graph.base_e, q.y + graph.base_n, p.z + 0.02)
 	var fwd := Vector3(dir.x, dh / 6.0, -dir.y).normalized()
-	v.global_transform = Transform3D(Basis.looking_at(-fwd, Vector3.UP), pos)
+	var xf := Transform3D(Basis.looking_at(-fwd, Vector3.UP), pos)
+	if not v.is_inside_tree():
+		v.transform = xf                  # before it enters the world (the manager sits at the origin)
+		return
+	if v.global_position.distance_to(pos) > 5.0:
+		# A jump (floating-origin shift, teleport): Jolt would sweep the kinematic body along
+		# the way at a huge speed and throw anything it passes (the truck after a hitched start:
+		# new cars appeared at the origin, right where the truck was). No collision for 2 ticks.
+		v.cs.disabled = true
+		v.guard = 2
+	v.global_transform = xf
 
 
 ## After a teleport (loading a save, hitched start) fill the new area at once.

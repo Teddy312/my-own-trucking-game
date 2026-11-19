@@ -24,6 +24,7 @@ var look_yaw := 0.0
 var look_pitch := CAB_PITCH
 var top_height := 38.0
 var _top_shift := 0.0                     # m along the truck: + ahead, - behind (reversing)
+var _top_h := 38.0                        # current height: below a tunnel roof / bridge deck if there is one
 
 var _heading := 0.0
 var _dragging := false
@@ -104,7 +105,16 @@ func _process(delta: float) -> void:
 		_top_shift = lerpf(_top_shift, want, 1.0 - exp(-1.5 * delta))
 		var fw := Vector3(sin(_heading), 0.0, cos(_heading))
 		var focus := t.origin + fw * _top_shift
-		global_position = focus + Vector3.UP * top_height
+		# in a tunnel or under a bridge: stay below the roof so the truck stays in view
+		var h := top_height
+		var from := t.origin + Vector3.UP * 4.3
+		var q := PhysicsRayQueryParameters3D.create(from, t.origin + Vector3.UP * (top_height + 1.0))
+		q.exclude = _exclude_rids()
+		var hit := get_world_3d().direct_space_state.intersect_ray(q)
+		if not hit.is_empty():
+			h = clampf((hit.position as Vector3).y - t.origin.y - 0.4, 4.0, top_height)
+		_top_h = h if h < _top_h else lerpf(_top_h, h, 1.0 - exp(-1.5 * delta))
+		global_position = focus + Vector3.UP * _top_h
 		# straight down, truck's forward at the top of the screen
 		global_basis = Basis.looking_at(Vector3.DOWN, fw)
 	else:
@@ -114,6 +124,14 @@ func _process(delta: float) -> void:
 			look_pitch = lerpf(look_pitch, CAB_PITCH, 1.0 - exp(-2.0 * delta))
 		var b := t.basis * Basis(Vector3.UP, PI + CAB_YAW + look_yaw) * Basis(Vector3.RIGHT, look_pitch)
 		global_transform = Transform3D(b, t * SEAT)
+
+
+func _exclude_rids() -> Array[RID]:
+	var out: Array[RID] = [target.get_rid()]
+	for n in get_tree().get_nodes_in_group("trailer"):
+		if n is CollisionObject3D:
+			out.append((n as CollisionObject3D).get_rid())
+	return out
 
 
 ## Length behind the fifth wheel of a coupled trailer (0 when solo), for the top-down view.

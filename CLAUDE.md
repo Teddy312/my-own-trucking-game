@@ -230,13 +230,20 @@ When the user reports a bug:
   ids + ref), minor approach (_minor_approach: smaller road or roundabout entry) goes second, else by arrival
   time. Give way at the end of a minor approach while priority traffic is within 16 m + 2 s (_must_yield).
   Bend speed from curvature (LAT_ACC 2.2). Stops for the player's truck/trailer (_player_obstacles).
-- Bubble: spawn 450-1150 m away (first fill after start/teleport: initial_min 120 m, delayed 1.5 s so a
-  coupled trailer settles), despawn > 1300 m or stuck > 60 s out of sight. Count = 90 x Settings
-  "traffic_density" (0/0.5/1/1.5, settings panel "Traffic"). Origin shift > 2500 m = clear_all; a player
+- Bubble: spawn 380-950 m away (first fill after start/teleport: initial_min 120 m, delayed 1.5 s), despawn
+  > 1100 m or stuck > 60 s out of sight. Count = 170 x Settings "traffic_density" (0/0.5/1/1.5, panel "Traffic").
+  Decisions (spawn, index, _step -> v.acc) every DECIDE_EVERY 4 physics ticks; _advance + _place every tick;
+  _grid (50 m spatial hash) for _must_yield/_free. cost_ms = smoothed traffic time per physics tick (~2 ms for
+  166 vehicles on the 2-core cloud box). Jolt sweeps a kinematic body along any jump and throws what it passes:
+  new vehicles get their transform before add_child, and a jump > 5 m (origin shift) disables the shape for
+  2 ticks (v.guard). Before that, a hitched start launched the rig when traffic refilled at the origin
+  (tests/hitched_launch_test.tscn [-- company_id] [--no-traffic]). Origin shift > 2500 m = clear_all; a player
   jump > 40 m removes vehicles within 40 m. process_physics_priority 100 (after teleports).
 - Only on when main.tscn is the running scene (like saves) or with `-- --traffic`; tests set
   main.traffic.enabled. tests/traffic_test.tscn (70 s at the A15 spawn: count, moving, no same-lane overlap,
-  nobody hits the parked truck, physics < 8 ms avg). view_shot extra arg `traffic`.
+  nobody hits the parked truck, traffic cost < 2.5 ms/tick). view_shot extra arg `traffic`.
+- Trailer lamps (trailer.gd _build_lamps/_update_lamps): rear indicators + side markers follow tractor.indicator /
+  blink_on, brake lamps when tractor.brake_input > 0.05. TOP camera stays below a tunnel roof / deck (ray up).
 - Not yet: lane changes/overtaking, traffic lights, cyclists (cycleways aren't in the road graph), indicators,
   AI reacting to a moving player beside them. Main menu with live traffic is next.
 

@@ -16,7 +16,7 @@ var last_dmg := 0.0
 func _ready() -> void:
 	main = load("res://scenes/main.tscn").instantiate()
 	add_child(main)
-	main.traffic.enabled = true
+	main.traffic.enabled = not OS.get_cmdline_user_args().has("--no-traffic")
 
 
 func _check(ok: bool, what: String) -> void:
@@ -81,6 +81,7 @@ func _physics_process(delta: float) -> void:
 		_check(moving > tr.vehicles.size() * 0.5, "most are moving (%d)" % moving)
 		_check(min_gap > -0.5, "no vehicles overlap in a lane (min gap %.1f m)" % min_gap)
 		_check(main.truck.damage.total() == 0.0, "nobody drove into the parked truck (damage %.2f, %d waiting behind it)" % [main.truck.damage.total(), near_stopped])
-		_check(sum_phys / maxf(1, n_phys) < 8.0, "physics time avg %.2f ms, max %.1f ms" % [sum_phys / maxf(1, n_phys), max_phys])
+		print("   (whole physics frame avg %.2f ms, max %.1f ms)" % [sum_phys / maxf(1, n_phys), max_phys])
+		_check(main.traffic.cost_ms < 2.5, "traffic cost %.2f ms per physics tick (%d vehicles)" % [main.traffic.cost_ms, main.traffic.vehicles.size()])
 		print("RESULT ok" if fails.is_empty() else "RESULT FAIL " + "; ".join(fails))
 		get_tree().quit(0 if fails.is_empty() else 1)

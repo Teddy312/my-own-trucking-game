@@ -215,9 +215,17 @@ func _draw_overlay() -> void:
 			_over.draw_string(font, Vector2(12, 22), dist_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color.WHITE)
 			_over.draw_string(font, Vector2(12, 42), text, HORIZONTAL_ALIGNMENT_LEFT, size.x - 24, 14, Color(1, 1, 1, 0.9))
 		_over.draw_rect(Rect2(0, size.y - bottom_band, size.x, bottom_band), dim)
-		var eta := "%s  ·  %s  ·  %d min" % [nav.dest_name, Hud._fmt_dist(nav.remaining_m()), roundi(nav.remaining_s() / 60.0)]
-		_over.draw_string(font, Vector2(12, size.y - bottom_band * 0.32), eta, HORIZONTAL_ALIGNMENT_LEFT, size.x - 24,
-			int(clampf(bottom_band * 0.45, 11, 18)), Color(1, 1, 1, 0.85))
+		# distance and time on the right, always visible; the destination name gets what's left
+		var fs := int(clampf(bottom_band * 0.45, 11, 18))
+		var y := size.y - bottom_band * 0.32
+		var eta := "%s  ·  %d min" % [Hud._fmt_dist(nav.remaining_m()), roundi(nav.remaining_s() / 60.0)]
+		var ew := font.get_string_size(eta, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		_over.draw_string(font, Vector2(size.x - 12 - ew, y), eta, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
+		var room := size.x - 24 - ew - 14
+		var name := str(nav.dest_name)
+		while name.length() > 3 and font.get_string_size(name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > room:
+			name = name.substr(0, name.length() - 2).strip_edges() + "…"
+		_over.draw_string(font, Vector2(12, y), name, HORIZONTAL_ALIGNMENT_LEFT, room, fs, Color(1, 1, 1, 0.75))
 	elif satnav:
 		_over.draw_rect(Rect2(0, size.y - bottom_band, size.x, bottom_band), dim)
 		_over.draw_string(font, Vector2(12, size.y - bottom_band * 0.32), "No destination  ·  N or J", HORIZONTAL_ALIGNMENT_LEFT,

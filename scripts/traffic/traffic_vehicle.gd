@@ -14,7 +14,10 @@ var ref := 0                   # edge * 2 + dir
 var s := 0.0                   # m along the edge in travel direction
 var lane := 0                  # 0 = rightmost lane of its direction
 var offset := 0.0              # current lateral offset (m, + = right of the centreline)
-var speed := 0.0               # m/s
+var speed := 0.0
+var cs: CollisionShape3D
+var guard := 0                 # physics ticks with collision off after a jump (spawn, origin shift)
+var acc := 0.0                 # m/s², from the last traffic decision               # m/s
 var desired_factor := 1.0      # personality: how fast relative to the limit
 var next_ref := -1             # = path[0]
 var path: Array[int] = []      # refs planned ahead (~200 m), so merges further on are seen in time
@@ -42,7 +45,7 @@ func setup(k: Kind, colour: Color, vid: int) -> void:
 	name = "Traffic_%d" % vid
 	sync_to_physics = false
 	var d := dims(k)
-	var cs := CollisionShape3D.new()
+	cs = CollisionShape3D.new()
 	var bs := BoxShape3D.new()
 	bs.size = Vector3(d.x, d.y - 0.35, d.z)
 	cs.shape = bs

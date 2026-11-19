@@ -29,6 +29,8 @@ var tractor: Truck = null
 var _wheels: Array[VehicleWheel3D] = []
 var _legs: Array[CollisionShape3D] = []
 var _leg_visual: Node3D
+var _blinkers: Array = []         # [MeshInstance3D, side] amber lamps, follow the tractor's indicators
+var _brake_lamps: Array[MeshInstance3D] = []
 
 
 func setup(trailer_kind: Kind, body_colour: Color, cargo_kg: float) -> void:
@@ -49,6 +51,7 @@ func _ready() -> void:
 	add_to_group("trailer")
 	_build_collision()
 	_build_visual()
+	_build_lamps()
 	for z in AXLES_Z:
 		for side in [1.0, -1.0]:
 			_wheels.append(_add_wheel(Vector3(0.95 * side, 0.72, z) - com_offset))
@@ -67,6 +70,7 @@ func _physics_process(_delta: float) -> void:
 	for w in _wheels:
 		w.brake = per_wheel
 	_follow_steer()
+	_update_lamps()
 	# rolling resistance + a little drag (the truck's drag model covers the front area)
 	var v := linear_velocity
 	var spd := v.length()
@@ -101,6 +105,44 @@ func _follow_steer() -> void:
 			# the wheel at dz moves sideways at yaw_rate * dz relative to the middle axle
 			ang = atan2(yaw_rate * dz, absf(vf)) * signf(vf) * fade
 		w.steering = clampf(ang, -0.3, 0.3)
+
+
+## Indicator and brake lamps at the rear and amber side markers, driven by the tractor.
+func _build_lamps() -> void:
+	var amber := StandardMaterial3D.new()
+	amber.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	amber.albedo_color = Color(1.0, 0.65, 0.1)
+	var red := StandardMaterial3D.new()
+	red.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	red.albedo_color = Color(1.0, 0.12, 0.08)
+	var z_rear := FRONT - LENGTH - 0.05
+	for side in [1.0, -1.0]:
+		for spec in [[Vector3(0.72 * side, 0.95, z_rear), Vector3(0.24, 0.12, 0.05), amber, true],
+				[Vector3(1.0 * side, 0.95, z_rear - 0.01), Vector3(0.3, 0.12, 0.05), red, false],
+				[Vector3(1.285 * side, 1.0, FRONT - LENGTH * 0.5), Vector3(0.04, 0.08, 0.2), amber, true]]:
+			var mi := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = spec[1]
+			bm.material = spec[2]
+			mi.mesh = bm
+			mi.position = (spec[0] as Vector3) - com_offset
+			mi.visible = false
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(mi)
+			if spec[3]:
+				_blinkers.append([mi, side])
+			else:
+				_brake_lamps.append(mi)
+
+
+func _update_lamps() -> void:
+	var ind := tractor.indicator if tractor else 0
+	var on := tractor != null and tractor.blink_on
+	for b in _blinkers:
+		(b[0] as Node3D).visible = on and (ind == 2 or float(ind) == float(b[1]))
+	var braking := tractor != null and tractor.brake_input > 0.05
+	for l in _brake_lamps:
+		l.visible = braking
 
 
 ## Landing legs touch the ground only while uncoupled.
