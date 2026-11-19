@@ -15,6 +15,9 @@ var min_h := 99.0
 var off_route := 0.0
 var _next_log := 0.0
 var min_speed := 25.0
+var _slow_frames := 0
+var _max_proc := 0.0
+var _frames := 0
 
 
 func _ready() -> void:
@@ -134,9 +137,22 @@ func _physics_process(delta: float) -> void:
 		Input.action_press("brake", clampf((truck.speed_kmh - v_target) / 15.0, 0.2, 1.0))
 	if t >= _next_log:
 		_next_log += 4.0
-		var rdp: Array = main.map.local_to_grid_precise(pos); print("t=%5.1f %5.1f km/h  y=%6.2f (route %6.2f)  lateral err %4.1f m  up=%.3f  idx %d/%d  E/N %.1f,%.1f" % [t, truck.speed_kmh, pos.y, here.y, err, truck.global_basis.y.y, idx, route.size(), rdp[0], rdp[1]])
+		var rdp: Array = main.map.local_to_grid_precise(pos)
+		print("   perf: %d of %d frames over 16 ms, max %.1f ms" % [_slow_frames, _frames, _max_proc])
+		print("   perf: fps %d  process %.1f ms  physics %.1f ms  nodes %d  objects %d  tiles %d  traffic %d" % [Engine.get_frames_per_second(), Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, Performance.get_monitor(Performance.OBJECT_NODE_COUNT), Performance.get_monitor(Performance.OBJECT_COUNT), main.map._tiles.size(), main.traffic.vehicles.size() if main.traffic else -1])
+		print("t=%5.1f %5.1f km/h  y=%6.2f (route %6.2f)  lateral err %4.1f m  up=%.3f  idx %d/%d  E/N %.1f,%.1f" % [t, truck.speed_kmh, pos.y, here.y, err, truck.global_basis.y.y, idx, route.size(), rdp[0], rdp[1]])
 	if t > (240.0 if OS.get_cmdline_user_args().size() < 3 else float(OS.get_cmdline_user_args()[2])):
 		_finish("timeout")
+
+
+func _process(_d: float) -> void:
+	if t < 3.0:
+		return
+	var ms := (Performance.get_monitor(Performance.TIME_PROCESS) + Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)) * 1000.0
+	_frames += 1
+	_max_proc = maxf(_max_proc, ms)
+	if ms > 16.0:
+		_slow_frames += 1
 
 
 func _release() -> void:
@@ -148,5 +164,6 @@ func _finish(why: String) -> void:
 	_release()
 	var rd: Array = main.map.local_to_grid_precise(main.truck.global_position)
 	print("final E/N %.1f, %.1f" % [rd[0], rd[1]])
+	print("PERF %d of %d frames over 16 ms, max %.1f ms" % [_slow_frames, _frames, _max_proc])
 	print("RESULT %s: t=%.0fs  max lateral err %.1f m, y range %.2f..%.2f, time off expected height %.1fs, damage %.2f" % [why, t, max_err, min_h, max_h, off_route, main.truck.damage.total()])
 	get_tree().quit()

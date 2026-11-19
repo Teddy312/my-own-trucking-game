@@ -68,6 +68,11 @@ When the user reports a bug:
   once (terrain_cache_grid.npz). data/companies.json, routes.json and bug reports (truck.grid) use grid E/N;
   old reports with truck.rd can't be replayed. Godot pos = (E - origin_e, y, -(N - origin_n)). MapStreamer keeps the
   origin within 1.5 km of the truck (floating origin), loads tiles within 2.3 km on WorkerThreadPool.
+  Performance (2026-11-19): Jolt builds a ConcavePolygonShape3D when its body enters the world (~35 ms for a
+  31k-triangle city tile, and one huge shape also slowed every physics step), so the worker splits tile
+  collision into 250 m parts (_split_faces) and _add_collision adds them within 3 ms per frame
+  (load_around_now adds all). route_drive_test prints "PERF n of m frames over 16 ms" (gps:2 at 100 km/h:
+  5020/8819 before, 5/8819 after).
 - Heights are metres NAP from AHN 5 m (`tools/map/terrain.py`; AHN fetched by `download_ahn.bat` ->
   `download_ahn.py`, 2 km blocks RD 54000-104000 x 428000-446000 into `F:\My own trucking game\data\ahn\`).
   DTM holes (water, under bridges) are filled from the nearest cell, smoothed (sigma 5 m), cached as
@@ -184,7 +189,9 @@ When the user reports a bug:
   minimap bottom left, money top right, notification cards top right (show_message), job status top centre;
   in the cab (camera.mode CAB) all of that hides and the cab screens (SubViewports on quads in the truck's
   Interior: cluster in front of the driver, sat nav on the dash; only updated in the cab) take over.
-  Help (F1) is hidden by default. Speed limit = min(road maxspeed, 80) from RoadGraph.nearest every 0.5 s.
+  Help (F1) is hidden by default. Minimap roads are drawn once into cached 400 m chunk Node2Ds (grid metres,
+  y = -north) under two layers whose transform is set per frame; only the overlay (route, arrow, bands) is
+  redrawn at 20 Hz. Minimap/DashGauges `active` = false while their cab screen isn't shown (no redraws). Speed limit = min(road maxspeed, 80) from RoadGraph.nearest every 0.5 s.
 - Truck: fuel (700 L, ~200 g/kWh + idle, empty = engine stops; refuel at yards, job board key 8, € 1.75/L;
   saved), indicators ([ / ], H hazards, D-pad; self-cancel after a turn; amber lamps blink on the cab),
   handbrake_on. tests/ui_shot.tscn -- out.png [cab] [down] renders the HUD / cab screens.

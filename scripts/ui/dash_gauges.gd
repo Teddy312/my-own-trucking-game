@@ -7,6 +7,7 @@ extends Control
 var truck: Truck
 var cab_style := false
 var speed_limit := 0             # km/h for trucks on the current road (0 = unknown)
+var active := true               # false = not on screen (cab cluster outside the cab)
 
 const SPEED_MAX := 125.0
 const RPM_MAX := 2500.0
@@ -16,7 +17,8 @@ const GREEN := Color(0.35, 0.9, 0.45)
 
 
 func _process(_delta: float) -> void:
-	queue_redraw()
+	if active and is_visible_in_tree():
+		queue_redraw()
 
 
 func _draw() -> void:

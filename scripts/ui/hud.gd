@@ -303,6 +303,10 @@ func _process(delta: float) -> void:
 		c.visible = not in_cab
 	for v in _cab_viewports:
 		v.render_target_update_mode = SubViewport.UPDATE_ALWAYS if in_cab else SubViewport.UPDATE_DISABLED
+	if _cab_nav:
+		_cab_nav.active = in_cab       # don't draw the sat nav while its screen isn't shown
+	if _cab_dash:
+		_cab_dash.active = in_cab
 	if jobs:
 		_money.text = "€ %s" % JobManager._money_str(jobs.money)
 		_job_status.text = jobs.status_text()

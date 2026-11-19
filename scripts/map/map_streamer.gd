@@ -24,6 +24,12 @@ var _jobs := {}         # Vector2i -> task id
 var _results := {}      # Vector2i -> Dictionary (built, waiting for main thread)
 var _results_mutex := Mutex.new()
 var _rotors: Array[Node3D] = []
+# Jolt builds a mesh shape when its body enters the world: ~35 ms for a whole city tile at
+# once, a visible hitch. So tile collision is split into COLL_PART squares (worker thread)
+# and the parts are added a few per frame within COLL_BUDGET_US.
+var _coll_queue: Array = []   # [StaticBody3D, PackedVector3Array]: collision parts still to add
+const COLL_PART := 250.0
+const COLL_BUDGET_US := 3000
 var _materials := {}
 
 
@@ -87,6 +93,7 @@ func load_around_now() -> void:
 		while _finish_one():
 			pass
 		_update_wanted()
+	_add_collision(-1)
 
 
 func _physics_process(_delta: float) -> void:
@@ -100,6 +107,7 @@ func _process(delta: float) -> void:
 	_update_wanted()
 	_collect_finished()
 	_finish_one()
+	_add_collision(COLL_BUDGET_US)
 	for r in _rotors:
 		r.rotate_object_local(Vector3.FORWARD, delta * 1.1)
 
@@ -173,6 +181,8 @@ func _tile_distance(t: Vector2i, rd: Array) -> float:
 func _job(t: Vector2i) -> void:
 	var blob := pack.read_tile(t)
 	var data := TileBuilder.build(blob)
+	if data.has("collision"):
+		data.coll_parts = _split_faces(data.collision)
 	_results_mutex.lock()
 	_results[t] = data
 	_results_mutex.unlock()
@@ -231,19 +241,61 @@ func _make_tile_node(t: Vector2i, data: Dictionary) -> Node3D:
 			_rotors.append(tr[1])
 			tr[1].tree_exiting.connect(func(): _rotors.erase(tr[1]))
 
-	var faces: PackedVector3Array = data.collision
-	if faces.size() > 0:
+	var parts: Array = data.get("coll_parts", [])
+	if not parts.is_empty():
 		var body := StaticBody3D.new()
 		body.name = "Collision"
 		body.physics_material_override = _wall_material()
+		node.add_child(body)
+		for faces in parts:
+			_coll_queue.append([body, faces])
+	return node
+
+
+## Worker thread: split a tile's collision triangles into COLL_PART squares (by centroid).
+static func _split_faces(faces: PackedVector3Array) -> Array:
+	var buckets := {}
+	for i in range(0, faces.size(), 3):
+		var c := (faces[i] + faces[i + 1] + faces[i + 2]) / 3.0
+		var k := Vector2i(floori(c.x / COLL_PART), floori(c.z / COLL_PART))
+		if not buckets.has(k):
+			buckets[k] = []
+		(buckets[k] as Array).append(i)
+	var out: Array = []
+	for k in buckets:
+		var idx: Array = buckets[k]
+		var part := PackedVector3Array()
+		part.resize(idx.size() * 3)
+		var j := 0
+		for i: int in idx:
+			part[j] = faces[i]
+			part[j + 1] = faces[i + 1]
+			part[j + 2] = faces[i + 2]
+			j += 3
+		out.append(part)
+	return out
+
+
+## Add queued collision parts until the time budget is used (-1 = all of them).
+func _add_collision(budget_us: int) -> void:
+	var t0 := Time.get_ticks_usec()
+	while not _coll_queue.is_empty():
+		var item: Array = _coll_queue.pop_front()
+		var body: Variant = item[0]
+		if not is_instance_valid(body):
+			continue                      # tile already unloaded
 		var shape := ConcavePolygonShape3D.new()
 		shape.backface_collision = true
-		shape.set_faces(faces)
+		shape.set_faces(item[1])
 		var cs := CollisionShape3D.new()
 		cs.shape = shape
-		body.add_child(cs)
-		node.add_child(body)
-	return node
+		(body as StaticBody3D).add_child(cs)
+		if budget_us >= 0 and Time.get_ticks_usec() - t0 > budget_us:
+			return
+
+
+func collision_pending() -> int:
+	return _coll_queue.size()
 
 
 ## Low friction so a truck scraping a parapet or wall slides along it.
