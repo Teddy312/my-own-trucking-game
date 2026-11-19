@@ -442,7 +442,6 @@ func _build_interior() -> void:
 	m.box(Vector3(0.55, 2.445, 2.772), Vector3(0.50, 0.012, 0.012), silver) # hood edge
 	for sx in [0.33, 0.77]:
 		m.box(Vector3(sx, 2.36, 2.785), Vector3(0.025, 0.14, 0.02), silver) # cluster bezel sides
-	m.box(Vector3(0.08, 2.29, 2.79), Vector3(0.37, 0.24, 0.02), silver)     # sat nav bezel
 	m.box(Vector3(-0.48, 2.30, 2.785), Vector3(0.56, 0.16, 0.012), panel)   # centre panel (buttons)
 	for i in 4:
 		m.box(Vector3(-0.28 - i * 0.12, 2.30, 2.777), Vector3(0.07, 0.035, 0.01), Color(0.3, 0.3, 0.32))
@@ -451,9 +450,6 @@ func _build_interior() -> void:
 	m.box(Vector3(-0.15, 1.65, 2.40), Vector3(0.45, 0.45, 0.7), dark)       # centre console
 	m.box(Vector3(0.0, 3.12, 2.55), Vector3(2.3, 0.18, 0.75), panel)        # overhead storage
 	m.box(Vector3(0.0, 3.025, 2.92), Vector3(2.3, 0.012, 0.02), silver)
-	# camera mirror monitor on the driver's A-pillar
-	m.box(Vector3(0.93, 2.62, 2.93), Vector3(0.15, 0.42, 0.04), dark)
-	m.box(Vector3(0.93, 2.62, 2.905), Vector3(0.12, 0.38, 0.01), Color(0.42, 0.48, 0.55))
 	for sx in [1.0, -1.0]:
 		m.box(Vector3(1.18 * sx, 2.62, 3.0), Vector3(0.14, 1.0, 0.14), trim)  # A-pillars
 		m.box(Vector3(1.22 * sx, 1.9, 1.9), Vector3(0.06, 0.7, 2.3), body)    # door panels

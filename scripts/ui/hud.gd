@@ -365,14 +365,19 @@ func _build_cab_displays() -> void:
 		_cab_nav.nav = nav
 		_cab_nav.truck = truck
 		_cab_nav.satnav = true
-		# built into the dash right of the wheel (bezel is part of the cab model)
-		_screen(interior, _cab_nav, Vector2i(560, 320), Vector3(0.08, 2.29, 2.735), Vector2(0.33, 0.20), eye, 0.0)
+		# set into the dash right of the wheel, facing straight back (reads as a level rectangle)
+		var nav_screen := _screen(interior, _cab_nav, Vector2i(560, 320), Vector3(0.06, 2.29, 2.765), Vector2(0.33, 0.20), eye, 0.0, 0.0)
+		var m := LowPoly.new()
+		m.box(Vector3(0, 0, -0.015), Vector3(0.37, 0.24, 0.025), Color(0.66, 0.68, 0.70))   # silver bezel
+		m.box(Vector3(0, 0, -0.06), Vector3(0.35, 0.22, 0.07), Color(0.12, 0.12, 0.13))     # housing into the dash
+		nav_screen.add_child(m.instance("SatNavBezel"))
 
 
 ## A screen in the cab: content rendered into a texture on a quad at pos, turned towards the
-## driver's eyes by `turn` (0 = facing straight back, 1 = fully towards the eyes).
+## driver's eyes by `turn` (sideways) and `tilt` (up/down): 0 = facing straight back, 1 = fully
+## towards the eyes.
 ## Returns the screen's node (children are in its frame, +Z towards the driver).
-func _screen(parent: Node3D, content: Control, px: Vector2i, pos: Vector3, size_m: Vector2, eye: Vector3, turn: float) -> Node3D:
+func _screen(parent: Node3D, content: Control, px: Vector2i, pos: Vector3, size_m: Vector2, eye: Vector3, turn: float, tilt := 1.0) -> Node3D:
 	var vp := SubViewport.new()
 	vp.size = px
 	vp.transparent_bg = false
@@ -396,6 +401,7 @@ func _screen(parent: Node3D, content: Control, px: Vector2i, pos: Vector3, size_
 	# the quad's front (+Z) faces back towards the driver, turned towards the eyes by `turn`
 	var to_screen := pos - eye
 	to_screen.x *= turn
+	to_screen.y *= tilt
 	node.transform = Transform3D(Basis.looking_at(to_screen.normalized(), Vector3.UP), pos)
 	return node
 

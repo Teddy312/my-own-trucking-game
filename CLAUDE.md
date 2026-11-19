@@ -202,7 +202,8 @@ When the user reports a bug:
   (66/72/80, panel "Cab view"), cab laid out like ETS2's modern cabs (truck.gd _build_interior):
   dash top 2.44, cluster in a hood at (0.55, 2.36, 2.765) seen through the upper half of the steering wheel
   (centre (0.55, 2.29, 2.62), leaning 0.5 rad, radius 0.22), sat nav built into the dash right of the wheel
-  ((0.08, 2.29, 2.735), silver bezel), camera-mirror monitor on the driver's A-pillar (static, no view yet). TOP: straight down,
+  ((0.06, 2.29, 2.765), facing straight back so the wide-angle view keeps it a level rectangle; bezel is a
+  child of the screen node). _screen(turn, tilt) turn a screen towards the eyes. TOP: straight down,
   heading-up, height top_height (wheel zoom 14-120 m); view slides ahead with speed and back by 6 m + 0.6 x
   trailer length when reversing. ui_shot args `top`, `reverse`.
 - Truck: fuel (700 L, ~200 g/kWh + idle, empty = engine stops; refuel at yards, job board key 8, € 1.75/L;
