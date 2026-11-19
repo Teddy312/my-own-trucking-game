@@ -203,12 +203,12 @@ func _sample(arr: PackedFloat32Array, s: float) -> float:
 
 
 func _truck_graph_pos() -> Vector3:
-	var rd := streamer.local_to_rd_precise(truck.global_position)
+	var rd := streamer.local_to_grid_precise(truck.global_position)
 	return Vector3(rd[0] - graph.base_e, rd[1] - graph.base_n, truck.global_position.y)
 
 
-## Route points as [E, N, h] in RD (used by the autopilot test), every <= step metres.
-func path_rd(step := 5.0) -> Array:
+## Route points as [E, N, h] in grid metres (used by the autopilot test), every <= step metres.
+func path_grid(step := 5.0) -> Array:
 	var out: Array = []
 	for i in path.size():
 		if i > 0:

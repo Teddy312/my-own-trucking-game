@@ -30,13 +30,13 @@ func _ready() -> void:
 	jobs.state = JobManager.State.TO_DELIVERY
 	var dst := jobs.company(jobs.job.to)
 	main.nav.set_destination(float(dst.e), float(dst.n), dst.name)
-	route = main.nav.path_rd(5.0)
+	route = main.nav.path_grid(5.0)
 	print("trailer %s, %.0f kg; route %.1f km" % [Trailer.Kind.keys()[jobs.trailer.kind], jobs.trailer.mass, main.nav.remaining_m() / 1000.0])
 
 
 func _local(i: int) -> Vector3:
 	var p: Array = route[i]
-	return main.map.rd_to_local(p[0], p[1], p[2])
+	return main.map.grid_to_local(p[0], p[1], p[2])
 
 
 func _physics_process(delta: float) -> void:
@@ -94,7 +94,7 @@ func _teleport_to_destination() -> void:
 		tile.queue_free()
 	main.map._tiles.clear()
 	var fwd := Vector3(dir.x, 0.0, -dir.y)
-	main.truck.global_transform = Transform3D(Basis.looking_at(-fwd, Vector3.UP), main.map.rd_to_local(e, n, p.z + 0.7))
+	main.truck.global_transform = Transform3D(Basis.looking_at(-fwd, Vector3.UP), main.map.grid_to_local(e, n, p.z + 0.7))
 	main.truck.linear_velocity = Vector3.ZERO
 	main.truck.reset_physics_interpolation()
 	main.map.load_around_now()

@@ -9,7 +9,8 @@ Output (out_dir):
   <name>.json    manifest: tile list, bounds, spawn point
 
 Coordinates
-  World grid = Dutch RD New (EPSG:28992) metres, 1 km tiles: tile (tx, ty) covers
+  World grid = ETRS89 Transverse Mercator, central meridian 5.5 E (terrain.GRID_CRS), metres;
+  1 km tiles: tile (tx, ty) covers
   E in [tx*1000, tx*1000+1000), N in [ty*1000, ty*1000+1000).
   Inside a tile blob, positions are tile-local *game* coordinates:
       x = E - tx*1000          (east)
@@ -53,7 +54,9 @@ from shapely import LineString, Polygon, MultiPolygon, box  # noqa: E402
 from shapely.ops import unary_union  # noqa: E402
 
 TILE = 1000.0
-_tr = Transformer.from_crs(4326, 28992, always_xy=True)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from terrain import GRID_CRS  # noqa: E402
+_tr = Transformer.from_crs(4326, GRID_CRS, always_xy=True)
 
 # ---------------------------------------------------------------- palette (sRGB)
 def rgb(h):
@@ -2245,7 +2248,7 @@ def main():
     spawn = find_spawn(R)
     spawn["h"] = round(road_height_at(B, spawn["e"], spawn["n"], 0.0), 2)
     manifest = {
-        "name": args.name, "version": 2, "tile_size": TILE, "crs": "EPSG:28992", "heights": "m NAP (AHN)",
+        "name": args.name, "version": 2, "tile_size": TILE, "crs": GRID_CRS, "heights": "m NAP (AHN)",
         "pack": args.name + ".nlmap",
         "roads": args.name + ".roads",
         "tiles": {"x0": tx0, "y0": ty0, "x1": tx1, "y1": ty1, "count": len(tiles)},

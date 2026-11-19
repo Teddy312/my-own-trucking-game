@@ -219,8 +219,8 @@ func _process(_delta: float) -> void:
 	_toast.visible = Time.get_ticks_msec() / 1000.0 < _toast_until
 	var dbg := "%d fps" % Engine.get_frames_per_second()
 	if map:
-		var rd := map.local_to_rd_precise(truck.global_position)
-		dbg += "   RD %.0f, %.0f   tiles %d (+%d loading)" % [rd[0], rd[1], map.loaded_count(), map.pending_count()]
+		var rd := map.local_to_grid_precise(truck.global_position)
+		dbg += "   E %.0f N %.0f   tiles %d (+%d loading)" % [rd[0], rd[1], map.loaded_count(), map.pending_count()]
 	dbg += "\nMap data © OpenStreetMap contributors" if map else ""
 	_debug.text = dbg
 	_update_gps()

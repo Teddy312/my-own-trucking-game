@@ -3,7 +3,7 @@ extends Node3D
 ## Streams 1 km map tiles around a target (the truck) and keeps the physics
 ## origin near it ("floating origin").
 ##
-## World coordinates are Dutch RD metres (E, N), kept in 64-bit floats here.
+## World coordinates are game-grid metres (E, N; ETRS89 TM, 5.5 E), kept in 64-bit floats here.
 ## Godot position = (E - origin_e, y, -(N - origin_n)).
 
 signal origin_shifted(delta: Vector3)
@@ -51,21 +51,21 @@ func _exit_tree() -> void:
 		WorkerThreadPool.wait_for_task_completion(t)
 
 
-## Place the origin at an RD position (call before spawning anything).
+## Place the origin at a grid position (call before spawning anything).
 func set_origin(e: float, n: float) -> void:
 	origin_e = e
 	origin_n = n
 
 
-func rd_to_local(e: float, n: float, y := 0.0) -> Vector3:
+func grid_to_local(e: float, n: float, y := 0.0) -> Vector3:
 	return Vector3(e - origin_e, y, -(n - origin_n))
 
 
-func local_to_rd(p: Vector3) -> Vector2:
+func local_to_grid(p: Vector3) -> Vector2:
 	return Vector2(p.x + origin_e, -p.z + origin_n)   # note: Vector2 is 32-bit; use for display only
 
 
-func local_to_rd_precise(p: Vector3) -> Array:
+func local_to_grid_precise(p: Vector3) -> Array:
 	return [float(p.x) + origin_e, -float(p.z) + origin_n]
 
 
@@ -121,12 +121,12 @@ func _maybe_shift_origin() -> void:
 
 # --- streaming ---------------------------------------------------------------
 
-func _target_rd() -> Array:
-	return local_to_rd_precise(target.global_position)
+func _target_grid() -> Array:
+	return local_to_grid_precise(target.global_position)
 
 
 func _update_wanted() -> void:
-	var rd := _target_rd()
+	var rd := _target_grid()
 	var ts := pack.tile_size
 	var cx := int(floor(rd[0] / ts))
 	var cy := int(floor(rd[1] / ts))
@@ -197,7 +197,7 @@ func _make_tile_node(t: Vector2i, data: Dictionary) -> Node3D:
 	var ts := pack.tile_size
 	var node := Node3D.new()
 	node.name = "Tile_%d_%d" % [t.x, t.y]
-	node.position = rd_to_local(t.x * ts, t.y * ts)
+	node.position = grid_to_local(t.x * ts, t.y * ts)
 	add_child(node)
 
 	var mat := LowPoly.material()

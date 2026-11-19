@@ -3,7 +3,7 @@ Terrain from AHN (Actueel Hoogtebestand Nederland) 5 m rasters.
 
 - DTM ("maaiveld", ground without buildings/bridges/water): holes are filled from the
   nearest valid cell and the result is lightly smoothed.
-- The game terrain is a regular grid of GRID-metre cells in RD New, each split into two
+- The game terrain is a regular grid of GRID-metre cells in the game grid (GRID_CRS), each split into two
   triangles along the SW-NE diagonal. T(E, N) is the planar height on those triangles, so
   anything draped with T (land, fields, roads) is exactly coplanar with the terrain mesh.
 - DSM (top surface incl. bridge decks) is kept raw for reading bridge deck heights.
@@ -16,6 +16,11 @@ import re
 import time
 
 import numpy as np
+from pyproj import Transformer
+
+# The game's coordinate grid: Transverse Mercator on ETRS89, central meridian 5.5 E. Unlike RD New it
+# continues seamlessly into Belgium and Germany. E/N in metres; tiles are 1 km squares of this grid.
+GRID_CRS = "+proj=tmerc +lat_0=0 +lon_0=5.5 +k=1 +x_0=500000 +y_0=0 +ellps=GRS80 +units=m +no_defs"
 
 GRID = 20.0
 RES = 5.0
@@ -34,44 +39,25 @@ def _read_tif(path):
 
 class Terrain:
     def __init__(self, ahn_dir, cache_dir=None):
+        """AHN blocks are in RD New; they are mosaicked there and then resampled (nearest cell)
+        into the game grid (GRID_CRS), so everything else works in game coordinates."""
         t0 = time.time()
         files = glob.glob(os.path.join(ahn_dir, "dtm_*.tif"))
         if not files:
             raise SystemExit(f"No AHN files in {ahn_dir}")
-        blocks = []
-        for f in files:
-            m = re.search(r"dtm_(\d+)_(\d+)\.tif$", f)
-            blocks.append((int(m.group(1)), int(m.group(2))))
-        bs = 2000
-        self.x0 = min(b[0] for b in blocks)
-        self.y0 = min(b[1] for b in blocks)
-        x1 = max(b[0] for b in blocks) + bs
-        y1 = max(b[1] for b in blocks) + bs
-        self.y1 = y1
-        nx = int((x1 - self.x0) / RES)
-        ny = int((y1 - self.y0) / RES)
-        cache = os.path.join(cache_dir or ahn_dir, "terrain_cache.npz")
+        cache = os.path.join(cache_dir or ahn_dir, "terrain_cache_grid.npz")
         z = None
         if os.path.exists(cache) and os.path.getmtime(cache) > max(os.path.getmtime(f) for f in files):
             z = np.load(cache)
-            if "valid" not in z:
+            if "valid" not in z or str(z.get("crs", "")) != GRID_CRS:
                 z = None
         if z is not None:
             self.dtm, self.dsm, self.valid = z["dtm"], z["dsm"], z["valid"]
+            self.x0, self.y1 = float(z["x0"]), float(z["y1"])
+            self.y0 = self.y1 - self.dtm.shape[0] * RES
             print(f"  terrain: cached {self.dtm.shape} ({time.time() - t0:.0f}s)", flush=True)
         else:
-            dtm = np.full((ny, nx), np.nan, np.float32)
-            dsm = np.full((ny, nx), np.nan, np.float32)
-            px = int(bs / RES)
-            for (bx, by) in blocks:
-                col = int((bx - self.x0) / RES)
-                row = int((y1 - (by + bs)) / RES)      # row 0 = north edge
-                for kind, arr in (("dtm", dtm), ("dsm", dsm)):
-                    p = os.path.join(ahn_dir, f"{kind}_{bx}_{by}.tif")
-                    if os.path.exists(p):
-                        a = _read_tif(p)
-                        if a.shape == (px, px):
-                            arr[row:row + px, col:col + px] = a
+            dtm, dsm = self._resample_to_grid(*self._mosaic_rd(ahn_dir, files))
             valid = np.isfinite(dtm)
             self.valid = valid
             print(f"  terrain: {valid.mean() * 100:.0f}% of DTM cells measured, filling the rest...", flush=True)
@@ -83,10 +69,77 @@ class Terrain:
                 dtm[:] = 0.0
             dtm = ndimage.gaussian_filter(dtm, sigma=1.0).astype(np.float32)
             self.dtm, self.dsm = dtm, dsm
-            np.savez(cache, dtm=dtm, dsm=dsm, valid=valid)
+            np.savez(cache, dtm=dtm, dsm=dsm, valid=valid, x0=self.x0, y1=self.y1, crs=GRID_CRS)
             print(f"  terrain: {dtm.shape[1]}x{dtm.shape[0]} cells, {np.nanmin(dtm):.1f}..{np.nanmax(dtm):.1f} m NAP "
                   f"({time.time() - t0:.0f}s)", flush=True)
         self._grid_cache = {}
+
+    @staticmethod
+    def _mosaic_rd(ahn_dir, files):
+        blocks = []
+        for f in files:
+            m = re.search(r"dtm_(\d+)_(\d+)\.tif$", f)
+            blocks.append((int(m.group(1)), int(m.group(2))))
+        bs = 2000
+        x0 = min(b[0] for b in blocks)
+        y0 = min(b[1] for b in blocks)
+        x1 = max(b[0] for b in blocks) + bs
+        y1 = max(b[1] for b in blocks) + bs
+        nx = int((x1 - x0) / RES)
+        ny = int((y1 - y0) / RES)
+        dtm = np.full((ny, nx), np.nan, np.float32)
+        dsm = np.full((ny, nx), np.nan, np.float32)
+        px = int(bs / RES)
+        for (bx, by) in blocks:
+            col = int((bx - x0) / RES)
+            row = int((y1 - (by + bs)) / RES)      # row 0 = north edge
+            for kind, arr in (("dtm", dtm), ("dsm", dsm)):
+                p = os.path.join(ahn_dir, f"{kind}_{bx}_{by}.tif")
+                if os.path.exists(p):
+                    a = _read_tif(p)
+                    if a.shape == (px, px):
+                        arr[row:row + px, col:col + px] = a
+        return dtm, dsm, x0, y0, x1, y1
+
+    def _resample_to_grid(self, dtm_rd, dsm_rd, rx0, ry0, rx1, ry1):
+        """Nearest-cell resample from RD New into the game grid (via lon/lat, the same path the
+        OSM data takes, so heights and roads line up)."""
+        t0 = time.time()
+        rd_ll = Transformer.from_crs(28992, 4326, always_xy=True)
+        ll_g = Transformer.from_crs(4326, GRID_CRS, always_xy=True)
+        ll_rd = Transformer.from_crs(4326, 28992, always_xy=True)
+        g_ll = Transformer.from_crs(GRID_CRS, 4326, always_xy=True)
+        # grid bounding box of the RD coverage (densified edges)
+        t = np.linspace(0, 1, 200)
+        ex = np.r_[rx0 + (rx1 - rx0) * t, np.full(200, rx1), rx1 - (rx1 - rx0) * t, np.full(200, rx0)]
+        ey = np.r_[np.full(200, ry0), ry0 + (ry1 - ry0) * t, np.full(200, ry1), ry1 - (ry1 - ry0) * t]
+        gx, gy = ll_g.transform(*rd_ll.transform(ex, ey))
+        self.x0 = float(np.floor(gx.min() / RES) * RES)
+        self.y1 = float(np.ceil(gy.max() / RES) * RES)
+        x1 = float(np.ceil(gx.max() / RES) * RES)
+        self.y0 = float(np.floor(gy.min() / RES) * RES)
+        nx = int(round((x1 - self.x0) / RES))
+        ny = int(round((self.y1 - self.y0) / RES))
+        dtm = np.full((ny, nx), np.nan, np.float32)
+        dsm = np.full((ny, nx), np.nan, np.float32)
+        cx = self.x0 + (np.arange(nx) + 0.5) * RES
+        rny, rnx = dtm_rd.shape
+        for r0 in range(0, ny, 256):
+            rows = np.arange(r0, min(ny, r0 + 256))
+            cy = self.y1 - (rows + 0.5) * RES
+            X, Y = np.meshgrid(cx, cy)
+            ex_, ny_ = ll_rd.transform(*g_ll.transform(X.ravel(), Y.ravel()))
+            ix = np.floor((ex_ - rx0) / RES).astype(np.int64)
+            iy = np.floor((ry1 - ny_) / RES).astype(np.int64)
+            ok = (ix >= 0) & (ix < rnx) & (iy >= 0) & (iy < rny)
+            out_d = np.full(ix.shape, np.nan, np.float32)
+            out_s = np.full(ix.shape, np.nan, np.float32)
+            out_d[ok] = dtm_rd[iy[ok], ix[ok]]
+            out_s[ok] = dsm_rd[iy[ok], ix[ok]]
+            dtm[rows[0]:rows[-1] + 1] = out_d.reshape(len(rows), nx)
+            dsm[rows[0]:rows[-1] + 1] = out_s.reshape(len(rows), nx)
+        print(f"  terrain: resampled RD New -> game grid ({time.time() - t0:.0f}s)", flush=True)
+        return dtm, dsm
 
     def crop(self, e0, n0, e1, n1):
         """A small Terrain covering [e0,e1] x [n0,n1] (DTM only), cheap to send to a worker."""

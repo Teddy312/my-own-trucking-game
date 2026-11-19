@@ -18,8 +18,8 @@ func _physics_process(delta: float) -> void:
 	Input.action_press("throttle")
 	if t >= _next:
 		_next += 5.0
-		var rd: Array = main.map.local_to_rd_precise(tr.global_position) if main.map else [0, 0]
-		print("t=%4.0f %5.1f km/h y=%.2f up=%.3f RD %.0f,%.0f tiles=%d pending=%d" % [t, tr.speed_kmh, tr.global_position.y, tr.global_basis.y.y, rd[0], rd[1], main.map.loaded_count(), main.map.pending_count()])
+		var rd: Array = main.map.local_to_grid_precise(tr.global_position) if main.map else [0, 0]
+		print("t=%4.0f %5.1f km/h y=%.2f up=%.3f E/N %.0f,%.0f tiles=%d pending=%d" % [t, tr.speed_kmh, tr.global_position.y, tr.global_basis.y.y, rd[0], rd[1], main.map.loaded_count(), main.map.pending_count()])
 	if t > 70.0:
 		print("DONE shifts=%d" % shifts)
 		get_tree().quit()

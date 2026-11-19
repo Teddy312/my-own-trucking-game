@@ -54,7 +54,10 @@ When the user reports a bug:
   tile-only changes rebuild fast (delete it after changing anything before build_tile). `--only tx0,ty0,tx1,ty1`.
 - Deliver `<name>.nlmap` + `<name>.json` to the checkout's `map_data\` with device_commit_files (git-ignored;
   files over the commit limit go SendUserFile -> fileUuid).
-- Tiles = 1 km RD New (EPSG:28992) grid. Godot pos = (E - origin_e, y, -(N - origin_n)). MapStreamer keeps the
+- Game grid (since 2026-11-19) = ETRS89 Transverse Mercator, lon_0 5.5 E, x_0 500000 (terrain.GRID_CRS; works
+  across BE/DE too). Tiles = 1 km squares of it. OSM goes lon/lat -> grid; AHN (RD New) is resampled into the grid
+  once (terrain_cache_grid.npz). data/companies.json, routes.json and bug reports (truck.grid) use grid E/N;
+  old reports with truck.rd can't be replayed. Godot pos = (E - origin_e, y, -(N - origin_n)). MapStreamer keeps the
   origin within 1.5 km of the truck (floating origin), loads tiles within 2.3 km on WorkerThreadPool.
 - Heights are metres NAP from AHN 5 m (`tools/map/terrain.py`; AHN fetched by `download_ahn.bat` ->
   `download_ahn.py`, 2 km blocks RD 54000-104000 x 428000-446000 into `F:\My own trucking game\data\ahn\`).

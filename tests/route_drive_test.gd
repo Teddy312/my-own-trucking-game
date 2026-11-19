@@ -2,7 +2,7 @@ extends Node
 ## Drives the truck along a recorded route with a simple autopilot (pure pursuit
 ## steering + speed control) and checks it follows the expected heights.
 ##   godot --headless --path . --fixed-fps 60 res://tests/route_drive_test.tscn -- <route> [speed_kmh]
-## Routes live in tests/data/routes.json as [[E, N, height], ...] in RD metres.
+## Routes live in tests/data/routes.json as [[E, N, height], ...] in game-grid metres.
 
 var main: Node3D
 var route: Array = []
@@ -37,7 +37,7 @@ func _ready() -> void:
 		print("GPS route to %s: %.1f km, %d min, planned in %d ms" % [nav.dest_name, nav.remaining_m() / 1000.0, roundi(nav.remaining_s() / 60.0), Time.get_ticks_msec() - t0])
 		for m in nav.maneuvers:
 			print("   %6.0f m  %s" % [m.s, m.text])
-		route = nav.path_rd(5.0)
+		route = nav.path_grid(5.0)
 		min_speed = 15.0
 	else:
 		route = JSON.parse_string(FileAccess.get_file_as_string("res://tests/data/routes.json"))[route_name]
@@ -49,7 +49,7 @@ func _ready() -> void:
 		tile.queue_free()
 	map._tiles.clear()
 	var dir := Vector3(p1[0] - p0[0], 0.0, -(p1[1] - p0[1])).normalized()
-	main.truck.global_transform = Transform3D(Basis.looking_at(-dir, Vector3.UP), map.rd_to_local(p0[0], p0[1], p0[2] + 0.8))
+	main.truck.global_transform = Transform3D(Basis.looking_at(-dir, Vector3.UP), map.grid_to_local(p0[0], p0[1], p0[2] + 0.8))
 	main.truck.reset_physics_interpolation()
 	map.load_around_now()
 	print("route %s: %d points, target %d km/h" % [route_name, route.size(), target_speed])
@@ -57,7 +57,7 @@ func _ready() -> void:
 
 func _local(i: int) -> Vector3:
 	var p: Array = route[i]
-	return main.map.rd_to_local(p[0], p[1], p[2])
+	return main.map.grid_to_local(p[0], p[1], p[2])
 
 
 func _physics_process(delta: float) -> void:
@@ -116,7 +116,7 @@ func _physics_process(delta: float) -> void:
 		Input.action_press("brake", clampf((truck.speed_kmh - v_target) / 15.0, 0.2, 1.0))
 	if t >= _next_log:
 		_next_log += 4.0
-		var rdp: Array = main.map.local_to_rd_precise(pos); print("t=%5.1f %5.1f km/h  y=%6.2f (route %6.2f)  lateral err %4.1f m  up=%.3f  idx %d/%d  RD %.1f,%.1f" % [t, truck.speed_kmh, pos.y, here.y, err, truck.global_basis.y.y, idx, route.size(), rdp[0], rdp[1]])
+		var rdp: Array = main.map.local_to_grid_precise(pos); print("t=%5.1f %5.1f km/h  y=%6.2f (route %6.2f)  lateral err %4.1f m  up=%.3f  idx %d/%d  E/N %.1f,%.1f" % [t, truck.speed_kmh, pos.y, here.y, err, truck.global_basis.y.y, idx, route.size(), rdp[0], rdp[1]])
 	if t > (240.0 if OS.get_cmdline_user_args().size() < 3 else float(OS.get_cmdline_user_args()[2])):
 		_finish("timeout")
 
@@ -128,7 +128,7 @@ func _release() -> void:
 
 func _finish(why: String) -> void:
 	_release()
-	var rd: Array = main.map.local_to_rd_precise(main.truck.global_position)
-	print("final RD %.1f, %.1f" % [rd[0], rd[1]])
+	var rd: Array = main.map.local_to_grid_precise(main.truck.global_position)
+	print("final E/N %.1f, %.1f" % [rd[0], rd[1]])
 	print("RESULT %s: t=%.0fs  max lateral err %.1f m, y range %.2f..%.2f, time off expected height %.1fs" % [why, t, max_err, min_h, max_h, off_route])
 	get_tree().quit()

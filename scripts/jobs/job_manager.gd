@@ -205,7 +205,7 @@ func _at_spot(c: Dictionary) -> bool:
 
 
 func _dist_to_spot(spot: Dictionary) -> float:
-	var rd := streamer.local_to_rd_precise(truck.global_position)
+	var rd := streamer.local_to_grid_precise(truck.global_position)
 	var p: Vector3 = spot.pos
 	return Vector2(rd[0] - graph.base_e - p.x, rd[1] - graph.base_n - p.y).length()
 

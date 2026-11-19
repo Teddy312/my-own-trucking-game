@@ -213,7 +213,7 @@ func _report_markdown(stamp: String, desc: String) -> String:
 	md += "- Scene: `%s`\n" % s.get("scene", "?")
 	if not t.is_empty():
 		md += "- Truck position: local %s, heading %.0f°%s\n" % [str(t.position), t.heading_deg,
-			(", RD %s" % str(t.rd)) if t.has("rd") else ""]
+			(", grid E/N %s" % str(t.grid)) if t.has("grid") else ""]
 		md += "- Speed %.1f km/h, gear %s, %d rpm, limiter %s\n" % [t.speed_kmh, t.gear, t.rpm, "on" if t.limiter_on else "off"]
 		md += "- Inputs: throttle %.2f, brake %.2f, steer %.3f, upright %.3f\n" % [t.throttle, t.brake, t.steering, t.up_y]
 	md += "- Camera: %s\n" % s.get("camera", "?")
@@ -283,8 +283,9 @@ func _collect_state() -> Dictionary:
 		}
 		var map := _map()
 		if map:
-			var rd := map.local_to_rd_precise(truck.global_position)
-			d.truck.rd = [snappedf(rd[0], 0.01), snappedf(rd[1], 0.01), snappedf(truck.global_position.y, 0.01)]
+			var g := map.local_to_grid_precise(truck.global_position)
+			d.truck.grid = [snappedf(g[0], 0.01), snappedf(g[1], 0.01), snappedf(truck.global_position.y, 0.01)]
+			d.truck.crs = "etrs89-tm5.5"
 	return d
 
 
@@ -302,8 +303,11 @@ func _replay_latest() -> void:
 	var b: Array = t.basis
 	var pos := _to_v3(t.position)
 	var map := _map()
-	if map and t.has("rd"):
-		pos = map.rd_to_local(float(t.rd[0]), float(t.rd[1]), float(t.rd[2]))
+	if map and t.has("grid"):
+		pos = map.grid_to_local(float(t.grid[0]), float(t.grid[1]), float(t.grid[2]))
+	elif map and t.has("rd"):
+		_show_toast("Report is from before the map grid change (RD); can't replay it", 4.0)
+		return
 	truck.global_transform = Transform3D(Basis(_to_v3(b[0]), _to_v3(b[1]), _to_v3(b[2])), pos)
 	if map:
 		map.load_around_now()
