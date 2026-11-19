@@ -333,7 +333,7 @@ func use() -> void:
 				if _at_spot(company(job.to)):
 					_finish("beacon")
 				return
-			if not yd.contains(trailer.global_position if trailer else truck.global_position):
+			if not yd.contains(trailer.frame().origin if trailer else truck.global_position):
 				message.emit("Drive into the yard at %s." % company(job.to).name)
 				return
 			if job.park_mode == "ask":
@@ -406,7 +406,7 @@ func choose_parking(k: int) -> void:
 			var yd := yard_of(job.to)
 			var t := trailer
 			_uncouple()
-			t.global_transform = yd.bay_transform(int(job.delivery_bay))
+			t.set_frame(yd.bay_transform(int(job.delivery_bay)))
 			t.linear_velocity = Vector3.ZERO
 			t.reset_physics_interpolation()
 			_finish("skipped", t)
@@ -506,7 +506,7 @@ func _make_trailer() -> Trailer:
 func _place_behind_truck(t: Trailer) -> void:
 	var b := truck.global_basis
 	var fw := truck.global_transform * FIFTH_WHEEL
-	t.global_transform = Transform3D(b, fw - b * Vector3(0.0, Trailer.KINGPIN_Y, 0.0) + b.y * 0.05)
+	t.set_frame(Transform3D(b, fw - b * Vector3(0.0, Trailer.KINGPIN_Y, 0.0) + b.y * 0.05))
 	t.linear_velocity = truck.linear_velocity
 	t.angular_velocity = Vector3.ZERO
 	t.reset_physics_interpolation()
@@ -529,7 +529,7 @@ func couple(t: Trailer) -> void:
 	_joint.node_a = _joint.get_path_to(truck)
 	_joint.node_b = _joint.get_path_to(t)
 	# share of the trailer's weight on the kingpin (centre of mass vs. middle axle)
-	var com_z := t.center_of_mass.z
+	var com_z := t.com_offset.z
 	truck.set_fifth_wheel_load(t.mass * clampf(com_z / Trailer.AXLES_Z[1], 0.0, 1.0))
 	if camera:
 		camera.distance = maxf(camera.distance, 26.0)
@@ -639,7 +639,7 @@ func _physics_process(delta: float) -> void:
 			_spawn_waiting(yd)
 	if state == State.TO_DELIVERY and trailer and job.park_mode == "ask" and not _asking:
 		var yd := yard_of(job.to)
-		if yd and yd.contains(trailer.global_position, 0.0):
+		if yd and yd.contains(trailer.frame().origin, 0.0):
 			_set_prompt(true)
 	_update_decor()
 	# parked trailers disappear once we're well away
@@ -655,10 +655,10 @@ func _spawn_waiting(yd: Yard) -> void:
 	t.freeze = true
 	get_parent().add_child(t)
 	if _pickup_mode() == "hard":
-		t.global_transform = yd.bay_transform(int(job.pickup_bay))
+		t.set_frame(yd.bay_transform(int(job.pickup_bay)))
 		yd.highlight(int(job.pickup_bay), Color(1.0, 0.6, 0.1, 0.3))
 	else:
-		t.global_transform = yd.easy_transform()
+		t.set_frame(yd.easy_transform())
 		yd.highlight(-1, Color(1.0, 0.6, 0.1, 0.3))
 	t.reset_physics_interpolation()
 	t.set_coupled(null)
@@ -710,7 +710,7 @@ func _update_decor() -> void:
 				t.setup(trailer_kind(str(info.trailer)), Color(str(info.colours[r.randi() % info.colours.size()])), 0.0)
 				t.freeze = true
 				get_parent().add_child(t)
-				t.global_transform = yd.bay_transform(k)
+				t.set_frame(yd.bay_transform(k))
 				t.freeze = true
 				t.reset_physics_interpolation()
 				list.append(t)

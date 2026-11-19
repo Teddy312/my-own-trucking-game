@@ -92,7 +92,7 @@ func contains(gp: Vector3, margin := 4.0) -> bool:
 ## How well a trailer is parked. mode "hard": dock bay `bay`; "easy": the easy box.
 ## Returns {ok, text}.
 func check_parking(t: Trailer, mode: String, bay: int) -> Dictionary:
-	var lt := global_transform.affine_inverse() * t.global_transform
+	var lt := global_transform.affine_inverse() * t.frame()
 	var ang := rad_to_deg(absf(atan2(lt.basis.z.x, lt.basis.z.z)))
 	if mode == "hard":
 		var target := global_transform.affine_inverse() * bay_transform(bay)

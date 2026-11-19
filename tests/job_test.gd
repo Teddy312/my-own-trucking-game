@@ -116,7 +116,7 @@ func _physics_process(delta: float) -> void:
 			Input.action_press("brake")
 			if _phase_t > 4.0 - delta * 0.5 and _phase_t <= 4.0 + delta * 0.5:
 				var yd0 := jobs.yard_of(jobs.job.to)
-				var lt := yd0.global_transform.affine_inverse() * jobs.trailer.global_transform
+				var lt := yd0.global_transform.affine_inverse() * jobs.trailer.frame()
 				var lk := yd0.global_transform.affine_inverse() * truck.global_transform
 				print("   dock t=%.1f trailer local %s yaw %.1f  truck local %s yaw %.1f" % [_phase_t, lt.origin, rad_to_deg(atan2(lt.basis.z.x, lt.basis.z.z)), lk.origin, rad_to_deg(atan2(lk.basis.z.x, lk.basis.z.z))])
 			if _phase_t > 4.0:
@@ -135,7 +135,7 @@ func _physics_process(delta: float) -> void:
 		"pickup":
 			Input.action_press("brake")
 			if _phase_t > 0.5 and _phase_t < 0.52 and jobs.waiting:
-				_place_truck(_truck_for_trailer(jobs.waiting.global_transform, 0.7))
+				_place_truck(_truck_for_trailer(jobs.waiting.frame(), 0.7))
 			if _phase_t > 4.0:
 				_check(jobs.waiting != null, "pickup trailer waits at the yard")
 				jobs.use()

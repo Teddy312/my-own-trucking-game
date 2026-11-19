@@ -37,7 +37,10 @@ func _ready() -> void:
 			# trailer:<cargo key> couples a loaded trailer for the shot
 			var key := a.substr(8)
 			main.jobs.job = {"cargo": key, "tonnes": 20, "colour": main.jobs.cargo[key].colours[0]}
-			main.jobs._spawn_trailer()
+			var tr: Trailer = main.jobs._make_trailer()
+			main.add_child(tr)
+			main.jobs._place_behind_truck(tr)
+			main.jobs.couple(tr)
 	if "traffic" in args and main.traffic:
 		# traffic: AI traffic on, spawned close by, shot after 8 s of driving
 		main.traffic.enabled = true

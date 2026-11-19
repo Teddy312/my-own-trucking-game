@@ -120,6 +120,13 @@ When the user reports a bug:
   straight line x 1.3, pay; states IDLE -> TO_PICKUP -> TO_DELIVERY; T at the beacon (40 m, stopped)
   spawns the trailer behind the truck / delivers; save user://career.json), scripts/jobs/trailer.gd
   (VehicleBody3D, 3 axles, BOX/TANK/CONTAINER, brakes with the truck, landing legs when parked).
+  Trailer frame vs body (2026-11-19): Godot's VehicleBody3D computes wheel velocities/impulses around the
+  BODY ORIGIN, not the centre of mass, so a body whose origin isn't at its COM slides in every turn. The
+  trailer body origin is therefore at its COM (com_offset in the kingpin frame); use trailer.frame() /
+  set_frame() (origin on the ground below the kingpin) for placing, docks, coupling, never global_transform.
+  The front/rear trailer axles self-steer (_follow_steer) so the rigid tri-axle doesn't scrub itself loose.
+  (The truck's COM is 0.4 m / 0.95 m off its origin: same issue, much smaller; not fixed yet.)
+  tests/trailer_corner_test.tscn -- --test-world [tonnes]: slip angles at set speeds, RESULT ok/FAIL.
   Coupling: Generic6DOFJoint3D at Truck FIFTH_WHEEL (0, 1.22, -1.55), yaw free, pitch/roll limited;
   Truck.set_fifth_wheel_load() stiffens the rear springs (VehicleBody3D scales spring forces with the
   body's own mass only). Company spots = nearest primary-or-smaller road to the company point.

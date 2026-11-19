@@ -1,8 +1,12 @@
 class_name Trailer
 extends VehicleBody3D
-## 13.6 m tri-axle semi-trailer. Same conventions as the truck: +Z forward, +X left,
-## origin at ground level below the kingpin. Coupled to a truck with a joint at the
-## kingpin; it brakes together with the truck.
+## 13.6 m tri-axle semi-trailer. Same conventions as the truck: +Z forward, +X left.
+## Its "frame" (frame() / set_frame()) has the origin at ground level below the kingpin; all
+## the constants below are in that frame. The body's own origin sits at the centre of mass
+## (com_offset in the frame), because Godot's VehicleBody3D works out wheel velocities and
+## impulses around the body origin: with the origin 5.6 m in front of the centre of mass the
+## wheels saw a sideways slide in every turn that wasn't there, and the "correction" broke
+## the tyres loose. Coupled to a truck with a joint at the kingpin; brakes with the truck.
 
 enum Kind { BOX, TANK, CONTAINER, REEFER, CURTAIN }
 
@@ -20,6 +24,7 @@ const ANTI_ROLL_DAMPING := 7.0
 var kind: Kind = Kind.BOX
 var colour := Color(0.85, 0.85, 0.82)
 var cargo_mass := 0.0
+var com_offset := Vector3(0.0, 1.2, -5.6)   # centre of mass in the frame = body origin
 var tractor: Truck = null
 var _wheels: Array[VehicleWheel3D] = []
 var _legs: Array[CollisionShape3D] = []
@@ -30,12 +35,13 @@ func setup(trailer_kind: Kind, body_colour: Color, cargo_kg: float) -> void:
 	kind = trailer_kind
 	colour = body_colour
 	cargo_mass = cargo_kg
+	com_offset = Vector3(0.0, 1.6 if cargo_mass > 0.0 else 1.2, -5.6)
 
 
 func _ready() -> void:
 	mass = EMPTY_MASS + cargo_mass
 	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
-	center_of_mass = Vector3(0.0, 1.6 if cargo_mass > 0.0 else 1.2, -5.6)
+	center_of_mass = Vector3.ZERO
 	can_sleep = false
 	linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
 	linear_damp = 0.0
@@ -45,7 +51,7 @@ func _ready() -> void:
 	_build_visual()
 	for z in AXLES_Z:
 		for side in [1.0, -1.0]:
-			_wheels.append(_add_wheel(Vector3(0.95 * side, 0.72, z)))
+			_wheels.append(_add_wheel(Vector3(0.95 * side, 0.72, z) - com_offset))
 
 
 func _physics_process(_delta: float) -> void:
@@ -60,6 +66,7 @@ func _physics_process(_delta: float) -> void:
 	var per_wheel := MAX_BRAKE_DECEL * brake * mass / (ticks * _wheels.size())
 	for w in _wheels:
 		w.brake = per_wheel
+	_follow_steer()
 	# rolling resistance + a little drag (the truck's drag model covers the front area)
 	var v := linear_velocity
 	var spd := v.length()
@@ -76,6 +83,26 @@ func _physics_process(_delta: float) -> void:
 		apply_torque(-fwd_axis * (roll * ANTI_ROLL_STIFFNESS + roll_rate * ANTI_ROLL_DAMPING) * mass)
 
 
+## The front and rear axles of the tri-axle group steer a little so every wheel rolls along
+## the curve the middle axle is on. Godot's wheel model has no tyre slip angles: without this
+## the three rigid axles fight each other in a turn until all six wheels lose grip and the
+## trailer slides out. (Real tyres flex instead; many real trailers have steering axles.)
+func _follow_steer() -> void:
+	var b := global_basis
+	var mid := frame() * Vector3(0.0, 0.0, AXLES_Z[1])
+	var v := linear_velocity + angular_velocity.cross(mid - global_position)
+	var vf := v.dot(b.z)
+	var yaw_rate := angular_velocity.dot(b.y)
+	var fade := clampf((absf(vf) - 0.3) / 0.7, 0.0, 1.0)
+	for w in _wheels:
+		var dz := w.position.z + com_offset.z - AXLES_Z[1]
+		var ang := 0.0
+		if fade > 0.0:
+			# the wheel at dz moves sideways at yaw_rate * dz relative to the middle axle
+			ang = atan2(yaw_rate * dz, absf(vf)) * signf(vf) * fade
+		w.steering = clampf(ang, -0.3, 0.3)
+
+
 ## Landing legs touch the ground only while uncoupled.
 func set_coupled(truck: Truck) -> void:
 	tractor = truck
@@ -83,11 +110,21 @@ func set_coupled(truck: Truck) -> void:
 		freeze = false
 	for l in _legs:
 		l.disabled = truck != null
-	_leg_visual.position.y = 0.35 if truck != null else 0.0
+	_leg_visual.position.y = -com_offset.y + (0.35 if truck != null else 0.0)
+
+
+## The trailer's frame: origin on the ground below the kingpin (where docks, saves and the
+## coupling measure from).
+func frame() -> Transform3D:
+	return global_transform * Transform3D(Basis(), -com_offset)
+
+
+func set_frame(t: Transform3D) -> void:
+	global_transform = t * Transform3D(Basis(), com_offset)
 
 
 func kingpin_global() -> Vector3:
-	return global_transform * Vector3(0.0, KINGPIN_Y, 0.0)
+	return frame() * Vector3(0.0, KINGPIN_Y, 0.0)
 
 
 func shift_origin(delta: Vector3) -> void:
@@ -110,7 +147,7 @@ func _box(size: Vector3, pos: Vector3) -> CollisionShape3D:
 	var bs := BoxShape3D.new()
 	bs.size = size
 	cs.shape = bs
-	cs.position = pos
+	cs.position = pos - com_offset
 	add_child(cs)
 	return cs
 
@@ -137,9 +174,12 @@ func _build_visual() -> void:
 	for side in [1.0, -1.0]:
 		m.box(Vector3(1.0 * side, 0.95, FRONT - LENGTH - 0.02), Vector3(0.35, 0.12, 0.06), Color(0.8, 0.08, 0.06))
 		m.box(Vector3(1.24 * side, 0.95, -9.45), Vector3(0.06, 0.55, 3.6), chassis)          # mudguards/side skirt
-	add_child(m.instance("Body"))
+	var body := m.instance("Body")
+	body.position = -com_offset
+	add_child(body)
 	# landing legs (visual, slide up when coupled)
 	_leg_visual = Node3D.new()
+	_leg_visual.position = -com_offset
 	add_child(_leg_visual)
 	var lg := LowPoly.new()
 	for side in [1.0, -1.0]:
