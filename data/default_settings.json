@@ -6,6 +6,7 @@
   "parking": "ask",
   "autosave_minutes": 5,
   "traffic_density": 1.0,
+  "cab_fov": 75,
   "controller": "keyboard",
   "rumble": 0.7,
   "wheel": {

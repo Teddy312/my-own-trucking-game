@@ -1241,7 +1241,26 @@ class Builder:
             pu[k] = min(pu[k], pu[k - 1] + gmax)
         for k in range(len(pu) - 2, -1, -1):
             pu[k] = min(pu[k], pu[k + 1] + gmax)
-        return np.interp(s, u, pu)
+        out = np.interp(s, u, pu)
+        # A deck doesn't sag below its lower end. On narrow decks (cycle bridges, one-lane
+        # bridges) the 5 m DSM cells mostly see the road or water underneath, and the lower
+        # envelope then follows that road down into its cutting (Aveling over the A15).
+        # (Not the line between the ends: long ramps that only climb at one end are real.)
+        ends = []
+        for near in (s <= min(8.0, s[-1] * 0.2), s >= s[-1] - min(8.0, s[-1] * 0.2)):
+            # the surface model at the end, trusted up to 1.5 m above the ground there (an
+            # embankment), not higher (buildings and trees next to the bridge end)
+            v = d[ok & near]
+            ge = float(g[0] if near[0] else g[-1])
+            e = float(np.median(v)) if len(v) else ge
+            ends.append(max(ge, min(e, ge + 1.5)))
+        floor = min(ends) - 0.5
+        if np.any(out < floor - 0.5):
+            self._deck_raised = getattr(self, "_deck_raised", [])
+            k = int(np.argmin(out))
+            self._deck_raised.append((r["tags"].get("highway", "?"), r["tags"].get("name", ""), round(float(s[-1])),
+                                      round(float(floor - out[k]), 1), [round(float(x)) for x in c[k]]))
+        return np.maximum(out, floor)
 
     def _compute_heights(self):
         """Absolute road heights (m NAP). At-grade roads follow the AHN ground profile g.
@@ -1430,6 +1449,10 @@ class Builder:
         nt = sum(1 for h in H if h < 0)
         print(f"  heights: {nb} bridge ways ({len(deck)} with measured deck), {nt} tunnel ways, "
               f"{elevated} elevated/sunken ways ({time.time() - t0:.0f}s)", flush=True)
+        raised = getattr(self, "_deck_raised", [])
+        print(f"  {len(raised)} bridge decks raised to their lower end (narrow decks)", flush=True)
+        for x in sorted(raised, key=lambda x: -x[3])[:40]:
+            print("     ", x, flush=True)
 
     # ---- 3D structures --------------------------------------------------------------
     def _build_elevated(self):

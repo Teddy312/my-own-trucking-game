@@ -104,6 +104,11 @@ When the user reports a bug:
   linked straight on (pred/succ) are smoothed as chains (median 62 m, outliers > 0.15 m replaced, gaussian 12 m),
   breaking at bridges/tunnels; node pinning prefers the highest-RANK at-grade road. tests/probe_profile.tscn
   -- e,n,heading back ahead raycasts the surface (lists all hits); route_drive_test "a2b:e0,n0,hd,e1,n1[,h0]".
+- Narrow bridge decks (2026-11-19, Aveling cycle bridge over the A15): 5 m DSM cells on a 3 m deck mostly see
+  the road below, and the lower-envelope deck followed it into the cutting. _deck_profile now keeps a deck
+  >= its lower end - 0.5 m (end = DSM median over the last 8 m, capped at ground + 1.5 m so buildings/trees
+  beside an end don't count). Not the chord between the ends: long one-sided ramps are real (A15 near E 414.6k).
+  The build prints how many decks were raised (51) and the biggest raises.
 - Road profiles use the DSM where it is smooth along the road (|2nd difference| filtered < 0.25, so trees,
   vehicles and lamp posts don't count) and no ground was measured or it is > 2 m above the DTM
   (structures, sand bodies AHN didn't classify as ground) - not under a higher, unconnected bridge.
@@ -192,6 +197,11 @@ When the user reports a bug:
   Help (F1) is hidden by default. Minimap roads are drawn once into cached 400 m chunk Node2Ds (grid metres,
   y = -north) under two layers whose transform is set per frame; only the overlay (route, arrow, bands) is
   redrawn at 20 Hz. Minimap/DashGauges `active` = false while their cab screen isn't shown (no redraws). Speed limit = min(road maxspeed, 80) from RoadGraph.nearest every 0.5 s.
+- Cameras (scripts/camera/truck_camera.gd, 2026-11-19): C cycles CHASE -> CAB -> TOP. Cab: vertical fov from
+  Settings "cab_fov" (65/75/85, panel "Cab view"), default look CAB_PITCH -0.22 / CAB_YAW -0.08 so the cluster
+  and the sat nav (moved to (0.11, 2.39, 2.80), turned 0.8 towards the eyes) are in view. TOP: straight down,
+  heading-up, height top_height (wheel zoom 14-120 m); view slides ahead with speed and back by 6 m + 0.6 x
+  trailer length when reversing. ui_shot args `top`, `reverse`.
 - Truck: fuel (700 L, ~200 g/kWh + idle, empty = engine stops; refuel at yards, job board key 8, € 1.75/L;
   saved), indicators ([ / ], H hazards, D-pad; self-cancel after a turn; amber lamps blink on the cab),
   handbrake_on. tests/ui_shot.tscn -- out.png [cab] [down] renders the HUD / cab screens.

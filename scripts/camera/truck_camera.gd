@@ -1,11 +1,18 @@
 class_name TruckCamera
 extends Camera3D
-## Chase camera and cab camera. Hold right mouse button to look around,
-## mouse wheel to zoom (chase), C to switch.
+## Chase, cab and top-down cameras; C cycles through them. Hold the right mouse button to
+## look around, mouse wheel to zoom (chase distance / top-down height).
+## Cab: a wide field of view (Settings "cab_fov", vertical degrees) looking a little down and
+## right, so the instrument cluster and the sat nav are in view without moving the camera.
+## Top-down: heading-up from above; the view slides ahead of the truck when driving forwards
+## and behind it (over the trailer) when reversing.
 
-enum Mode { CHASE, CAB }
+enum Mode { CHASE, CAB, TOP }
 
 const SEAT := Vector3(0.55, 2.62, 2.30)   # driver's eyes (left-hand drive)
+const CAB_PITCH := -0.22                  # default cab view: down to see the dash...
+const CAB_YAW := -0.08                    # ...and a little right, towards the sat nav
+const CHASE_FOV := 62.0
 
 var target: Truck
 var mode := Mode.CHASE
@@ -13,7 +20,9 @@ var distance := 15.0
 var orbit_yaw := 0.0
 var orbit_pitch := 0.20
 var look_yaw := 0.0
-var look_pitch := -0.12
+var look_pitch := CAB_PITCH
+var top_height := 38.0
+var _top_shift := 0.0                     # m along the truck: + ahead, - behind (reversing)
 
 var _heading := 0.0
 var _dragging := false
@@ -47,7 +56,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			look_yaw = clampf(look_yaw - rel.x * 0.004, -2.4, 2.4)
 			look_pitch = clampf(look_pitch - rel.y * 0.004, -1.0, 0.8)
 	elif event.is_action_pressed("camera_next"):
-		set_mode(Mode.CAB if mode == Mode.CHASE else Mode.CHASE)
+		set_mode(((mode + 1) % Mode.size()) as Mode)
 
 
 func set_mode(m: Mode) -> void:
@@ -55,7 +64,8 @@ func set_mode(m: Mode) -> void:
 	if target:
 		target.set_cab_view(mode == Mode.CAB)
 	look_yaw = 0.0
-	look_pitch = -0.12
+	look_pitch = CAB_PITCH
+	_top_shift = 0.0
 
 
 func _process(delta: float) -> void:
@@ -69,6 +79,7 @@ func _process(delta: float) -> void:
 		_initialised = true
 
 	if mode == Mode.CHASE:
+		fov = CHASE_FOV
 		_heading = lerp_angle(_heading, heading, 1.0 - exp(-4.0 * delta))
 		if not _dragging and absf(target.speed_kmh) > 5.0:
 			orbit_yaw = lerp_angle(orbit_yaw, 0.0, 1.0 - exp(-1.2 * delta))
@@ -79,8 +90,35 @@ func _process(delta: float) -> void:
 		pos.y = maxf(pos.y, 0.6)
 		global_position = pos
 		look_at(focus, Vector3.UP)
+	elif mode == Mode.TOP:
+		fov = CHASE_FOV
+		_heading = lerp_angle(_heading, heading, 1.0 - exp(-3.0 * delta))
+		# look ahead when driving, back over the trailer when reversing
+		var v := target.speed_kmh / 3.6
+		var want := 0.0
+		if v > 0.5:
+			want = clampf(v * 0.6, 0.0, top_height * 0.3)
+		elif v < -0.3:
+			want = -(6.0 + _trailer_length())
+		_top_shift = lerpf(_top_shift, want, 1.0 - exp(-1.5 * delta))
+		var fw := Vector3(sin(_heading), 0.0, cos(_heading))
+		var focus := t.origin + fw * _top_shift
+		global_position = focus + Vector3.UP * top_height
+		# straight down, truck's forward at the top of the screen
+		global_basis = Basis.looking_at(Vector3.DOWN, fw)
 	else:
+		fov = float(Settings.get_value("cab_fov", 75.0))
 		if not _dragging:
 			look_yaw = lerpf(look_yaw, 0.0, 1.0 - exp(-2.0 * delta))
-		var b := t.basis * Basis(Vector3.UP, PI + look_yaw) * Basis(Vector3.RIGHT, look_pitch)
+			look_pitch = lerpf(look_pitch, CAB_PITCH, 1.0 - exp(-2.0 * delta))
+		var b := t.basis * Basis(Vector3.UP, PI + CAB_YAW + look_yaw) * Basis(Vector3.RIGHT, look_pitch)
 		global_transform = Transform3D(b, t * SEAT)
+
+
+## Length behind the fifth wheel of a coupled trailer (0 when solo), for the top-down view.
+func _trailer_length() -> float:
+	for n in get_tree().get_nodes_in_group("trailer"):
+		var tr := n as Trailer
+		if tr and tr.tractor == target:
+			return Trailer.LENGTH * 0.6
+	return 0.0

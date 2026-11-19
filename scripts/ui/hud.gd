@@ -33,7 +33,7 @@ Q / E      shift down / up (sequential; automated: override)
 Shift      clutch   ·   Numpad 1-9 / 0 / .  H-shifter slot / R / neutral
 Z / V      range / splitter   ·   I  engine on/off
 Space      handbrake   ·   [ / ]  indicators   ·   H  hazard lights
-C          switch camera (chase / cab)
+C          switch camera (chase / cab / top-down)
 Right mouse look around   ·   Wheel  zoom
 L          speed limiter on/off
 J          job market   ·   1-5 accept   ·   Shift+1-5 start hitched   ·   X cancel job
@@ -365,7 +365,7 @@ func _build_cab_displays() -> void:
 		_cab_nav.nav = nav
 		_cab_nav.truck = truck
 		_cab_nav.satnav = true
-		var mount := _screen(interior, _cab_nav, Vector2i(480, 360), Vector3(0.02, 2.30, 2.74), Vector2(0.28, 0.21), eye, 0.45)
+		var mount := _screen(interior, _cab_nav, Vector2i(480, 360), Vector3(0.11, 2.39, 2.80), Vector2(0.28, 0.21), eye, 0.8)
 		var m := LowPoly.new()
 		m.box(Vector3(0, 0, -0.02), Vector3(0.31, 0.24, 0.035), Color(0.08, 0.08, 0.09))   # housing
 		m.box(Vector3(0, -0.15, -0.03), Vector3(0.04, 0.1, 0.04), Color(0.08, 0.08, 0.09))  # mount arm

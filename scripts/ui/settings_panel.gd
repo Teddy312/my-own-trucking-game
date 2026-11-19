@@ -9,6 +9,7 @@ const LAYOUTS := [["6_range", "6 slots + range (gears 1-6 / 7-12)"], ["3_range_s
 const PARKING := [["ask", "Ask on arrival"], ["easy", "Easy (yellow box)"], ["hard", "Hard (back into a dock)"]]
 const AUTOSAVE := [[5, "Every 5 minutes"], [10, "Every 10 minutes"], [0, "Off (still saves after deliveries)"]]
 const TRAFFIC := [[0.0, "Off"], [0.5, "Quiet"], [1.0, "Normal"], [1.5, "Busy"]]
+const CAB_FOV := [[65.0, "Narrow"], [75.0, "Normal"], [85.0, "Wide"]]
 const CONTROLLERS := [["keyboard", "Keyboard"], ["controller", "Controller"], ["wheel", "Steering wheel"]]
 
 var _root: PanelContainer
@@ -52,6 +53,7 @@ func _build() -> void:
 	_option("Parking at delivery", "parking", PARKING)
 	_option("Autosave", "autosave_minutes", AUTOSAVE)
 	_option("Traffic", "traffic_density", TRAFFIC)
+	_option("Cab view", "cab_fov", CAB_FOV)
 	var ac := CheckBox.new()
 	ac.text = "Automatic clutch for the H-shifter"
 	ac.button_pressed = Settings.get_value("auto_clutch", false)
