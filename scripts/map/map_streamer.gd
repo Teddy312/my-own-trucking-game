@@ -110,7 +110,16 @@ func _maybe_shift_origin() -> void:
 	var p := target.global_position
 	if Vector2(p.x, p.z).length() < shift_distance:
 		return
-	var delta := Vector3(roundf(p.x), 0.0, roundf(p.z))
+	_shift(Vector3(roundf(p.x), 0.0, roundf(p.z)))
+
+
+## Move the floating origin to grid (e, n) (whole metres) and tell everyone to shift, e.g.
+## before teleporting the truck far away. Call load_around_now() after placing the target.
+func recentre(e: float, n: float) -> void:
+	_shift(Vector3(roundf(e - origin_e), 0.0, -roundf(n - origin_n)))
+
+
+func _shift(delta: Vector3) -> void:
 	origin_e += delta.x
 	origin_n -= delta.z
 	for t in _tiles.values():

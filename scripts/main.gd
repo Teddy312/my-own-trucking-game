@@ -43,7 +43,7 @@ func _ready() -> void:
 			nav.truck = truck
 			add_child(nav)
 			map.origin_shifted.connect(func(_d: Vector3) -> void: nav._update_line())
-			jobs = JobManager.new(roads, map, nav)
+			jobs = JobManager.new(roads, map, nav, (world as MapWorld).pack.manifest.get("yards", []))
 			jobs.truck = truck
 			add_child(jobs)
 			map.origin_shifted.connect(jobs.shift_origin)
@@ -64,9 +64,16 @@ func _ready() -> void:
 	if jobs:
 		jobs.camera = cam
 		jobs.message.connect(hud.show_message)
+		jobs.delivered.connect(hud.show_results)
+		jobs.prompt.connect(hud.show_prompt)
 		jobs.changed.connect(hud.on_jobs_changed)
 	add_child(hud)
 	truck.notice.connect(hud.show_message)
+	if jobs:
+		var rt := RouteTester.new()
+		rt.name = "RouteTester"
+		rt.jobs = jobs
+		add_child(rt)
 	var settings_panel := SettingsPanel.new()
 	settings_panel.name = "SettingsPanel"
 	add_child(settings_panel)

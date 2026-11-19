@@ -106,7 +106,7 @@ When the user reports a bug:
   one-way incl. oneway=-1, roundabout/bridge/tunnel flags, lanes, speed, shape with heights; largest
   connected part only). Game: scripts/nav/road_graph.gd (load, grid index, nearest(), A* route() on
   travel time; refs = edge*2+dir), scripts/nav/navigator.gd (GPS: route, tracking, reroute after 2 s
-  > 35 m off, maneuvers, orange route line). Destinations: data/destinations.json (N cycles).
+  > 35 m off, maneuvers, orange route line). Destinations: data/companies.json (N cycles).
   GDScript gotcha: Packed*Array values are copied out of Arrays/Dictionaries, so append() on
   `dict[k] as PackedInt32Array` changes a copy; use plain Arrays for buckets.
 - Jobs: scripts/jobs/job_manager.gd (offers from data/companies.json x data/cargo.json, distance =
@@ -118,6 +118,19 @@ When the user reports a bug:
   body's own mass only). Company spots = nearest primary-or-smaller road to the company point.
   Test: res://tests/job_test.tscn (whole job with autopilot + delivery). view_shot args `trailer:<cargo>`
   and `board`. Measure trailer yaw with atan2 of headings, not signed_angle_to (pitch leaks in).
+- Company yards (quick jobs v2, 2026-11-19): tools/map/yards.py places a 72 x 56 m paved yard + 24 m warehouse
+  per company in data/companies.json (auto: cheapest spot beside an at-grade truck road of the main network
+  within 500 m; optional "yard": {e, n, heading_deg} override), removes buildings/trees, flattens terrain to the
+  road height (BLEND 15 m), paints it first in the cover (C_YARD), and writes manifest "yards" (origin = middle
+  of the front edge, u along the road, v into the yard). --only accepts several ranges separated by ";".
+  Game: scripts/jobs/yard.gd (Yard node: docks/bays/easy box/sign, bay_transform, easy_transform,
+  start_transform, check_parking hard/easy), job_manager.gd v2 (waiting trailer spawns frozen < 700 m from the
+  pickup yard, T couples within 1.2 m / 35 deg; delivery by Settings "parking" ask|easy|hard, prompt 1/2/3
+  (3 = skip, auto-park); time window + late fee 15 %, cargo damage fee; results signal -> Hud.show_results;
+  Shift+1-5 = start hitched (MapStreamer.recentre + load_around_now); 9 = repair at a yard; decor trailers at
+  nearby yards). F6 = scripts/ui/route_tester.gd (teleport to a company, GPS to another, optional trailer).
+  Maps without yards fall back to v1 beacons. Trailer kinds: BOX, TANK, CONTAINER, REEFER, CURTAIN (cargo.json).
+  job_test (seed arg, default 7) covers drive, dock delivery, pickup coupling, ask->skip, hitched start.
 - Known limits: open North Sea missing (extractor skips natural=coastline), rail bridges are not raised
   (rails follow the AHN ground), no AI traffic yet. AHN only covers the Rotterdam blocks above.
 

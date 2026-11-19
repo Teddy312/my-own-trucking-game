@@ -6,6 +6,7 @@ extends CanvasLayer
 
 const GEARBOXES := [["automated", "Automated"], ["sequential", "Sequential"], ["h_shifter", "H-shifter + clutch"]]
 const LAYOUTS := [["6_range", "6 slots + range (gears 1-6 / 7-12)"], ["3_range_split", "3 slots + range + splitter"], ["12", "12 slots"]]
+const PARKING := [["ask", "Ask on arrival"], ["easy", "Easy (yellow box)"], ["hard", "Hard (back into a dock)"]]
 const CONTROLLERS := [["keyboard", "Keyboard"], ["controller", "Controller"], ["wheel", "Steering wheel"]]
 
 var _root: PanelContainer
@@ -43,13 +44,14 @@ func _build() -> void:
 	_box.add_theme_constant_override("separation", 10)
 	_root.add_child(_box)
 	var title := Label.new()
-	title.text = "Driving settings"
+	title.text = "Settings"
 	title.add_theme_font_size_override("font_size", 22)
 	_box.add_child(title)
 
 	_option("Controller", "controller", CONTROLLERS)
 	_option("Gearbox", "gearbox", GEARBOXES)
 	_option("H-shifter layout", "h_layout", LAYOUTS)
+	_option("Parking at delivery", "parking", PARKING)
 	var ac := CheckBox.new()
 	ac.text = "Automatic clutch for the H-shifter"
 	ac.button_pressed = Settings.get_value("auto_clutch", false)

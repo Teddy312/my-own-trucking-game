@@ -24,6 +24,9 @@ var _toast: Label
 var _toast_until := 0.0
 var _board: PanelContainer
 var _board_text: RichTextLabel
+var _results: PanelContainer
+var _results_text: RichTextLabel
+var _prompt: Label
 
 const HELP_TEXT := """W / S      throttle / brake (automated: hold S when stopped to reverse)
 A / D      steer
@@ -34,8 +37,9 @@ Space      handbrake
 C          switch camera (chase / cab)
 Right mouse look around   ·   Wheel  zoom
 L          speed limiter on/off
-J          job market   ·   1-5 accept a job   ·   X cancel job
-T          load trailer / deliver (stop at the beacon)
+J          job market   ·   1-5 accept   ·   Shift+1-5 start hitched   ·   X cancel job
+T          couple the trailer (reverse under it) / deliver (park it first)
+F6         route test: teleport to any company and drive to another
 N          GPS: next company (cycles, then off)
 R          reset truck
 B          report a bug   ·   Shift+B  replay last bug position
@@ -139,6 +143,20 @@ func _ready() -> void:
 	_board.visible = false
 	root.add_child(_board)
 
+	_results = _board.duplicate() as PanelContainer
+	_results_text = _results.get_child(0) as RichTextLabel
+	_results.visible = false
+	root.add_child(_results)
+
+	_prompt = _shadow_label(22)
+	_prompt.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_prompt.offset_left = -500.0
+	_prompt.offset_right = 500.0
+	_prompt.offset_top = -170.0
+	_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_prompt.add_theme_color_override("font_color", Color(1.0, 0.85, 0.4))
+	root.add_child(_prompt)
+
 	_help = Label.new()
 	_help.text = HELP_TEXT
 	_help.position = Vector2(20, 20)
@@ -173,17 +191,26 @@ func _shadow_label(size: int) -> Label:
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("toggle_help"):
 		_help.visible = not _help.visible
+	elif _results.visible and (event.is_action_pressed("job_board") or event.is_action_pressed("ui_accept")
+			or event.is_action_pressed("couple")):
+		_results.visible = false
+		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("job_board") and jobs:
 		_board.visible = not _board.visible
 		if _board.visible:
 			_help.visible = false
 			_refresh_board()
 	elif jobs and _board.visible:
+		var shift := event is InputEventKey and (event as InputEventKey).shift_pressed
 		for i in 5:
 			if event.is_action_pressed("job_%d" % (i + 1)):
-				jobs.accept(i)
+				jobs.accept(i, shift)
 				_board.visible = false
 				get_viewport().set_input_as_handled()
+		if event is InputEventKey and event.pressed and (event as InputEventKey).physical_keycode == KEY_9:
+			jobs.repair_at_yard()
+			_refresh_board()
+			get_viewport().set_input_as_handled()
 
 
 func on_jobs_changed() -> void:
@@ -196,6 +223,34 @@ func show_message(text: String) -> void:
 	_toast_until = Time.get_ticks_msec() / 1000.0 + 5.0
 
 
+func show_prompt(text: String) -> void:
+	_prompt.text = text
+	_prompt.visible = text != ""
+
+
+## Results screen after a delivery (J / Enter / T closes it).
+func show_results(r: Dictionary) -> void:
+	var mins := func(sec: float) -> String: return "%d:%02d" % [int(sec) / 60, int(sec) % 60]
+	var park: String = {"easy": "Easy parking", "hard": "Parked at a dock", "skipped": "Parking skipped", "beacon": "Delivered"}.get(r.parking, "")
+	var t := "[b]Delivery complete[/b]\n\n"
+	t += "%s, %d t\n%s  →  %s\n\n" % [r.cargo, r.tonnes, r.from, r.to]
+	t += "Distance driven       %.1f km\n" % r.km
+	t += "Time                       %s  (window %s)  %s\n" % [mins.call(r.time), mins.call(r.limit),
+		"[color=#ff8a6a]late[/color]" if r.late else "[color=#8fe08f]on time[/color]"]
+	t += "Parking                  %s\n" % park
+	t += "Cargo damage         %d %%\n\n" % roundi(r.damage * 100.0)
+	t += "Pay                        € %s\n" % JobManager._money_str(r.pay)
+	if r.late_fee > 0:
+		t += "Late delivery fee    [color=#ff8a6a]- € %s[/color]\n" % JobManager._money_str(r.late_fee)
+	if r.damage_fee > 0:
+		t += "Cargo damage         [color=#ff8a6a]- € %s[/color]\n" % JobManager._money_str(r.damage_fee)
+	t += "[b]Total                     € %s[/b]\n\n" % JobManager._money_str(r.total)
+	t += "[color=#aaaaaa]Enter or J to close[/color]"
+	_results_text.text = t
+	_results.visible = true
+	_board.visible = false
+
+
 func _refresh_board() -> void:
 	var t := "[b]Job market[/b]          € %s   ·   %d jobs delivered\n\n" % [JobManager._money_str(jobs.money), jobs.jobs_done]
 	if jobs.state != JobManager.State.IDLE:
@@ -206,7 +261,10 @@ func _refresh_board() -> void:
 			t += "[color=#ffb347]%d[/color]  %s, %d t\n     %s  →  %s\n     [color=#bbbbbb]%.1f km[/color]   [color=#8fe08f]€ %s[/color]\n\n" % [
 				i + 1, jobs.cargo[o.cargo].name, o.tonnes, jobs.company(o.from).name, jobs.company(o.to).name,
 				o.km, JobManager._money_str(o.pay)]
-		t += "[color=#aaaaaa]1-5 accept · J close[/color]"
+		t += "[color=#aaaaaa]1-5 accept (drive to the pickup) · Shift+1-5 start hitched at the pickup · J close[/color]"
+	if jobs.truck and jobs.repair_cost() > 0:
+		t += "\n[color=#ffb347]9[/color]  Repair the truck (%d %% damage) for € %s %s" % [roundi(jobs.truck.damage.total() * 100.0),
+			JobManager._money_str(jobs.repair_cost()), "" if jobs.in_any_yard() else "[color=#aaaaaa](at a company yard)[/color]"]
 	_board_text.text = t
 
 

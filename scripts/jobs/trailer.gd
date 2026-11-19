@@ -4,7 +4,7 @@ extends VehicleBody3D
 ## origin at ground level below the kingpin. Coupled to a truck with a joint at the
 ## kingpin; it brakes together with the truck.
 
-enum Kind { BOX, TANK, CONTAINER }
+enum Kind { BOX, TANK, CONTAINER, REEFER, CURTAIN }
 
 const LENGTH := 13.6
 const FRONT := 1.6               # body extends this far in front of the kingpin
@@ -79,6 +79,8 @@ func _physics_process(_delta: float) -> void:
 ## Landing legs touch the ground only while uncoupled.
 func set_coupled(truck: Truck) -> void:
 	tractor = truck
+	if truck != null:
+		freeze = false
 	for l in _legs:
 		l.disabled = truck != null
 	_leg_visual.position.y = 0.35 if truck != null else 0.0
@@ -124,6 +126,10 @@ func _build_visual() -> void:
 			_tank(m, z_mid)
 		Kind.CONTAINER:
 			_container(m, z_mid)
+		Kind.REEFER:
+			_reefer(m, z_mid)
+		Kind.CURTAIN:
+			_curtain(m, z_mid)
 		_:
 			_box_body(m, z_mid)
 	# rear lights + bumper
@@ -142,13 +148,50 @@ func _build_visual() -> void:
 	_leg_visual.add_child(lg.instance("Legs"))
 
 
+## Dry box van: smooth panels, rear doors.
 func _box_body(m: LowPoly, z_mid: float) -> void:
 	m.box(Vector3(0.0, 2.675, z_mid), Vector3(WIDTH, 2.65, LENGTH), colour)
 	m.box(Vector3(0.0, 4.02, z_mid), Vector3(WIDTH - 0.04, 0.05, LENGTH - 0.04), colour.darkened(0.15))
-	for k in 6:   # curtain straps
-		var z := FRONT - 1.2 - k * 2.2
+	for side in [1.0, -1.0]:
+		m.box(Vector3((WIDTH * 0.5 + 0.005) * side, 1.42, z_mid), Vector3(0.01, 0.12, LENGTH), colour.darkened(0.3))
+	_rear_doors(m)
+
+
+## Curtainsider: coloured curtains with straps, aluminium rails top and bottom.
+func _curtain(m: LowPoly, z_mid: float) -> void:
+	var rail := Color(0.7, 0.71, 0.72)
+	m.box(Vector3(0.0, 2.675, z_mid), Vector3(WIDTH - 0.02, 2.55, LENGTH - 0.1), colour)
+	m.box(Vector3(0.0, 4.0, z_mid), Vector3(WIDTH, 0.12, LENGTH), rail)
+	m.box(Vector3(0.0, 1.38, z_mid), Vector3(WIDTH, 0.12, LENGTH), rail)
+	m.box(Vector3(0.0, 2.675, FRONT - 0.05), Vector3(WIDTH, 2.7, 0.1), rail)              # headboard
+	for k in 12:
+		var z := FRONT - 0.7 - k * 1.1
 		for side in [1.0, -1.0]:
-			m.box(Vector3((WIDTH * 0.5 + 0.005) * side, 2.675, z), Vector3(0.01, 2.6, 0.06), colour.darkened(0.25))
+			m.box(Vector3((WIDTH * 0.5) * side, 2.6, z), Vector3(0.03, 2.5, 0.05), colour.darkened(0.3))
+	_rear_doors(m)
+
+
+## Refrigerated box: thick white walls, cooling unit on the front.
+func _reefer(m: LowPoly, z_mid: float) -> void:
+	m.box(Vector3(0.0, 2.7, z_mid), Vector3(WIDTH, 2.7, LENGTH), colour)
+	m.box(Vector3(0.0, 4.07, z_mid), Vector3(WIDTH - 0.06, 0.05, LENGTH - 0.06), colour.darkened(0.08))
+	for k in 9:
+		var z := FRONT - 0.8 - k * 1.5
+		for side in [1.0, -1.0]:
+			m.box(Vector3((WIDTH * 0.5 + 0.005) * side, 2.7, z), Vector3(0.01, 2.6, 0.04), colour.darkened(0.12))
+	var unit := Color(0.85, 0.86, 0.86)
+	m.box(Vector3(0.0, 3.1, FRONT + 0.35), Vector3(2.1, 1.6, 0.6), unit)
+	m.box(Vector3(0.0, 3.1, FRONT + 0.66), Vector3(1.6, 1.0, 0.04), Color(0.2, 0.22, 0.24))   # grille
+	_rear_doors(m)
+
+
+func _rear_doors(m: LowPoly) -> void:
+	var z := FRONT - LENGTH - 0.01
+	var dark := colour.darkened(0.35)
+	m.box(Vector3(0.0, 2.675, z), Vector3(0.04, 2.6, 0.02), dark)
+	for side in [1.0, -1.0]:
+		m.box(Vector3(0.45 * side, 2.675, z), Vector3(0.05, 2.5, 0.03), Color(0.6, 0.6, 0.62))
+		m.box(Vector3(0.75 * side, 2.675, z), Vector3(0.05, 2.5, 0.03), Color(0.6, 0.6, 0.62))
 
 
 func _container(m: LowPoly, z_mid: float) -> void:

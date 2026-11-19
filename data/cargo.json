@@ -2,10 +2,10 @@
   "containers":      {"name": "Container (40 ft)",  "trailer": "container", "tonnes": [14, 26], "rate": 1.9, "colours": ["#2f6fa8", "#b23a2e", "#3c8a4a", "#d08b2a", "#5a5f66"]},
   "chemicals":       {"name": "Chemicals",          "trailer": "tank",      "tonnes": [18, 25], "rate": 2.6, "colours": ["#d9dcdd"]},
   "fuel":            {"name": "Diesel",             "trailer": "tank",      "tonnes": [20, 26], "rate": 2.4, "colours": ["#c9ced1"]},
-  "plastic_pellets": {"name": "Plastic pellets",    "trailer": "box",       "tonnes": [16, 24], "rate": 1.7, "colours": ["#e6e4dc", "#3a6ea5"]},
-  "steel_coils":     {"name": "Steel coils",        "trailer": "box",       "tonnes": [20, 26], "rate": 2.1, "colours": ["#6c7a86"]},
-  "machinery":       {"name": "Machinery parts",    "trailer": "box",       "tonnes": [8, 18],  "rate": 2.2, "colours": ["#e6e4dc", "#d7a531"]},
-  "food":            {"name": "Packaged food",      "trailer": "box",       "tonnes": [10, 20], "rate": 1.8, "colours": ["#f2f1ec", "#2e8b57"]},
+  "plastic_pellets": {"name": "Plastic pellets",    "trailer": "curtain",   "tonnes": [16, 24], "rate": 1.7, "colours": ["#3a6ea5", "#c43b2f", "#e6e4dc"]},
+  "steel_coils":     {"name": "Steel coils",        "trailer": "curtain",   "tonnes": [20, 26], "rate": 2.1, "colours": ["#6c7a86"]},
+  "machinery":       {"name": "Machinery parts",    "trailer": "curtain",   "tonnes": [8, 18],  "rate": 2.2, "colours": ["#e6e4dc", "#d7a531"]},
+  "food":            {"name": "Chilled food",       "trailer": "reefer",    "tonnes": [10, 20], "rate": 2.0, "colours": ["#f2f1ec"]},
   "electronics":     {"name": "Electronics",        "trailer": "box",       "tonnes": [6, 14],  "rate": 2.5, "colours": ["#f2f1ec", "#24364d"]},
-  "fruit":           {"name": "Fresh fruit",        "trailer": "box",       "tonnes": [12, 22], "rate": 2.0, "colours": ["#f2f1ec"]}
+  "fruit":           {"name": "Fresh fruit",        "trailer": "reefer",    "tonnes": [12, 22], "rate": 2.0, "colours": ["#f2f1ec"]}
 }

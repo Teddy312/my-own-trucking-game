@@ -56,6 +56,7 @@ from shapely.ops import unary_union  # noqa: E402
 TILE = 1000.0
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from terrain import GRID_CRS  # noqa: E402
+from yards import yard_heights  # noqa: E402
 _tr = Transformer.from_crs(4326, GRID_CRS, always_xy=True)
 
 # ---------------------------------------------------------------- palette (sRGB)
@@ -74,6 +75,7 @@ C_TRACK = rgb("#857560")
 C_RAIL = rgb("#6d645b")
 C_MARK = rgb("#e8e8e4")
 C_MARK_YELLOW = rgb("#e0c040")
+C_YARD = rgb("#9e9c94")
 
 # landuse class -> (colour, y-offset). Higher y draws on top.
 LANDUSE = {
@@ -1689,6 +1691,7 @@ class Builder:
         J.low_by_tile = {key: [(remap[i], q) for i, q in low]}
         eb = self.elev_by_tile.get(key) if isinstance(self.elev_by_tile, dict) else None
         J.elev_by_tile = {key: eb} if eb else {}
+        J.yards = [y for y in getattr(self, "yards", []) if y["poly"].distance(tb) < 30.0]
         return J
 
     def _drape(self, g, grid):
@@ -1724,7 +1727,9 @@ class Builder:
         A point on several roads takes the most important one (motorway over cycle path),
         then the one with the nearest centreline."""
         h = self.T.raster(pts[:, 0], pts[:, 1])
+        yards = getattr(self, "yards", [])
         if not len(ground_idx) or road_u is None or road_u.is_empty or not len(pts):
+            yard_heights(yards, pts, h, np.zeros(len(pts), bool))
             return h
         pp = shapely.points(pts)
         polys = np.array(cand_polys if cand_polys is not None else [self.road_polys[i] for i in ground_idx],
@@ -1747,7 +1752,9 @@ class Builder:
             mm = ti == j
             if len(r["s"]) >= 2:
                 h[pi[mm]] = np.interp(s[mm], r["s"], r["h"])
-        self._embankments(pts, pp, h, np.isin(np.arange(len(pts)), pi))
+        on_road = np.isin(np.arange(len(pts)), pi)
+        self._embankments(pts, pp, h, on_road)
+        yard_heights(yards, pts, h, on_road)
         return h
 
     def _embankments(self, pts, pp, h, on_road):
@@ -1846,6 +1853,11 @@ class Builder:
         flat = MeshBuf()
         # ---- ground: one non-overlapping cover of the land, draped on the terrain grid
         layers = []
+        if "yard" in self.lu_trees:          # company yards cover whatever paths ran there
+            geoms, tree = self.lu_trees["yard"]
+            hits = self._query(tree, geoms, tb)
+            if hits:
+                layers.append((C_YARD, unary_union([h.intersection(tb) for h in hits])))
         by_key = defaultdict(list)
         for i, poly in zip(ground_idx, cand_polys):
             _, _, group, colour, _ = ROAD[roads[i]["cls"]]
@@ -2180,6 +2192,7 @@ def main():
     ap.add_argument("--only", help="tx0,ty0,tx1,ty1 inclusive tile range (debug)")
     ap.add_argument("--jobs", type=int, default=0, help="worker processes (0 = automatic)")
     ap.add_argument("--cache", help="debug: pickle the prepared builder here and reuse it")
+    ap.add_argument("--companies", help="companies.json (default: data/companies.json in the repo)")
     ap.add_argument("--routes", help="tests/data/routes.json to re-height (old heights were relative)")
     args = ap.parse_args()
 
@@ -2203,14 +2216,32 @@ def main():
             with open(args.cache, "wb") as f:
                 pickle.dump(B, f, protocol=5)
             B.T = terrain
+    import yards as yards_mod
+    from road_graph import DRIVABLE, truck_allowed
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    comp_path = args.companies or os.path.join(root, "data", "companies.json")
+    yards = []
+    if os.path.exists(comp_path):
+        with open(comp_path, encoding="utf-8") as f:
+            companies = json.load(f)
+        print("Placing company yards...", flush=True)
+        net = yards_mod.main_network(B, DRIVABLE, truck_allowed)
+        yards = yards_mod.place_yards(B, companies, net, lambda cls: ROAD[cls][2])
+        yards_mod.apply_yards(B, yards, tile_of)
     _B = B
     # tile range = extent of roads (the extract bbox)
     allb = shapely.total_bounds(B.road_polys)
     tx0, ty0 = tile_of(allb[0], allb[1])
     tx1, ty1 = tile_of(allb[2], allb[3])
-    if args.only:
-        tx0, ty0, tx1, ty1 = map(int, args.only.split(","))
     tiles = [(x, y) for y in range(ty0, ty1 + 1) for x in range(tx0, tx1 + 1)]
+    if args.only:
+        # "tx0,ty0,tx1,ty1" or several ranges separated by ";"
+        tiles = []
+        for part in args.only.split(";"):
+            a0, b0, a1, b1 = map(int, part.split(","))
+            tiles += [(x, y) for y in range(b0, b1 + 1) for x in range(a0, a1 + 1) if (x, y) not in tiles]
+        tx0, ty0 = min(t[0] for t in tiles), min(t[1] for t in tiles)
+        tx1, ty1 = max(t[0] for t in tiles), max(t[1] for t in tiles)
     print(f"Tiles {tx0}..{tx1} x {ty0}..{ty1}", flush=True)
 
     os.makedirs(args.out_dir, exist_ok=True)
@@ -2253,6 +2284,7 @@ def main():
         "roads": args.name + ".roads",
         "tiles": {"x0": tx0, "y0": ty0, "x1": tx1, "y1": ty1, "count": len(tiles)},
         "spawn": spawn,
+        "yards": yards_mod.manifest_entries(yards),
         "built": time.strftime("%Y-%m-%d %H:%M"),
         "stats": dict(totals),
         "attribution": "Map data (c) OpenStreetMap contributors, ODbL; heights AHN (CC0)",

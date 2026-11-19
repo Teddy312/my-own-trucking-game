@@ -3,6 +3,7 @@
   "gearbox": "automated",
   "h_layout": "6_range",
   "auto_clutch": false,
+  "parking": "ask",
   "controller": "keyboard",
   "rumble": 0.7,
   "wheel": {
