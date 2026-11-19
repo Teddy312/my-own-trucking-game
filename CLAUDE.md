@@ -10,6 +10,15 @@ Architecture and roadmap: see README.md.
 - Raw map data goes in `F:\My own trucking game\data\`
 - The user pulls with GitHub Desktop. Always push finished work to `main` and say "Pull in GitHub Desktop".
 
+## Scope changes (check every session)
+Jessie keeps brainstorming in a separate chat in this claude.ai Project and on the whiteboard artifact
+c15a0f87-dd10-48f9-a36a-5613b0cf2aa1 (db collections `board/meta` + `elements/eNN`; green = done, white = to do).
+At the start of a session and before starting the next work-order item: db_list `elements`, look for docs with
+updatedAt newer than the last check below, and search the project's chats (recent_chats / conversation_search
+"brainstorm") for new decisions. Fold changes into the work order in the project doc
+`claude/architecture-and-setup.md`, tell Jessie what changed, then update the date here.
+Last check: 2026-11-19 07:45 UTC (whiteboard elements e93/e109 edited by Claude at that time).
+
 ## Bug reports
 The user presses B in-game (not F8: the Godot editor uses F7-F9 to pause/stop the game). Reports land in
 `F:\My own trucking game\Game\my-own-trucking-game\bug_reports\<YYYY-MM-DD_HH-MM-SS>\` (git-ignored):
