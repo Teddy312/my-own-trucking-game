@@ -34,6 +34,7 @@ var _off_timer := 0.0
 var _update_timer := 0.0
 var _goal := {}
 var _line: MeshInstance3D
+var show_line := false            # orange route line on the road; off: the route shows on the minimap / sat nav only
 var _mat: StandardMaterial3D
 
 
@@ -463,7 +464,7 @@ static func _ordinal(n: int) -> String:
 # --- drawing -----------------------------------------------------------------------
 
 func _update_line() -> void:
-	if not has_route():
+	if not show_line or not has_route():
 		_line.mesh = null
 		return
 	var verts := PackedVector3Array()

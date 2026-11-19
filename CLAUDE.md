@@ -123,7 +123,7 @@ When the user reports a bug:
   one-way incl. oneway=-1, roundabout/bridge/tunnel flags, lanes, speed, shape with heights; largest
   connected part only). Game: scripts/nav/road_graph.gd (load, grid index, nearest(), A* route() on
   travel time; refs = edge*2+dir), scripts/nav/navigator.gd (GPS: route, tracking, reroute after 2 s
-  > 35 m off, maneuvers, orange route line). Destinations: data/companies.json (N cycles).
+  > 35 m off, maneuvers; the orange route line on the road is off since 2026-11-19, Navigator.show_line). Destinations: data/companies.json (N cycles).
   GDScript gotcha: Packed*Array values are copied out of Arrays/Dictionaries, so append() on
   `dict[k] as PackedInt32Array` changes a copy; use plain Arrays for buckets.
 - Jobs: scripts/jobs/job_manager.gd (offers from data/companies.json x data/cargo.json, distance =
