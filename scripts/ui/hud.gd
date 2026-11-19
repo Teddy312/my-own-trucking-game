@@ -8,20 +8,19 @@ var map: MapStreamer
 var nav: Navigator
 var jobs: JobManager
 
-var _speed: Label
-var _info: Label
-var _rpm_bar: ProgressBar
 var _help: Label
+var _help_hint: Label
 var _debug: Label
-var _gps: PanelContainer
-var _gps_dist: Label
-var _gps_text: Label
-var _gps_info: Label
-var _arrived_until := 0.0
-var _arrived_text := ""
+var _dash: DashGauges
+var _minimap: Minimap
+var _money: Label
+var _notes: VBoxContainer
 var _job_status: Label
-var _toast: Label
-var _toast_until := 0.0
+var _outside: Array[Control] = []       # hidden in the cab view (no HUD in the cab)
+var _cab_dash: DashGauges
+var _cab_nav: Minimap
+var _cab_viewports: Array[SubViewport] = []
+var _limit_t := 0.0
 var _board: PanelContainer
 var _board_text: RichTextLabel
 var _results: PanelContainer
@@ -33,7 +32,7 @@ A / D      steer
 Q / E      shift down / up (sequential; automated: override)
 Shift      clutch   ·   Numpad 1-9 / 0 / .  H-shifter slot / R / neutral
 Z / V      range / splitter   ·   I  engine on/off
-Space      handbrake
+Space      handbrake   ·   [ / ]  indicators   ·   H  hazard lights
 C          switch camera (chase / cab)
 Right mouse look around   ·   Wheel  zoom
 L          speed limiter on/off
@@ -53,59 +52,54 @@ func _ready() -> void:
 	var root := Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.theme = UiTheme.get_theme()
 	add_child(root)
 
-	var panel := PanelContainer.new()
-	panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	panel.offset_left = -300.0
-	panel.offset_top = -195.0
-	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	panel.offset_right = -20.0
-	panel.offset_bottom = -20.0
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.05, 0.06, 0.08, 0.72)
 	style.set_corner_radius_all(10)
 	style.set_content_margin_all(14)
-	panel.add_theme_stylebox_override("panel", style)
-	root.add_child(panel)
 
-	var box := VBoxContainer.new()
-	panel.add_child(box)
-	_speed = Label.new()
-	_speed.add_theme_font_size_override("font_size", 46)
-	box.add_child(_speed)
-	_rpm_bar = ProgressBar.new()
-	_rpm_bar.min_value = 0.0
-	_rpm_bar.max_value = Drivetrain.MAX_RPM
-	_rpm_bar.show_percentage = false
-	_rpm_bar.custom_minimum_size = Vector2(0, 10)
-	box.add_child(_rpm_bar)
-	_info = Label.new()
-	_info.add_theme_font_size_override("font_size", 18)
-	box.add_child(_info)
-
-	_gps = PanelContainer.new()
-	_gps.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	_gps.offset_left = -420.0
-	_gps.offset_top = 20.0
-	_gps.offset_right = -20.0
-	_gps.add_theme_stylebox_override("panel", style)
-	root.add_child(_gps)
-	var gbox := VBoxContainer.new()
-	_gps.add_child(gbox)
-	_gps_dist = Label.new()
-	_gps_dist.add_theme_font_size_override("font_size", 34)
-	gbox.add_child(_gps_dist)
-	_gps_text = Label.new()
-	_gps_text.add_theme_font_size_override("font_size", 20)
-	_gps_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_gps_text.custom_minimum_size = Vector2(370, 0)
-	gbox.add_child(_gps_text)
-	_gps_info = Label.new()
-	_gps_info.add_theme_font_size_override("font_size", 15)
-	_gps_info.add_theme_color_override("font_color", Color(1, 1, 1, 0.7))
-	gbox.add_child(_gps_info)
-	_gps.visible = false
+	# outside cameras: gauges bottom right, map bottom left, money top right
+	_dash = DashGauges.new()
+	_dash.truck = truck
+	_dash.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_dash.offset_left = -480.0
+	_dash.offset_top = -210.0
+	_dash.offset_right = -16.0
+	_dash.offset_bottom = -16.0
+	_dash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_dash)
+	_outside.append(_dash)
+	if nav:
+		_minimap = Minimap.new()
+		_minimap.nav = nav
+		_minimap.truck = truck
+		_minimap.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+		_minimap.offset_left = 16.0
+		_minimap.offset_top = -366.0
+		_minimap.offset_right = 336.0
+		_minimap.offset_bottom = -46.0
+		_minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		root.add_child(_minimap)
+		_outside.append(_minimap)
+	_money = _shadow_label(20)
+	_money.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_money.offset_left = -300.0
+	_money.offset_right = -20.0
+	_money.offset_top = 14.0
+	_money.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	root.add_child(_money)
+	_outside.append(_money)
+	# pop-up notifications, top right, newest at the bottom
+	_notes = VBoxContainer.new()
+	_notes.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_notes.offset_left = -440.0
+	_notes.offset_right = -20.0
+	_notes.offset_top = 52.0
+	_notes.add_theme_constant_override("separation", 6)
+	_notes.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_notes)
 
 	_job_status = _shadow_label(17)
 	_job_status.set_anchors_preset(Control.PRESET_CENTER_TOP)
@@ -115,14 +109,7 @@ func _ready() -> void:
 	_job_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_job_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	root.add_child(_job_status)
-	_toast = _shadow_label(22)
-	_toast.set_anchors_preset(Control.PRESET_CENTER)
-	_toast.offset_left = -450.0
-	_toast.offset_right = 450.0
-	_toast.offset_top = -160.0
-	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_toast.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	root.add_child(_toast)
+	_outside.append(_job_status)
 
 	_board = PanelContainer.new()
 	_board.set_anchors_preset(Control.PRESET_CENTER)
@@ -159,6 +146,7 @@ func _ready() -> void:
 	root.add_child(_prompt)
 
 	_help = Label.new()
+	_help.visible = false
 	_help.text = HELP_TEXT
 	_help.position = Vector2(20, 20)
 	_help.add_theme_font_size_override("font_size", 15)
@@ -166,17 +154,23 @@ func _ready() -> void:
 	_help.add_theme_constant_override("shadow_offset_x", 1)
 	_help.add_theme_constant_override("shadow_offset_y", 1)
 	root.add_child(_help)
+	_help_hint = _shadow_label(14)
+	_help_hint.text = "F1  controls"
+	_help_hint.position = Vector2(20, 16)
+	_help_hint.add_theme_color_override("font_color", Color(1, 1, 1, 0.6))
+	root.add_child(_help_hint)
 
 	_debug = Label.new()
 	_debug.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	_debug.offset_left = 20.0
-	_debug.offset_top = -60.0
+	_debug.offset_top = -40.0
 	_debug.add_theme_font_size_override("font_size", 13)
 	_debug.add_theme_color_override("font_color", Color(1, 1, 1, 0.75))
 	_debug.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
 	_debug.add_theme_constant_override("shadow_offset_x", 1)
 	_debug.add_theme_constant_override("shadow_offset_y", 1)
 	root.add_child(_debug)
+	_build_cab_displays()
 
 
 func _shadow_label(size: int) -> Label:
@@ -192,6 +186,7 @@ func _shadow_label(size: int) -> Label:
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("toggle_help"):
 		_help.visible = not _help.visible
+		_help_hint.visible = not _help.visible
 	elif _results.visible and (event.is_action_pressed("job_board") or event.is_action_pressed("ui_accept")
 			or event.is_action_pressed("couple")):
 		_results.visible = false
@@ -212,6 +207,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			jobs.repair_at_yard()
 			_refresh_board()
 			get_viewport().set_input_as_handled()
+		elif event is InputEventKey and event.pressed and (event as InputEventKey).physical_keycode == KEY_8:
+			jobs.refuel_at_yard()
+			_refresh_board()
+			get_viewport().set_input_as_handled()
 
 
 func on_jobs_changed() -> void:
@@ -219,9 +218,33 @@ func on_jobs_changed() -> void:
 		_refresh_board()
 
 
+## Pop-up notification card (fades after 5 s, at most 4 at once).
 func show_message(text: String) -> void:
-	_toast.text = text
-	_toast_until = Time.get_ticks_msec() / 1000.0 + 5.0
+	if text == "":
+		return
+	var card := PanelContainer.new()
+	var st := StyleBoxFlat.new()
+	st.bg_color = Color(0.07, 0.08, 0.1, 0.88)
+	st.border_color = Color(1.0, 0.6, 0.15)
+	st.border_width_left = 4
+	st.set_corner_radius_all(8)
+	st.set_content_margin_all(10)
+	card.add_theme_stylebox_override("panel", st)
+	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var l := Label.new()
+	l.text = text
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.add_theme_font_size_override("font_size", 17)
+	card.add_child(l)
+	_notes.add_child(card)
+	while _notes.get_child_count() > 4:
+		var old := _notes.get_child(0)
+		_notes.remove_child(old)
+		old.queue_free()
+	var tw := card.create_tween()
+	tw.tween_interval(5.0)
+	tw.tween_property(card, "modulate:a", 0.0, 0.6)
+	tw.tween_callback(card.queue_free)
 
 
 func show_prompt(text: String) -> void:
@@ -266,65 +289,115 @@ func _refresh_board() -> void:
 	if jobs.truck and jobs.repair_cost() > 0:
 		t += "\n[color=#ffb347]9[/color]  Repair the truck (%d %% damage) for € %s %s" % [roundi(jobs.truck.damage.total() * 100.0),
 			JobManager._money_str(jobs.repair_cost()), "" if jobs.in_any_yard() else "[color=#aaaaaa](at a company yard)[/color]"]
+	if jobs.truck and jobs.truck.fuel < Truck.FUEL_CAPACITY - 1.0:
+		t += "\n[color=#ffb347]8[/color]  Refuel %d L for € %s %s" % [roundi(Truck.FUEL_CAPACITY - jobs.truck.fuel),
+			JobManager._money_str(jobs.refuel_cost()), "" if jobs.in_any_yard() else "[color=#aaaaaa](at a company yard)[/color]"]
 	_board_text.text = t
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if truck == null:
 		return
-	var dt := truck.drivetrain
-	_speed.text = "%d km/h" % roundi(absf(truck.speed_kmh))
-	_rpm_bar.value = dt.rpm
-	var lim := "limiter %d" % roundi(truck.speed_limit_kmh) if truck.limiter_on else "limiter off"
-	var g := dt.gear_label()
-	if dt.mode == Drivetrain.Mode.AUTOMATED and dt.gear > 0:
-		g = "A" + g
-	elif dt.mode == Drivetrain.Mode.H_SHIFTER and dt.h_layout != "12":
-		g += "  " + ("H" if dt.range_high else "L") + ("" if dt.h_layout == "6_range" else ("+" if dt.splitter_high else "-"))
-	_info.text = "Gear %s   %4d rpm   %s" % [g, roundi(dt.rpm), lim]
-	if not dt.running:
-		_info.text += "\nEngine off (I to start)"
-	elif truck.clutch_input > 0.05 and not dt.uses_auto_clutch():
-		_info.text += "\nClutch %d %%" % roundi(truck.clutch_input * 100.0)
-	if truck.damage.total() > 0.005:
-		_info.text += "\nDamage %d %%" % roundi(truck.damage.total() * 100.0)
+	var in_cab := camera != null and camera.mode == TruckCamera.Mode.CAB
+	for c in _outside:
+		c.visible = not in_cab
+	for v in _cab_viewports:
+		v.render_target_update_mode = SubViewport.UPDATE_ALWAYS if in_cab else SubViewport.UPDATE_DISABLED
 	if jobs:
-		_info.text += "\n€ %s" % JobManager._money_str(jobs.money)
+		_money.text = "€ %s" % JobManager._money_str(jobs.money)
 		_job_status.text = jobs.status_text()
-	_toast.visible = Time.get_ticks_msec() / 1000.0 < _toast_until
+	_limit_t -= delta
+	if _limit_t <= 0.0:
+		_limit_t = 0.5
+		var lim := _road_limit()
+		for d in [_dash, _cab_dash]:
+			if d:
+				d.speed_limit = lim
+		for m in [_minimap, _cab_nav]:
+			if m:
+				m.speed_limit = lim
 	var dbg := "%d fps" % Engine.get_frames_per_second()
 	if map:
 		var rd := map.local_to_grid_precise(truck.global_position)
 		dbg += "   E %.0f N %.0f   tiles %d (+%d loading)" % [rd[0], rd[1], map.loaded_count(), map.pending_count()]
-	dbg += "\nMap data © OpenStreetMap contributors" if map else ""
+	dbg += "   ·   Map data © OpenStreetMap contributors" if map else ""
 	_debug.text = dbg
-	_update_gps()
+
+
+## Speed limit for lorries on the road under the truck (NL: 80 on motorways and outside towns).
+func _road_limit() -> int:
+	if nav == null:
+		return 0
+	var g := nav.graph
+	var tp := nav._truck_graph_pos()
+	var fw := truck.global_basis.z
+	var hit := g.nearest(tp.x, tp.y, tp.z, Vector2(fw.x, -fw.z), 15.0)
+	if hit.is_empty():
+		return 0
+	var e: int = hit.edge
+	var road := int(g.e_speed[e])
+	if road <= 0:
+		return 0
+	return mini(road, 80)
 
 
 func show_arrival(dest_name: String) -> void:
-	_arrived_text = "You have arrived at " + dest_name
-	_arrived_until = Time.get_ticks_msec() / 1000.0 + 6.0
+	show_message("You have arrived at " + dest_name)
 
 
-func _update_gps() -> void:
-	if nav and nav.has_route():
-		_gps.visible = true
-		var m := nav.next_maneuver()
-		if m.is_empty():
-			_gps_dist.text = ""
-			_gps_text.text = "Follow the road"
-		else:
-			_gps_dist.text = _fmt_dist(m.dist)
-			_gps_text.text = m.text
-		var mins := roundi(nav.remaining_s() / 60.0)
-		_gps_info.text = "%s  ·  %s  ·  %d min" % [nav.dest_name, _fmt_dist(nav.remaining_m()), mins]
-	elif Time.get_ticks_msec() / 1000.0 < _arrived_until:
-		_gps.visible = true
-		_gps_dist.text = "Arrived"
-		_gps_text.text = _arrived_text
-		_gps_info.text = "Press N for the next destination"
-	else:
-		_gps.visible = false
+## Instrument cluster and sat nav in the cab: the same 2D drawings rendered into
+## textures on the dashboard (only updated while the cab camera is on).
+func _build_cab_displays() -> void:
+	var interior: Node3D = truck.get_node_or_null("Interior")
+	if interior == null:
+		return
+	var eye := TruckCamera.SEAT
+	_cab_dash = DashGauges.new()
+	_cab_dash.truck = truck
+	_cab_dash.cab_style = true
+	_screen(interior, _cab_dash, Vector2i(640, 240), Vector3(0.55, 2.27, 2.705), Vector2(0.46, 0.17), eye, 1.0)
+	if nav:
+		_cab_nav = Minimap.new()
+		_cab_nav.nav = nav
+		_cab_nav.truck = truck
+		_cab_nav.satnav = true
+		var mount := _screen(interior, _cab_nav, Vector2i(480, 360), Vector3(0.02, 2.30, 2.74), Vector2(0.28, 0.21), eye, 0.45)
+		var m := LowPoly.new()
+		m.box(Vector3(0, 0, -0.02), Vector3(0.31, 0.24, 0.035), Color(0.08, 0.08, 0.09))   # housing
+		m.box(Vector3(0, -0.15, -0.03), Vector3(0.04, 0.1, 0.04), Color(0.08, 0.08, 0.09))  # mount arm
+		mount.add_child(m.instance("SatNavHousing"))
+
+
+## A screen in the cab: content rendered into a texture on a quad at pos, turned towards the
+## driver's eyes by `turn` (0 = facing straight back, 1 = fully towards the eyes).
+## Returns the screen's node (children are in its frame, +Z towards the driver).
+func _screen(parent: Node3D, content: Control, px: Vector2i, pos: Vector3, size_m: Vector2, eye: Vector3, turn: float) -> Node3D:
+	var vp := SubViewport.new()
+	vp.size = px
+	vp.transparent_bg = false
+	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	content.set_anchors_preset(Control.PRESET_FULL_RECT)
+	content.size = Vector2(px)
+	vp.add_child(content)
+	add_child(vp)
+	_cab_viewports.append(vp)
+	var q := QuadMesh.new()
+	q.size = size_m
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_texture = vp.get_texture()
+	q.material = mat
+	var mi := MeshInstance3D.new()
+	mi.mesh = q
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var node := Node3D.new()
+	node.add_child(mi)
+	parent.add_child(node)
+	# the quad's front (+Z) faces back towards the driver, turned towards the eyes by `turn`
+	var to_screen := pos - eye
+	to_screen.x *= turn
+	node.transform = Transform3D(Basis.looking_at(to_screen.normalized(), Vector3.UP), pos)
+	return node
 
 
 static func _fmt_dist(m: float) -> String:

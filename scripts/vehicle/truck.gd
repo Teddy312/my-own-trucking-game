@@ -36,6 +36,15 @@ var damage := TruckDamage.new()
 var read_devices := true
 var clutch_input := 0.0
 var last_impact := 0.0
+const FUEL_CAPACITY := 700.0     # litres
+var fuel := FUEL_CAPACITY
+var fuel_rate := 0.0             # litres per hour right now
+var indicator := 0               # -1 right, 0 off, 1 left, 2 hazard
+var blink_on := false            # current blink phase (lamps, dash, sound later)
+var handbrake_on := false
+var _blink_t := 0.0
+var _ind_peak := 0.0             # how far we steered while indicating (self-cancel)
+var _blinkers: Array = []        # [MeshInstance3D, side] amber lamps
 var limiter_on := true
 var speed_kmh := 0.0
 var throttle_input := 0.0
@@ -97,7 +106,11 @@ func _physics_process(delta: float) -> void:
 
 	# Gearbox commands.
 	if input.engine_toggle:
-		dt.start_engine(input.clutch > 0.6)
+		if fuel <= 0.0 and not dt.running:
+			notice.emit("Out of fuel")
+		else:
+			dt.start_engine(input.clutch > 0.6)
+	_update_indicators(delta)
 	dt.range_high = input.range_high
 	dt.splitter_high = input.splitter_high
 	match dt.mode:
@@ -142,6 +155,16 @@ func _physics_process(delta: float) -> void:
 	if dt.over_rev > 0.0:
 		damage.add_engine_wear(dt.over_rev * 0.02)
 		dt.over_rev = 0.0
+	# Fuel: ~200 g/kWh at the wheels' power, plus idling.
+	if dt.running:
+		var power_kw := maxf(0.0, force * fwd_speed * (-1.0 if dt.reverse else 1.0)) / 1000.0 / Drivetrain.EFFICIENCY
+		fuel_rate = 2.5 * (dt.rpm / Drivetrain.IDLE_RPM) + power_kw * 0.200 / 0.84
+		fuel = maxf(0.0, fuel - fuel_rate * delta / 3600.0)
+		if fuel <= 0.0:
+			dt.running = false
+			notice.emit("Out of fuel")
+	else:
+		fuel_rate = 0.0
 
 	# Brakes are impulses per physics tick in VehicleBody3D.
 	var ticks := float(Engine.physics_ticks_per_second)
@@ -149,6 +172,7 @@ func _physics_process(delta: float) -> void:
 	var brake_per_wheel := MAX_BRAKE_DECEL * stop * mass / (ticks * wheel_count)
 	var coast := ENGINE_BRAKE_DECEL * dt.engine_brake_factor(drive) * mass / (ticks * _rear.size())
 	var handbrake := 0.0
+	handbrake_on = input.handbrake
 	if input.handbrake:
 		handbrake = 6.0 * mass / (ticks * _rear.size())
 
@@ -194,6 +218,39 @@ func _physics_process(delta: float) -> void:
 		w.steering = _steer + pull
 	if _steering_wheel:
 		_steering_wheel.rotation.z = -_steer * 6.0
+
+
+## Indicators: [ / ] toggle left / right, H hazards. A turn signal cancels itself once the
+## wheel has been turned and comes back to centre.
+func _update_indicators(delta: float) -> void:
+	if input.indicator_left:
+		indicator = 0 if indicator == 1 else 1
+		_ind_peak = 0.0
+	if input.indicator_right:
+		indicator = 0 if indicator == -1 else -1
+		_ind_peak = 0.0
+	if input.hazard:
+		indicator = 0 if indicator == 2 else 2
+	if indicator == 1 or indicator == -1:
+		var turned := _steer * float(indicator)
+		_ind_peak = maxf(_ind_peak, turned)
+		if _ind_peak > 0.25 and turned < 0.05:
+			indicator = 0
+	if indicator == 0:
+		_blink_t = 0.0
+		blink_on = false
+	else:
+		_blink_t += delta
+		blink_on = fmod(_blink_t, 0.8) < 0.45
+	for b in _blinkers:
+		var side: float = b[1]
+		(b[0] as Node3D).visible = blink_on and (indicator == 2 or float(indicator) == side)
+
+
+func refuel(litres := -1.0) -> float:
+	var add := FUEL_CAPACITY - fuel if litres < 0.0 else minf(litres, FUEL_CAPACITY - fuel)
+	fuel += add
+	return add
 
 
 ## Collisions: the strongest contact impulse this tick becomes a dent + wear.
@@ -347,6 +404,21 @@ func _build_visual() -> void:
 	add_child(_exterior)
 	LowPoly.apply_material(_exterior)
 	damage.attach(_exterior, self)
+	var lamp := StandardMaterial3D.new()
+	lamp.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	lamp.albedo_color = Color(1.0, 0.65, 0.1)
+	for side in [1.0, -1.0]:
+		for pos in [Vector3(1.13 * side, 0.85, 3.29), Vector3(0.95 * side, 0.875, -3.16), Vector3(1.28 * side, 1.25, 1.1)]:
+			var mi := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = Vector3(0.22, 0.14, 0.06) if absf(pos.z) > 3.0 else Vector3(0.05, 0.1, 0.25)
+			bm.material = lamp
+			mi.mesh = bm
+			mi.position = pos
+			mi.visible = false
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(mi)
+			_blinkers.append([mi, side])
 	_build_interior()
 
 
@@ -361,7 +433,6 @@ func _build_interior() -> void:
 	var m := LowPoly.new()
 	m.box(Vector3(0.0, 1.85, 2.85), Vector3(2.3, 0.6, 0.45), dark)          # dashboard
 	m.box(Vector3(0.55, 2.2, 2.82), Vector3(0.6, 0.18, 0.2), dark)          # instrument hood
-	m.box(Vector3(0.55, 2.12, 2.715), Vector3(0.5, 0.12, 0.01), Color(0.2, 0.5, 0.7))  # gauges
 	for sx in [1.0, -1.0]:
 		m.box(Vector3(1.18 * sx, 2.62, 3.0), Vector3(0.14, 1.0, 0.14), trim)  # A-pillars
 		m.box(Vector3(1.22 * sx, 1.9, 1.9), Vector3(0.06, 0.7, 2.3), body)    # door panels

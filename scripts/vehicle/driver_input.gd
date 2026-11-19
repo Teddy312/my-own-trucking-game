@@ -16,6 +16,9 @@ var slot_changed := false
 var range_high := false
 var splitter_high := false
 var engine_toggle := false
+var indicator_left := false      # edge-triggered
+var indicator_right := false
+var hazard := false
 
 var _prev := {}
 var _kb_slot := 0
@@ -33,6 +36,9 @@ func poll() -> void:
 	shift_up = _edge("shift_up")
 	shift_down = _edge("shift_down")
 	engine_toggle = _edge("engine")
+	indicator_left = _edge("indicator_left")
+	indicator_right = _edge("indicator_right")
+	hazard = _edge("hazard")
 	if _edge("range"):
 		range_high = not range_high
 	if _edge("splitter"):

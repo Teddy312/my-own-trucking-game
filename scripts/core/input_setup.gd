@@ -42,6 +42,11 @@ func _enter_tree() -> void:
 		_keys("gear_slot_%d" % (i + 1), [pad[i]])
 	_keys("gear_slot_r", [KEY_KP_0])
 	_keys("gear_neutral", [KEY_KP_PERIOD])
+	_keys("indicator_left", [KEY_BRACKETLEFT])
+	_button("indicator_left", JOY_BUTTON_DPAD_LEFT)
+	_keys("indicator_right", [KEY_BRACKETRIGHT])
+	_button("indicator_right", JOY_BUTTON_DPAD_RIGHT)
+	_keys("hazard", [KEY_H])
 	_keys("settings", [KEY_F2])
 	_keys("repair", [KEY_F4])
 

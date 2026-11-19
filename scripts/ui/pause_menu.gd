@@ -19,11 +19,7 @@ func _ready() -> void:
 	_panel.custom_minimum_size = Vector2(780, 0)
 	_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
-	var st := StyleBoxFlat.new()
-	st.bg_color = Color(0.06, 0.07, 0.09, 0.95)
-	st.set_corner_radius_all(12)
-	st.set_content_margin_all(22)
-	_panel.add_theme_stylebox_override("panel", st)
+	_panel.theme = UiTheme.get_theme()
 	add_child(_panel)
 	_panel.visible = false
 

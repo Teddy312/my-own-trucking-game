@@ -18,11 +18,7 @@ func _ready() -> void:
 	_panel.offset_right = 560.0
 	_panel.offset_top = -220.0
 	_panel.offset_bottom = 220.0
-	var st := StyleBoxFlat.new()
-	st.bg_color = Color(0.05, 0.06, 0.08, 0.92)
-	st.set_corner_radius_all(10)
-	st.set_content_margin_all(18)
-	_panel.add_theme_stylebox_override("panel", st)
+	_panel.theme = UiTheme.get_theme()
 	_text = RichTextLabel.new()
 	_text.bbcode_enabled = true
 	_text.fit_content = true

@@ -13,7 +13,7 @@ var distance := 15.0
 var orbit_yaw := 0.0
 var orbit_pitch := 0.20
 var look_yaw := 0.0
-var look_pitch := -0.05
+var look_pitch := -0.12
 
 var _heading := 0.0
 var _dragging := false
@@ -55,7 +55,7 @@ func set_mode(m: Mode) -> void:
 	if target:
 		target.set_cab_view(mode == Mode.CAB)
 	look_yaw = 0.0
-	look_pitch = -0.05
+	look_pitch = -0.12
 
 
 func _process(delta: float) -> void:

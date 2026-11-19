@@ -578,6 +578,32 @@ func in_any_yard() -> Yard:
 	return null
 
 
+const FUEL_PRICE := 1.75           # € per litre
+
+
+func refuel_cost() -> int:
+	return int(ceil((Truck.FUEL_CAPACITY - truck.fuel) * FUEL_PRICE)) if truck else 0
+
+
+## Diesel at a company yard (job board, key 8) until there are fuel stations.
+func refuel_at_yard() -> void:
+	if in_any_yard() == null:
+		message.emit("You can refuel at company yards.")
+		return
+	if absf(truck.speed_kmh) > 2.0:
+		message.emit("Stop the truck first.")
+		return
+	var cost := refuel_cost()
+	var litres := truck.refuel()
+	if litres < 1.0:
+		message.emit("The tank is full.")
+		return
+	money -= cost
+	message.emit("Refuelled %d L for € %s." % [roundi(litres), _money_str(cost)])
+	_save()
+	changed.emit()
+
+
 func repair_at_yard() -> void:
 	if in_any_yard() == null:
 		message.emit("Repairs are done at company yards.")

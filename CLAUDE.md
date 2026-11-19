@@ -169,6 +169,19 @@ When the user reports a bug:
   main.tscn is the running scene (not in tests) unless saves.enabled is set; tests/save_test.tscn uses
   user://saves_test. career.json is only read as a legacy starting point.
 
+## UI (2026-11-19)
+- scripts/ui/dash_gauges.gd (DashGauges: speedo + tacho dials, gear, fuel, indicator arrows, warning lamps;
+  hud and cab styles), scripts/ui/minimap.gd (Minimap: heading-up roads from RoadGraph._grid, route ahead,
+  maneuver band, speed-limit sign; satnav style for the cab), scripts/ui/ui_theme.gd (UiTheme.get_theme(),
+  flat dark + orange accent, set on HUD root and all menus). Hud: outside cameras show dash bottom right,
+  minimap bottom left, money top right, notification cards top right (show_message), job status top centre;
+  in the cab (camera.mode CAB) all of that hides and the cab screens (SubViewports on quads in the truck's
+  Interior: cluster in front of the driver, sat nav on the dash; only updated in the cab) take over.
+  Help (F1) is hidden by default. Speed limit = min(road maxspeed, 80) from RoadGraph.nearest every 0.5 s.
+- Truck: fuel (700 L, ~200 g/kWh + idle, empty = engine stops; refuel at yards, job board key 8, € 1.75/L;
+  saved), indicators ([ / ], H hazards, D-pad; self-cancel after a turn; amber lamps blink on the cab),
+  handbrake_on. tests/ui_shot.tscn -- out.png [cab] [down] renders the HUD / cab screens.
+
 ## Conventions
 - VehicleBody3D: +Z forward, +X = left/driver side, origin at ground between axles.
 - Low-poly look: flat-shaded vertex-coloured meshes via `LowPoly` (scripts/core/low_poly.gd), one shared material.

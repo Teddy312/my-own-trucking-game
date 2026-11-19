@@ -25,14 +25,10 @@ func _ready() -> void:
 	layer = 20
 	_root = PanelContainer.new()
 	_root.set_anchors_preset(Control.PRESET_CENTER)
-	_root.custom_minimum_size = Vector2(620, 0)
+	_root.custom_minimum_size = Vector2(900, 0)
 	_root.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_root.grow_vertical = Control.GROW_DIRECTION_BOTH
-	var st := StyleBoxFlat.new()
-	st.bg_color = Color(0.06, 0.07, 0.09, 0.95)
-	st.set_corner_radius_all(12)
-	st.set_content_margin_all(20)
-	_root.add_theme_stylebox_override("panel", st)
+	_root.theme = UiTheme.get_theme()
 	add_child(_root)
 	_root.visible = false
 	_build()
@@ -123,7 +119,8 @@ func _build_wheel() -> void:
 	head.text = "Wheel, pedals and shifter (click Bind, then turn / press it fully)"
 	_wheel_box.add_child(head)
 	var grid := GridContainer.new()
-	grid.columns = 3
+	grid.columns = 6
+	grid.add_theme_constant_override("h_separation", 12)
 	_wheel_box.add_child(grid)
 	for item in [["steer", "Steering (turn LEFT)"], ["throttle", "Throttle pedal"], ["brake", "Brake pedal"], ["clutch", "Clutch pedal"]]:
 		_bind_row(grid, item[0], item[1])
@@ -146,14 +143,16 @@ func _build_wheel() -> void:
 func _bind_row(grid: GridContainer, key: String, label: String) -> void:
 	var l := Label.new()
 	l.text = label
-	l.custom_minimum_size.x = 200
+	l.custom_minimum_size.x = 170
 	grid.add_child(l)
 	var cur := Label.new()
 	cur.text = _describe(key)
-	cur.custom_minimum_size.x = 220
+	cur.add_theme_font_size_override("font_size", 13)
+	cur.custom_minimum_size.x = 150
 	grid.add_child(cur)
 	var b := Button.new()
 	b.text = "Bind"
+	b.add_theme_constant_override("h_separation", 0)
 	b.pressed.connect(func() -> void: _start_listen(key))
 	grid.add_child(b)
 

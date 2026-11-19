@@ -84,7 +84,7 @@ func snapshot(label: String, kind: String) -> Dictionary:
 		var b := t.global_basis
 		d.truck = {"grid": [g[0], g[1], t.global_position.y],
 			"heading": [b.z.x, b.z.z], "gear": t.drivetrain.gear, "engine_on": t.drivetrain.running,
-			"limiter": t.limiter_on, "damage": t.damage.to_dict()}
+			"limiter": t.limiter_on, "damage": t.damage.to_dict(), "fuel": t.fuel}
 		d.where = _where(g[0], g[1])
 	if main.jobs:
 		d.career = main.jobs.career_to_dict()
@@ -214,6 +214,7 @@ func load_save(id: String) -> bool:
 		t.drivetrain.gear = int(tr.get("gear", 1))
 		t.drivetrain.running = bool(tr.get("engine_on", true))
 		t.limiter_on = bool(tr.get("limiter", true))
+		t.fuel = float(tr.get("fuel", Truck.FUEL_CAPACITY))
 		t.damage.from_dict(tr.get("damage", {}))
 		t.damage.update_meshes()
 	if main.jobs:
@@ -241,6 +242,7 @@ func new_game() -> void:
 	t.damage.repair()
 	t.damage.update_meshes()
 	t.drivetrain.running = true
+	t.fuel = Truck.FUEL_CAPACITY
 	if main.map:
 		main.map.load_around_now()
 	if main.nav:
