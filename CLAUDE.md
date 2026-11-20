@@ -17,7 +17,7 @@ At the start of a session and before starting the next work-order item: db_list 
 updatedAt newer than the last check below, and search the project's chats (recent_chats / conversation_search
 "brainstorm") for new decisions. Fold changes into the work order in the project doc
 `claude/architecture-and-setup.md`, tell Jessie what changed, then update the date here.
-Last check: 2026-11-20 06:35 UTC (new since the previous check: e168 low-poly clouds instead of volumetric; e190-e197 "More low-poly detail" column - 3D BAG roof shapes, facade style by age/use, recessed windows, baked AO, street furniture, better lighting; added to "Later" in the doc).
+Last check: 2026-11-20 07:20 UTC (new since the previous check: e198-e205 "Road rulebook (Dutch standards)" column + doc core decision and work-order step 0b; first part built the same day).
 
 ## Bug reports
 The user presses B in-game (not F8: the Godot editor uses F7-F9 to pause/stop the game). Reports land in
