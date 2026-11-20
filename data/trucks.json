@@ -1,0 +1,86 @@
+{
+ "about": "Written by tools/models/build_truck.py: player truck brands (cab_<id>.glb) and axle configurations (chassis_<id>.glb). Rear axle z in the truck frame (front axle z 1.9).",
+ "brands": {
+  "valk": {
+   "name": "Valk",
+   "colour": [
+    0.8,
+    0.13,
+    0.1
+   ],
+   "front": 3.12
+  },
+  "nordtrek": {
+   "name": "Nordtrek",
+   "colour": [
+    0.92,
+    0.92,
+    0.9
+   ],
+   "front": 3.15
+  },
+  "kraus": {
+   "name": "Kraus",
+   "colour": [
+    0.6,
+    0.62,
+    0.65
+   ],
+   "front": 3.1
+  },
+  "lionne": {
+   "name": "Lionne",
+   "colour": [
+    0.12,
+    0.3,
+    0.62
+   ],
+   "front": 3.13
+  }
+ },
+ "axles": {
+  "4x2": {
+   "name": "4x2",
+   "rear": [
+    {
+     "z": -1.9,
+     "dual": true,
+     "drive": true
+    }
+   ],
+   "end": -3.15
+  },
+  "6x2": {
+   "name": "6x2 (tag axle)",
+   "rear": [
+    {
+     "z": -1.9,
+     "dual": true,
+     "drive": true
+    },
+    {
+     "z": -3.25,
+     "dual": false,
+     "drive": false
+    }
+   ],
+   "end": -3.95
+  },
+  "6x4": {
+   "name": "6x4",
+   "rear": [
+    {
+     "z": -1.55,
+     "dual": true,
+     "drive": true
+    },
+    {
+     "z": -2.9,
+     "dual": true,
+     "drive": true
+    }
+   ],
+   "end": -3.65
+  }
+ }
+}

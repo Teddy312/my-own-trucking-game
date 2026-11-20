@@ -291,11 +291,11 @@ func _drive(_delta: float) -> void:
 		j += 1
 	var fw := truck.global_basis.z
 	var hd := Vector2(fw.x, -fw.z).normalized()
-	var rear := pos + hd * Truck.REAR_AXLE_Z
+	var rear := pos + hd * truck.rear_axle_z
 	var to := path[j] - rear
 	var alpha := hd.angle_to(to)                 # counter-clockwise (+) = target to the left
 	var ld := maxf(to.length(), 1.0)
-	var steer := atan(2.0 * Truck.WHEELBASE * sin(alpha) / ld)
+	var steer := atan(2.0 * truck.wheelbase * sin(alpha) / ld)
 	truck.input.steer_direct = true
 	truck.input.steer = clampf(steer / Truck.MAX_LOCK, -1.0, 1.0)
 	# speed: the slowest target in the next stretch

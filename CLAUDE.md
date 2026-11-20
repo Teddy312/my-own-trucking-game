@@ -301,6 +301,15 @@ When the user reports a bug:
   impulses (dv > 1.2 m/s, ignores floor scrapes) -> cab/engine/chassis wear + dents (incremental vertex push on
   the exterior meshes; the cab boxes are subdivided to 0.3 m in tools/models/build_truck.py), less power,
   steering pull; to_dict/from_dict; F4 repairs (test key).
+- Truck models v2 (2026-11-20): tools/models/build_truck.py (needs manifold3d for the hollow cab boolean) writes
+  cab_<brand>.glb (valk / nordtrek / kraus / lionne: own cab shape, grille, lights, roof cap), chassis_<axles>.glb
+  (4x2, 6x2 tag axle, 6x4) and data/trucks.json. glb nodes Paint (white, tinted with Settings "truck_colour" or the
+  brand colour, dentable), Fixed, Glass (transparent material; the cab shell is hollow so the interior shows from
+  outside; cab mode hides the exterior and shows _cab_only, the interior mirrors). Truck.set_config(brand, axles):
+  wheels, mass (+900 kg per extra axle), frame collision to chassis end; rear_axle_z/wheelbase = mean of the driven
+  axles (use these, not the 4x2 constants); other rear axles steer to the turn centre (no scrub). Settings
+  truck_brand / truck_axles / truck_colour (F2 panel) until the career owns them. turning_circle_test and
+  model_shot take axles= / brand= (model_shot also colour=); all three configs pass the EU ring.
 - Settings autoload (scripts/core/settings.gd): data/default_settings.json merged with user://settings.json;
   F2 opens scripts/ui/settings_panel.gd (pauses the game; Bind detects wheel axes/buttons). Wheel mode
   switches the controller's joypad bindings off (InputSetup.set_gamepad_enabled). Godot has no wheel force

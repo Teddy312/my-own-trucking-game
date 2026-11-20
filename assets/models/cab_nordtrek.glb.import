@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://sd5lrbwhjip7"
-path="res://.godot/imported/tractor.glb-6c317a0a04ca970cae780f8e089e396e.scn"
+uid="uid://cr4juqo0nibgj"
+path="res://.godot/imported/cab_nordtrek.glb-7a397ed35e30a308cf218bd88a61a517.scn"
 
 [deps]
 
-source_file="res://assets/models/tractor.glb"
-dest_files=["res://.godot/imported/tractor.glb-6c317a0a04ca970cae780f8e089e396e.scn"]
+source_file="res://assets/models/cab_nordtrek.glb"
+dest_files=["res://.godot/imported/cab_nordtrek.glb-7a397ed35e30a308cf218bd88a61a517.scn"]
 
 [params]
 

@@ -43,6 +43,10 @@ func _ready() -> void:
 	cs.shape = WorldBoundaryShape3D.new()
 	body.add_child(cs)
 	add_child(body)
+	for a in args:
+		for k in ["brand", "axles", "colour"]:
+			if a.begins_with(k + "="):
+				Settings.set_value("truck_" + k, a.substr(k.length() + 1), false)
 	var truck := Truck.new()
 	truck.read_devices = false
 	add_child(truck)
@@ -70,7 +74,7 @@ func _ready() -> void:
 		truck.add_child(tc)
 		tc.position = Vector3(0.55, 2.55, 2.05)
 		tc.rotation = Vector3(0, PI, 0)
-		truck.get_node("Interior").visible = true
+		truck.set_cab_view(true)
 
 
 func _process(_d: float) -> void:

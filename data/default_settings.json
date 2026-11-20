@@ -7,6 +7,9 @@
   "autosave_minutes": 5,
   "traffic_density": 1.0,
   "cab_fov": 72,
+  "truck_brand": "valk",
+  "truck_axles": "4x2",
+  "truck_colour": "",
   "controller": "keyboard",
   "rumble": 0.7,
   "wheel": {

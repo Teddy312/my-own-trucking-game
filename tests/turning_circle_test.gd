@@ -39,6 +39,11 @@ func _ready() -> void:
 		print(_sizes())
 		get_tree().quit(0)
 		return
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("axles="):
+			Settings.set_value("truck_axles", arg.substr(6), false)
+		elif arg.begins_with("brand="):
+			Settings.set_value("truck_brand", arg.substr(6), false)
 	main = load("res://scenes/main.tscn").instantiate()
 	add_child(main)
 	Settings.set_value("gearbox", "automated", false)
@@ -105,8 +110,8 @@ func _yaw() -> float:
 ## Instantaneous centre of the turn: on the rear axle line, R = wheelbase / tan(steer) to the left.
 func _centre() -> Vector3:
 	var st := truck.steer_angle
-	var r := Truck.WHEELBASE / tan(maxf(absf(st), 0.01))
-	return truck.global_transform * Vector3(r * signf(st), 0.0, Truck.REAR_AXLE_Z)
+	var r := truck.wheelbase / tan(maxf(absf(st), 0.01))
+	return truck.global_transform * Vector3(r * signf(st), 0.0, truck.rear_axle_z)
 
 
 func _flat(a: Vector3, b: Vector3) -> float:
@@ -156,11 +161,11 @@ func _physics_process(delta: float) -> void:
 			# outer front corner on the 12.5 m circle. Start from the geometry, then each lap fit
 			# the real circle (tyres slip a little) and correct the steering for the next lap.
 			if ring_r == 0.0:
-				var f := TRUCK_FRONT - Truck.REAR_AXLE_Z
+				var f := TRUCK_FRONT - truck.rear_axle_z
 				ring_r = sqrt(OUTER * OUTER - f * f) - TRUCK_HALF_W
-			inp.steer = clampf(atan(Truck.WHEELBASE / ring_r) / Truck.MAX_LOCK, -1.0, 1.0)
+			inp.steer = clampf(atan(truck.wheelbase / ring_r) / Truck.MAX_LOCK, -1.0, 1.0)
 			if yaw_acc > TAU * 0.75:          # the trailer has wound into the turn
-				lap_axle.append(truck.global_transform * Vector3(0, 0, Truck.REAR_AXLE_Z))
+				lap_axle.append(truck.global_transform * Vector3(0, 0, truck.rear_axle_z))
 				lap_front.append(truck.global_transform * Vector3(-TRUCK_HALF_W, 0, TRUCK_FRONT))
 				var tf := trailer.frame()
 				var inner_pts: Array = []

@@ -10,6 +10,10 @@ const PARKING := [["ask", "Ask on arrival"], ["easy", "Easy (yellow box)"], ["ha
 const AUTOSAVE := [[5, "Every 5 minutes"], [10, "Every 10 minutes"], [0, "Off (still saves after deliveries)"]]
 const TRAFFIC := [[0.0, "Off"], [0.5, "Quiet"], [1.0, "Normal"], [1.5, "Busy"]]
 const CAB_FOV := [[66.0, "Narrow"], [72.0, "Normal"], [80.0, "Wide"]]
+const BRANDS := [["valk", "Valk"], ["nordtrek", "Nordtrek"], ["kraus", "Kraus"], ["lionne", "Lionne"]]
+const AXLES := [["4x2", "4x2"], ["6x2", "6x2 (tag axle)"], ["6x4", "6x4 (two driven axles)"]]
+const COLOURS := [["", "Brand colour"], ["red", "Red"], ["white", "White"], ["blue", "Blue"], ["silver", "Silver"],
+		["black", "Black"], ["green", "Green"], ["orange", "Orange"], ["yellow", "Yellow"]]
 const CONTROLLERS := [["keyboard", "Keyboard"], ["controller", "Controller"], ["wheel", "Steering wheel"]]
 
 var _root: PanelContainer
@@ -54,6 +58,9 @@ func _build() -> void:
 	_option("Autosave", "autosave_minutes", AUTOSAVE)
 	_option("Traffic", "traffic_density", TRAFFIC)
 	_option("Cab view", "cab_fov", CAB_FOV)
+	_option("Truck", "truck_brand", BRANDS)
+	_option("Axles", "truck_axles", AXLES)
+	_option("Truck colour", "truck_colour", COLOURS)
 	var ac := CheckBox.new()
 	ac.text = "Automatic clutch for the H-shifter"
 	ac.button_pressed = Settings.get_value("auto_clutch", false)
