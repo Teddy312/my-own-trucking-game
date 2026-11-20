@@ -115,7 +115,7 @@ class DriveSpace:
                 else:
                     tj = cj[-2] - cj[-1]
                 tj = tj / max(float(np.hypot(*tj)), 1e-9)
-                if float(t @ tj) < -0.866:          # carries on within 30 degrees
+                if float(t @ tj) > 0.866:           # carries on within 30 degrees
                     out.add(j)
         self._rel[i] = out
         return out
