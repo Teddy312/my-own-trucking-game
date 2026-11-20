@@ -310,6 +310,29 @@ When the user reports a bug:
   hm post, turbine (tapered tower, nacelle, twisted blades). MapStreamer._trees = one MultiMesh per species
   (picked from the position, TREE_WEIGHTS) with per-tree colour variation; _props = MultiMesh per prop kind.
   Preview without a map: tests/env_shot.tscn -- out.png [street|south|trees|top|far].
+- Infrastructure kit (2026-11-20, not yet used by the generator): tools/models/build_infra.py writes
+  assets/models/infra/*.glb + data/infra_kit.json (don't hand-edit either). Parts: piers pier_hammerhead (motorway
+  viaducts), pier_bent (two columns), pier_wall (river blade), pier_slender (cycle bridges); abutment (spill-through
+  landhoofd: Seat/Bearing/WingL/WingR/Slope/ConeL/ConeR/Toe, 1:1.5 stone front slope + quarter cones into 1:2 grass
+  side slopes); embankment_slope (Slope/Toe/Verge); tunnel_portal (Frame/SignBand/Liner: immersed-tube portal, first
+  20 m light panels, jet fans); guardrail (4 m Beam/Post + TerminalIn/TerminalOut lowered ends); concrete_barrier
+  (4 m step barrier); gantry (LegL/LegR/Truss/Matrix/Panel) + gantry_cantilever (Leg/Arm/...); repeat pieces
+  railing_post, cycle_railing_bay, lamp_bracket, drain_spout, guardrail_post. 24-2200 tris each.
+  json: "frames" (point parts: +Z along the road/bridge axis, +X across; edge pieces + profiles: X = out away from
+  the traffic, Y up, Z = X x Y = Basis(out, UP, out.cross(UP)), so one model serves both road sides), "parts"
+  {name: file, kind, tris, nodes {node: tris, bounds, stretch, unit, place}, dims, assembly (per node position/scale
+  as numbers or expressions in the part's variables H, W, S, D, L ...), attach, use (road classes, spans, heights)},
+  "profiles" {name: reference line, parts [{colour, closed, points [[x, y]] ccw, normals per edge}], repeat [{part,
+  at [x, y], spacing}], use}: viaduct_edge, cycle_bridge_edge, step_barrier_median/_edge, w_beam, trough_wall_cap.
+  All glb nodes have identity transforms; stretchable nodes are modelled at unit length (Shaft 1 m high, Seat 1 m
+  wide, Truss 20 m span, ...). Pier: H = ground to deck underside; Shaft scale y = H - dims.deck_seat_above_cap_origin,
+  Cap at that height. Intended generator use: replace _pillar boxes with pier instances (MultiMesh per node kind,
+  Shaft per-instance y scale), sweep viaduct_edge instead of the parapet quads on deep spans, abutment + cones where a
+  span meets a ramp/embankment, embankment_slope instead of walls on low ramps, w_beam/guardrail in
+  _build_guardrails, tunnel_portal instead of the portal quad (+ trough_wall_cap on sunken ramps), gantries before
+  exits (junctions.ramps). Preview: tests/infra_shot.tscn -- /tmp/infra [overview under abutment tunnel trough kit kit_small kit_big gantry]
+  (one run renders every view; it assembles everything from the json, so it is also the reference code: pier(),
+  abutment(), linear(), sweep(), repeat()).
 - Known limits: open North Sea missing (extractor skips natural=coastline), rail bridges are not raised
   (rails follow the AHN ground). AHN only covers the Rotterdam blocks above.
 
