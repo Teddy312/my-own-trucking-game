@@ -33,6 +33,7 @@ static func build(blob: PackedByteArray) -> Dictionary:
 			7: out.structures = _lit(p)
 			8: out.road_collision = p.slice(4).to_vector3_array()
 			9: bstyle = p
+			11: out.kit = _kit(p)
 			10:
 				out.props = p.slice(4).to_float32_array()
 				var np_ := p.decode_u32(0)
@@ -114,6 +115,19 @@ static func _walls(p: PackedByteArray) -> Array:
 		var b1 := Vector3(c.x, w[i + 6], c.y)
 		b.quad(t0, t1, b1, b0, n, QUAY_COLOR if w[i + 7] < 0.5 else BANK_COLOR)
 	return b.arrays()
+
+
+## Infra kit part instances: {"names": PackedStringArray, "data": f32 (name, x, z, y, yaw, sx, sy, sz) x n}.
+static func _kit(p: PackedByteArray) -> Dictionary:
+	var nn := p.decode_u32(0)
+	var o := 4
+	var names := PackedStringArray()
+	for k in nn:
+		var ln := p[o]
+		names.append(p.slice(o + 1, o + 1 + ln).get_string_from_utf8())
+		o += 1 + ln
+	var n := p.decode_u32(o)
+	return {"names": names, "data": p.slice(o + 4, o + 4 + n * 32).to_float32_array()}
 
 
 ## Non-indexed, flat-shaded triangle buffer.

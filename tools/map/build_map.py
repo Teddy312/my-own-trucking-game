@@ -38,6 +38,8 @@ Tile blob layout (little endian), see scripts/map/tile_builder.gd:
                (rad, in the x/z plane; the roof sits on that rectangle). kind: B_* below; roof: R_*
    10 PROPS    u32 n, f32[n*6] (x, z, y, yaw, kind, value)   kind: P_LAMP, P_HM (hectometre post,
                value = hectometre number from NWB, 0 = unknown)
+   11 KIT      u32 nnames, nnames x (u8 len, utf8 "part/Node"), u32 n, f32[n*8] (name index, x, z, y, yaw,
+               sx, sy, sz): infra kit part nodes (tools/map/infra.py, data/infra_kit.json)
 """
 import argparse
 import gzip
@@ -67,6 +69,7 @@ import patches  # noqa: E402
 import rules  # noqa: E402
 import junctions  # noqa: E402
 import swept  # noqa: E402
+import infra  # noqa: E402
 _tr = Transformer.from_crs(4326, GRID_CRS, always_xy=True)
 
 # ---------------------------------------------------------------- palette (sRGB)
@@ -214,6 +217,7 @@ C_POST = rgb("#6c7276")
 MEDIAN_GAP = 1.2           # m: minimum between opposite carriageways' paved edges (barrier room)
 TUNNEL_CLEARANCE = 5.6     # road surface to tunnel roof
 PILLAR_SPACING = 35.0
+SLOW_CLS = ("cycleway", "footway", "path", "steps", "pedestrian", "bridleway", "track")
 WATER_NAP = 0.3            # river/harbour water level (m NAP)
 BIG_WATER = 200_000.0      # m²: larger water areas are at WATER_NAP
 GRADE = {"motorway": 0.04, "trunk": 0.04, "motorway_link": 0.05, "trunk_link": 0.05,
@@ -919,6 +923,7 @@ class Builder:
               f"{sum(1 for f in self.ramps if f[3] == 'exit')} exits, "
               f"{sum(1 for r in R.roads if r.get('aux'))} main pieces with an added lane", flush=True)
         self.elev_by_tile = defaultdict(lambda: {"flat": [], "lit": [], "coll": []})
+        self.kit_by_tile = defaultdict(list)      # infra kit part instances (tile section 11)
         self.cut_by_tile = defaultdict(list)     # ground cut away under ramps/troughs
         self.low_by_tile = defaultdict(list)     # (road, quad): near-grade parts of ramps, draped
         self._build_elevated()
@@ -2457,6 +2462,7 @@ class Builder:
             is_bridge = r["H"] > 0
             dist = 0.0
             next_pillar = PILLAR_SPACING * 0.5
+            rail_d = {1: 0.0, -1: 0.0}
             width = float(np.hypot(*(left[len(left) // 2] - right[len(right) // 2])))
             prev_deep = None
             for k in range(len(left) - 1):
@@ -2499,19 +2505,32 @@ class Builder:
                     bot = min(gl[k], gr[k]) - 0.3
                     face = u if deep else -u           # faces the open span
                     ab = np.array([[*L0, zt], [*R0, zt], [*R0, bot], [*L0, bot]])
-                    bin_["lit"].append((ab, (face[0], 0.0, face[1]), C_CONCRETE))
                     bin_["coll"].extend([ab[[0, 1, 2]], ab[[0, 2, 3]]])
+                    # kit abutment (spill-through slope + cones) unless the slope would land on
+                    # another road or the drop is small; else seat + wings in front of the old wall
+                    W = width + 1.6
+                    Hab = zt - (bot + 0.3)
+                    joint = np.array([*cm0, zt])
+                    full = Hab >= 3.0 and not self._blocks_road(i, infra.abutment_footprint(joint, face, W, Hab), zt)
+                    if Hab >= 1.0:
+                        infra.abutment(self.kit_by_tile[tile_of(*cm0)], joint, face, W, Hab, full)
+                    if not full:
+                        bin_["lit"].append((ab, (face[0], 0.0, face[1]), C_CONCRETE))
                 prev_deep = deep
                 if deep:
                     b0, b1 = z0 - DECK_THICKNESS, z1 - DECK_THICKNESS
                     t0_, t1_ = z0 + PARAPET, z1 + PARAPET
+                    prof = "cycle_bridge_edge" if r["cls"] in SLOW_CLS else "viaduct_edge"
                     for side, P0, P1, out in ((1, L0, L1, nl), (-1, R0, R1, -nl)):
-                        outer = np.array([[*P0, t0_], [*P1, t1_], [*P1, b1], [*P0, b0]])
                         inner = np.array([[*P0, z0], [*P1, z1], [*P1, t1_], [*P0, t0_]])
+                        EP = np.array([P0, P1])
+                        EZ = np.array([z0 + yoff, z1 + yoff])
+                        EO = np.array([out, out])
+                        inst = []
+                        rail_d[side] = infra.repeats(inst, prof, EP, EZ, EO, rail_d[side])
                         self._cands.append((i, (P0 + P1) / 2, min(b0, b1), max(t0_, t1_), bin_,
-                                            [(outer, (out[0], 0.0, out[1]), C_PARAPET),
-                                             (inner, (-out[0], 0.0, -out[1]), C_PARAPET)],
-                                            [inner[[0, 1, 2]], inner[[0, 2, 3]]]))
+                                            infra.sweep(prof, EP, EZ, EO),
+                                            [inner[[0, 1, 2]], inner[[0, 2, 3]]], inst))
                     under = np.array([[*L0, b0], [*L1, b1], [*R1, b1], [*R0, b0]])
                     bin_["lit"].append((under, (0.0, -1.0, 0.0), C_CONCRETE_DARK))
                     if next_pillar < dist:      # first open span after a solid stretch
@@ -2520,10 +2539,11 @@ class Builder:
                         t = (next_pillar - dist) / seglen
                         pc = cm0 + d * t
                         ztop = z0 + (z1 - z0) * t - DECK_THICKNESS
-                        base = min(float(T.raster(pc[0:1], pc[1:2])[0]), WATER_NAP) - 3.0
+                        ground = float(T.raster(pc[0:1], pc[1:2])[0])
+                        base = min(ground, WATER_NAP) - 3.0
                         offs = [0.0] if width < 14 else [-width * 0.3, width * 0.3]
                         for o in offs:
-                            self._pillar(i, bin_, pc + nl * o, u, nl, ztop, base)
+                            self._pillar(i, bin_, pc + nl * o, u, nl, ztop, base, ground, width / len(offs))
                         next_pillar += PILLAR_SPACING
                 elif is_tunnel:
                     for P0, P1, inward, ga in ((L0, L1, -nl, gl), (R0, R1, nl, gr)):
@@ -2568,8 +2588,15 @@ class Builder:
                     dvec = dvec / max(np.hypot(*dvec), 1e-6)
                     roof = min(z[k] + TUNNEL_CLEARANCE, gc[k] - 0.1)
                     top = max(gl[k], gr[k]) + 0.4
-                    portal = np.array([[*left[k], roof], [*right[k], roof], [*right[k], top], [*left[k], top]])
-                    self.elev_by_tile[tile_of(*left[k])]["lit"].append((portal, (dvec[0], 0.0, dvec[1]), C_CONCRETE))
+                    lo = roof
+                    if top - z[k] > 5.0:
+                        # kit portal (frame, name band, light liner); the old face only above it
+                        mid = (left[k] + right[k]) / 2
+                        ktop = infra.portal(self.kit_by_tile[tile_of(*mid)], np.array([*mid, z[k] + yoff]), dvec, width)
+                        lo = max(roof, z[k] + ktop)
+                    if top > lo + 0.05:
+                        portal = np.array([[*left[k], lo], [*right[k], lo], [*right[k], top], [*left[k], top]])
+                        self.elev_by_tile[tile_of(*left[k])]["lit"].append((portal, (dvec[0], 0.0, dvec[1]), C_CONCRETE))
         # phase 2: leave out walls/pillars that would stand inside another road at that height
         # (stacked interchanges, merges on viaducts, roads passing under low ramps)
         # probe each wall at its middle and both ends (walls poking half into a junction)
@@ -2597,11 +2624,14 @@ class Builder:
                 oh = float(np.interp(self.road_lines[j].project(shapely.Point(mid)), o["s"], o["h"]))
                 if zlo - 4.2 < oh < zhi - 0.1:        # a 4 m tall truck on that road would hit it
                     blocked.add(p_idx)
-        for k, (i, mid, zlo, zhi, bin_, lit, coll) in enumerate(self._cands):
+        for k, cand in enumerate(self._cands):
             if k in blocked:
                 continue
+            i, mid, zlo, zhi, bin_, lit, coll = cand[:7]
             bin_["lit"].extend(lit)
             bin_["coll"].extend(coll)
+            for inst in (cand[7] if len(cand) > 7 else ()):
+                self.kit_by_tile[tile_of(inst[1], inst[2])].append(inst)
         print(f"  structures: {segs:,} elevated/sunken road segments, {len(blocked):,} of "
               f"{len(self._cands):,} walls/pillars left out where roads cross", flush=True)
         self._cands = []
@@ -2694,22 +2724,15 @@ class Builder:
                         continue
                     za, zb = float(z[k]), float(z[k + 1])
                     nn = (nrm[k] + nrm[k + 1]) / 2
-                    bin_ = self.elev_by_tile[tile_of(*((A + B) / 2))]
-                    beam = np.array([[*A, za + 0.85], [*B, zb + 0.85], [*B, zb + 0.5], [*A, za + 0.5]])
-                    bin_["lit"].append((beam, (nn[0], 0.0, nn[1]), C_RAIL))
-                    bin_["lit"].append((beam[[1, 0, 3, 2]], (-nn[0], 0.0, -nn[1]), C_RAIL))
+                    nn = nn / max(np.hypot(*nn), 1e-9)
+                    tile = tile_of(*((A + B) / 2))
+                    bin_ = self.elev_by_tile[tile]
+                    # kit W-beam (swept profile, traffic face at pos) + posts every 4 m
+                    EP, EZ, EO = np.array([A, B]), np.array([za, zb]), np.array([nn, nn])
+                    bin_["lit"].extend(infra.sweep("w_beam", EP, EZ, EO))
+                    post_d = infra.repeats(self.kit_by_tile[tile], "w_beam", EP, EZ, EO, post_d)
                     wall = np.array([[*A, za - 0.2], [*B, zb - 0.2], [*B, zb + 0.85], [*A, za + 0.85]])
                     bin_["coll"].extend([wall[[0, 1, 2]], wall[[0, 2, 3]]])
-                    # posts every ~4 m
-                    post_d += seg
-                    if post_d >= 4.0:
-                        post_d = 0.0
-                        u = (B - A) / seg
-                        p0, p1 = B - u * 0.07, B + u * 0.07
-                        q = p0 + nn * 0.12
-                        q1 = p1 + nn * 0.12
-                        post = np.array([[*q, zb + 0.75], [*q1, zb + 0.75], [*q1, zb - 0.1], [*q, zb - 0.1]])
-                        bin_["lit"].append((post, (-nn[0], 0.0, -nn[1]), C_POST))
                     rails += 1
         print(f"  guardrails: {rails:,} segments", flush=True)
 
@@ -2724,17 +2747,40 @@ class Builder:
         out[use] = d[use]
         return out
 
-    def _pillar(self, i, bin_, pc, u, nl, ztop, base):
+    def _pillar(self, i, bin_, pc, u, nl, ztop, base, ground=None, width=8.0):
+        """Pier under a deep span: collision box (0.7 m half size) + a kit pier picked by road class,
+        deck width and water (infra.pier_kind); the old concrete box only where no kit pier fits."""
         hw = 0.7
         corners = [pc + u * hw + nl * hw, pc - u * hw + nl * hw, pc - u * hw - nl * hw, pc + u * hw - nl * hw]
-        lit, coll = [], []
+        lit, coll, inst = [], [], []
+        r = self.R.roads[i]
+        if ground is not None:
+            in_water = len(self.water_tree.query(shapely.Point(pc), predicate="within")) > 0
+            foot = max(ground, WATER_NAP - 0.4) if in_water else ground
+            kind = infra.pier_kind(r["cls"], width, in_water, r["cls"] in SLOW_CLS)
+            infra.pier(inst, kind, pc, foot, ztop, u, width)
         for a_, b_ in zip(corners, corners[1:] + corners[:1]):
             mid = (a_ + b_) / 2 - pc
             nrm = mid / max(np.hypot(*mid), 1e-6)
             q = np.array([[*a_, ztop], [*b_, ztop], [*b_, base], [*a_, base]])
-            lit.append((q, (nrm[0], 0.0, nrm[1]), C_CONCRETE))
+            if not inst:
+                lit.append((q, (nrm[0], 0.0, nrm[1]), C_CONCRETE))
             coll.extend([q[[0, 1, 2]], q[[0, 2, 3]]])
-        self._cands.append((i, pc, base, ztop, bin_, lit, coll))
+        self._cands.append((i, pc, base, ztop, bin_, lit, coll, inst))
+
+    def _blocks_road(self, i, corners, z):
+        """True when the ground area `corners` overlaps another road below height z (not i itself or
+        its straight-on continuations)."""
+        poly = Polygon(corners)
+        r = self.R.roads[i]
+        for j in self.road_tree.query(poly, predicate="intersects"):
+            if j == i or j == r["pred"] or j == r["succ"]:
+                continue
+            o = self.R.roads[j]
+            oh = float(np.interp(self.road_lines[j].project(poly.centroid), o["s"], o["h"]))
+            if oh < z - 1.0:
+                return True
+        return False
 
     # ---- markings ----------------------------------------------------------------
     def _crosses_at(self, i, j, pt):
@@ -2895,6 +2941,7 @@ class Builder:
         J.bld_by_tile = {key: self.bld_by_tile.get(key, [])}
         J.turb_by_tile = {key: self.turb_by_tile.get(key, [])}
         J.props_by_tile = {key: getattr(self, "props_by_tile", {}).get(key, [])}
+        J.kit_by_tile = {key: getattr(self, "kit_by_tile", {}).get(key, [])}
         J.marks_by_tile = {key: self.marks_by_tile.get(key, [])}
         J.cut_by_tile = {key: self.cut_by_tile.get(key, [])}
         J.low_by_tile = {key: [(remap[i], q) for i, q in low]}
@@ -3287,6 +3334,16 @@ class Builder:
             sections.append((9, struct.pack("<I", len(tops)) + bytes(bstyle)))
         if props:
             sections.append((10, struct.pack("<I", len(props) // 6) + np.asarray(props, np.float32).tobytes()))
+        kit_inst = getattr(self, "kit_by_tile", {}).get((tx, ty), [])
+        if kit_inst:
+            names = sorted({k[0] for k in kit_inst})
+            nidx = {nm: j for j, nm in enumerate(names)}
+            head = struct.pack("<I", len(names)) + b"".join(
+                struct.pack("<B", len(nm.encode())) + nm.encode() for nm in names)
+            vals = []
+            for nm, e, n, y, yaw, sx, sy, sz in kit_inst:
+                vals.extend((nidx[nm], e - e0, -(n - n0), y, yaw, sx, sy, sz))
+            sections.append((11, head + struct.pack("<I", len(kit_inst)) + np.asarray(vals, np.float32).tobytes()))
         if trees:
             sections.append((5, struct.pack("<I", len(trees) // 4) + np.asarray(trees, np.float32).tobytes()))
         if turbines:

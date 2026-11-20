@@ -329,7 +329,7 @@ When the user reports a bug:
   + rule tests), r["official_rails"] = [(f0, f1, side)] -> _build_guardrails adds them (RANK roads). R.hectopunten =
   [(e, n, hm, side, road)] -> real hm posts with their number (props value). Props section 10 now has 6 floats
   (x, z, y, yaw, kind, value); TileBuilder sets props_stride (5 for older test packs).
-- Infrastructure kit (2026-11-20, not yet used by the generator): tools/models/build_infra.py writes
+- Infrastructure kit (2026-11-20): tools/models/build_infra.py writes
   assets/models/infra/*.glb + data/infra_kit.json (don't hand-edit either). Parts: piers pier_hammerhead (motorway
   viaducts), pier_bent (two columns), pier_wall (river blade), pier_slender (cycle bridges); abutment (spill-through
   landhoofd: Seat/Bearing/WingL/WingR/Slope/ConeL/ConeR/Toe, 1:1.5 stone front slope + quarter cones into 1:2 grass
@@ -352,6 +352,18 @@ When the user reports a bug:
   exits (junctions.ramps). Preview: tests/infra_shot.tscn -- /tmp/infra [overview under abutment tunnel trough kit kit_small kit_big gantry]
   (one run renders every view; it assembles everything from the json, so it is also the reference code: pier(),
   abutment(), linear(), sweep(), repeat()).
+- Kit in the generator (2026-11-20, tools/map/infra.py, tile section 11 KIT = name table + instances (name, x, z, y,
+  yaw, sx, sy, sz); game: KitMeshes.mesh("part/Node") from the kit json -> glb node, MapStreamer._kit_instances = one
+  MultiMesh per node, small repeat pieces drawn to 450 m). _pillar: kit pier by infra.pier_kind (slender on SLOW_CLS,
+  wall pier when the point is in water, hammerhead on motorway/trunk/primary >= 7 m, else bent; footing on the ground
+  or water level - 0.4; old box only if no pier fits, collision box always). Deep spans: edge = swept viaduct_edge
+  (cycle_bridge_edge on SLOW_CLS) + railing posts / drain spouts (infra.repeats, distance carried per side) instead of
+  parapet quads; collision keeps the inner parapet quad. Open span meeting a solid ramp: kit abutment (W = width + 1.6,
+  H = road - ground); full (slope + cones + toe) when H >= 3 and its footprint (infra.abutment_footprint) doesn't touch
+  another lower road (Builder._blocks_road), else seat + wings in front of the old wall. Tunnel ends: kit portal when
+  the ground is > 5 m above the road (x scaled to the width), old portal face only above the kit's top. Guardrails:
+  swept w_beam + guardrail posts every 4 m (collision wall unchanged). Not yet: embankment_slope on low ramps,
+  trough_wall_cap, gantries, step barriers in medians.
 - Known limits: open North Sea missing (extractor skips natural=coastline), rail bridges are not raised
   (rails follow the AHN ground). AHN only covers the Rotterdam blocks above.
 

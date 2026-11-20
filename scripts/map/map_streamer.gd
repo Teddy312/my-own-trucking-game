@@ -234,6 +234,9 @@ func _make_tile_node(t: Vector2i, data: Dictionary) -> Node3D:
 			wi.visibility_range_end_margin = 60.0
 			wi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 			node.add_child(wi)
+	if data.has("kit"):
+		for mmi in _kit_instances(data.kit):
+			node.add_child(mmi)
 	if data.has("props") and data.props.size() > 0:
 		for mmi in _props(data.props, data.get("props_stride", 6)):
 			node.add_child(mmi)
@@ -371,6 +374,41 @@ func _trees(tr: PackedFloat32Array) -> Array:
 		mmi.name = "Trees_" + Props.TREES[kind]
 		mmi.multimesh = mm
 		mmi.visibility_range_end = 1600.0
+		out.append(mmi)
+	return out
+
+
+## Infra kit parts (tile section 11): one MultiMesh per part node, per-instance yaw + scale.
+func _kit_instances(k: Dictionary) -> Array:
+	var names: PackedStringArray = k.names
+	var d: PackedFloat32Array = k.data
+	var by := {}
+	for i in range(0, d.size(), 8):
+		var ni := int(d[i])
+		if not by.has(ni):
+			by[ni] = []
+		by[ni].append(i)
+	var out := []
+	for ni in by:
+		var m := KitMeshes.mesh(names[ni])
+		if m == null:
+			continue
+		var ids: Array = by[ni]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = m
+		mm.instance_count = ids.size()
+		for j in ids.size():
+			var i: int = ids[j]
+			var b := Basis(Vector3.UP, d[i + 4]) * Basis.from_scale(Vector3(d[i + 5], d[i + 6], d[i + 7]))
+			mm.set_instance_transform(j, Transform3D(b, Vector3(d[i + 1], d[i + 3], d[i + 2])))
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "Kit_" + names[ni].replace("/", "_")
+		mmi.multimesh = mm
+		mmi.material_override = LowPoly.material()
+		var small := names[ni].begins_with("railing_post") or names[ni].begins_with("guardrail_post") \
+				or names[ni].begins_with("drain_spout") or names[ni].ends_with("/Bearing")
+		mmi.visibility_range_end = 450.0 if small else 2000.0
 		out.append(mmi)
 	return out
 
