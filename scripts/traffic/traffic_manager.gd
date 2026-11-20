@@ -295,6 +295,8 @@ func _add(ref: int, s: float, lane: int) -> void:
 	v.speed = _limit(ref, k) * 0.8
 	_place(v)                             # sets its transform before it enters the world
 	add_child(v)
+	if v.trailer != null:
+		add_child(v.trailer)
 	vehicles.append(v)
 	var vp: Vector3 = sample(ref, s)[0]       # visible to _free() for the rest of this tick
 	var cell := Vector2i(floori(vp.x / GRID), floori(vp.y / GRID))
@@ -400,6 +402,10 @@ func _move_all(delta: float) -> void:
 
 func _remove(v: TrafficVehicle) -> void:
 	vehicles.erase(v)
+	if v.trailer != null:
+		if v.trailer.get_parent():
+			v.trailer.get_parent().remove_child(v.trailer)
+		v.trailer.queue_free()
 	if v.get_parent():
 		v.get_parent().remove_child(v)   # out of the physics space right away
 	v.queue_free()
@@ -521,6 +527,8 @@ func _advance(v: TrafficVehicle, delta: float) -> bool:
 		v.guard -= 1
 		if v.guard == 0:
 			v.cs.disabled = false
+			if v.trailer_cs != null:
+				v.trailer_cs.disabled = false
 	v.speed = maxf(0.0, v.speed + v.acc * delta)
 	if v.speed <= 0.0 and v.acc < 0.0:
 		v.acc = 0.0
@@ -610,8 +618,65 @@ func _must_yield(v: TrafficVehicle) -> bool:
 	return false
 
 
+## Lane position and direction d metres along v's route from its edge start (continues onto the
+## planned path past the end of the current edge): [Vector3 graph pos (x, y, h), Vector2 dir].
+func _sample_route(v: TrafficVehicle, d: float) -> Array:
+	var ref := v.ref
+	var i := 0
+	while d > _geom(ref).len and i < v.path.size():
+		d -= _geom(ref).len
+		ref = v.path[i]
+		i += 1
+	var smp: Array = sample(ref, d)
+	var dir: Vector2 = smp[1]
+	var p: Vector3 = smp[0]
+	var q := Vector2(p.x, p.y) + Vector2(dir.y, -dir.x) * v.offset
+	return [Vector3(q.x, q.y, p.z), dir]
+
+
+func _grid_xf(q: Vector2, h: float, dir: Vector2, dh: float) -> Transform3D:
+	var pos := streamer.grid_to_local(q.x + graph.base_e, q.y + graph.base_n, h + 0.02)
+	var fwd := Vector3(dir.x, dh, -dir.y).normalized()
+	return Transform3D(Basis.looking_at(-fwd, Vector3.UP), pos)
+
+
+## Articulated semi: the body is the tractor (ahead of the rig centre), the trailer's axle follows
+## the kingpin at a fixed distance, so in a turn it cuts inside like a real trailer.
+func _place_semi(v: TrafficVehicle) -> void:
+	var a: Array = _sample_route(v, v.s + TrafficVehicle.TRACTOR_AHEAD)
+	var b: Array = _sample_route(v, v.s + TrafficVehicle.TRACTOR_AHEAD - 3.0)
+	var tp: Vector3 = a[0]
+	var dir := (Vector2(tp.x, tp.y) - Vector2((b[0] as Vector3).x, (b[0] as Vector3).y)).normalized()
+	if dir == Vector2.ZERO:
+		dir = a[1]
+	var kp := Vector2(tp.x, tp.y) - dir * TrafficVehicle.KINGPIN_BEHIND
+	if v.trl_axle == Vector2.INF or v.trl_axle.distance_to(kp) > TrafficVehicle.KINGPIN_AXLE + 5.0:
+		v.trl_axle = kp - dir * TrafficVehicle.KINGPIN_AXLE          # spawn / jump: lined up
+	var ut := (kp - v.trl_axle).normalized()
+	if ut == Vector2.ZERO:
+		ut = dir
+	v.trl_axle = kp - ut * TrafficVehicle.KINGPIN_AXLE
+	var tc := kp + ut * (TrafficVehicle.TRAILER_FRONT - TrafficVehicle.TRAILER_LEN * 0.5)
+	var hr: Vector3 = sample(v.ref, maxf(0.0, v.s - 3.0))[0]
+	var xt := _grid_xf(Vector2(tp.x, tp.y), tp.z, dir, ((b[0] as Vector3).z - tp.z) / -3.0)
+	var xr := _grid_xf(tc, lerpf(tp.z, hr.z, 0.7), ut, 0.0)
+	if not v.is_inside_tree():
+		v.transform = xt
+		v.trailer.transform = xr
+		return
+	if v.global_position.distance_to(xt.origin) > 5.0:
+		v.cs.disabled = true
+		v.trailer_cs.disabled = true
+		v.guard = 2
+	v.global_transform = xt
+	v.trailer.global_transform = xr
+
+
 ## Put the body at its lane position (graph coords -> current floating origin).
 func _place(v: TrafficVehicle) -> void:
+	if v.trailer != null:
+		_place_semi(v)
+		return
 	var smp: Array = sample(v.ref, v.s)
 	var p: Vector3 = smp[0]
 	var dir: Vector2 = smp[1]

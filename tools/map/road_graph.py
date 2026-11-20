@@ -7,6 +7,7 @@ Written next to the tile pack as <name>.roads (little endian), read by scripts/n
   edges  as columns of n_edges each: u32 a, u32 b, u32 first_point, u32 n_points, u32 name,
          f32 length, u8 flags, u8 cls (index in DRIVABLE), u8 lanes, u8 speed_kmh
          flags: 1 = one-way (only a -> b), 2 = roundabout, 4 = bridge, 8 = tunnel
+         version 2 adds after speed: u8 width_dm (paved width incl. shoulders), u8 lane_width_dm
   points f32[n_points*3]  (x, y, h) shape of each edge from a to b (both ends included)
   names  utf-8 JSON array of road names ("A15", "Europaweg", ...); name 0 = ""
 """
@@ -18,6 +19,8 @@ from collections import defaultdict
 import numpy as np
 import shapely
 from shapely import LineString
+
+import rules
 
 DRIVABLE = ["motorway", "motorway_link", "trunk", "trunk_link", "primary", "primary_link", "secondary",
             "secondary_link", "tertiary", "tertiary_link", "unclassified", "residential", "living_street",
@@ -144,8 +147,10 @@ def export(B, path, base_e, base_n):
                 p = p[::-1]
                 a, b = b, a
             length = float(np.hypot(*np.diff(p[:, :2], axis=0).T).sum())
+            lane_w = min(float(rules.normal(r["cls"], "lane_width", 3.0) or 3.0), r["width"] / max(1, r["lanes"]))
             edges.append((a, b, npts, len(p), flags, DRIVABLE.index(r["cls"]), min(r["lanes"], 255),
-                          min(spd, 255), name_id[nm], length))
+                          min(spd, 255), name_id[nm], length,
+                          int(np.clip(round(r["width"] * 10), 0, 255)), int(np.clip(round(lane_w * 10), 0, 255))))
             q = p.copy()
             q[:, 0] -= base_e
             q[:, 1] -= base_n
@@ -179,13 +184,13 @@ def export(B, path, base_e, base_n):
     pts = np.concatenate(kept_pts) if kept_pts else np.zeros((0, 3), np.float32)
     nb = json.dumps(names, ensure_ascii=False).encode("utf-8")
     with open(path, "wb") as f:
-        f.write(b"NLRG" + struct.pack("<IddIIII", 1, base_e, base_n, len(nodes), len(kept_edges), len(pts), len(nb)))
+        f.write(b"NLRG" + struct.pack("<IddIIII", 2, base_e, base_n, len(nodes), len(kept_edges), len(pts), len(nb)))
         f.write(nodes.tobytes())
-        E = list(zip(*kept_edges)) if kept_edges else [[]] * 10
+        E = list(zip(*kept_edges)) if kept_edges else [[]] * 12
         for col in (0, 1, 2, 3, 8):
             f.write(np.asarray(E[col], np.uint32).tobytes())
         f.write(np.asarray(E[9], np.float32).tobytes())
-        for col in (4, 5, 6, 7):
+        for col in (4, 5, 6, 7, 10, 11):
             f.write(np.asarray(E[col], np.uint8).tobytes())
         f.write(pts.astype(np.float32).tobytes())
         f.write(nb)

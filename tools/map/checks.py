@@ -196,6 +196,21 @@ def run(B, out_path=None):
             if rl:
                 tested("acceleration / exit lane length", got < rl[1] - 1.0, rl[1] - got)
 
+    # -- swept path of the design semi through every truck turn (computed during the build)
+    sw = getattr(B, "swept", None)
+    if sw is None and getattr(B, "junctions", None) is not None:
+        import swept as swept_mod
+        sw = swept_mod.run(B)
+    if sw is not None:
+        sprobs, sstats, sres = sw
+        for p in sprobs:
+            q = dict(p)
+            q.pop("road_in", None)
+            probs.append(q)
+        for r_ in sres:
+            tested("swept path: design semi stays on the road", r_[4] > 0.5, r_[4])
+            tested("swept path: into the oncoming lane (info)", r_[5] > 1.0, r_[5])
+
     # -- lane widths: every road's width must fit its class (mapped widths outside are clamped)
     for i, r in enumerate(roads):
         lw = rules.rule(r["cls"], "lane_width")
@@ -249,7 +264,7 @@ def run(B, out_path=None):
         probs[:] = [p for p in probs if not patches.ignored(P, p)]
         print(f"  checks: {n0 - len(probs)} problems ignored (data/map_patches.json)", flush=True)
     order = {"error": 0, "warn": 1}
-    rank = {"clearance": 0, "joint": 1, "bump": 2, "slope": 3, "building": 4, "rule": 5}
+    rank = {"clearance": 0, "joint": 1, "bump": 2, "slope": 3, "building": 4, "swept": 5, "rule": 6}
     probs.sort(key=lambda p: (order[p["sev"]], rank.get(p["kind"], 9), p["e"], p["n"]))
     counts = defaultdict(lambda: [0, 0])
     for p in probs:

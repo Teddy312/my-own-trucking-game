@@ -204,6 +204,32 @@ When the user reports a bug:
   length". gores(): hatched verdrijvingsvlak between the main road's lane edge and the slip road's near edge from
   where they part until 2.5 m apart (stops where the heights differ > 0.4 m); _hatch(poly, axis, z) = diagonal
   stripes + outline as triangles in the marks. Build prints "ramps: n entries, n exits" + rulebook counts.
+- Swept paths (2026-11-20, step 0c): tools/map/swept.py, run in Builder.__init__ after splitters (pave=True, ~165 s
+  in the cloud) and reported by checks.run (B.swept). Design semi = rulebook "design_vehicle" (same geometry as the
+  game's rig). Every turn (left/right, not straight/U-turn, not roundabouts) between TRUCK classes at each at-grade
+  junction: front-axle path = run-in along the in-leg's lane (rightmost for right turns, leftmost own lane for left)
+  + Bezier corner + run-out; legs are followed through the network (_leg_line, continuation within 40 deg); turns
+  whose legs can't be followed 30/25 m or bend > 50 deg right away are skipped (~2400 of ~14700). 6 driving lines
+  (turn at 7/12/18 m, swing 0/2 m towards the centre line on two-way roads); tractrix kinematics vectorised over
+  all turns (_simulate); outline points within 35 m of the node tested against the union of road_polys + aprons
+  there; best = least off-road + 0.15 x oncoming. Where both roads are PAVE classes (tertiary and up) and the best
+  line leaves the pavement by > 0.3 m, its swept area (minus pavement, buildings + 0.5 m, < 400 m2) is unioned
+  into the bigger road's road_polys (~1050 corners, ~17,000 m2). Remaining off-road > 0.5 m -> kind "swept"
+  problems (warn; error only main-main > 1 m), placed at the junction node. Rule tests "swept path: design semi
+  stays on the road" (2078 of 12259 fail, mostly polder/town roads: realistic) and "into the oncoming lane (info)".
+- Bend widening (rulebook "bend_widening", Builder._bend_widening, cached r["bendw"]): RANK roads get factor/R m
+  extra pavement on the inner side of bends below 200 m radius (max 1.5 m), added to the shoulder profile.
+- Road profiles first (2026-11-20, step 0, Builder._profile_pass at the end of _compute_heights, rulebook
+  "profile"): per drivable road on a 2 m grid: (0) draped at-grade roads are capped at max(DTM, line between their
+  end heights) + 2.5 m (DSM spikes from roofs: a residential street at 90 m pulled the terrain into a spike;
+  cycle/foot paths get only this step);
+  (1) Gaussian vertical-curve smoothing (kink_sigma 6 m, ends held); (2) grade limit at max_grade.max - 0.3 %
+  (forward + backward pass blended along the road; ends keep node heights). Structures only (1), within 0.3 m.
+  Every OSM node shared with another drivable road keeps its height (correction spread linearly between pins);
+  roads under a structure are never raised within 15 m of the crossing. Terrain follows automatically (draped
+  vertices on roads take the road height). Checks on the Rotterdam map: bumps 63 -> ~12 errors (188 -> ~20 warns),
+  slopes 74 -> ~28, joints and clearance unchanged.
+- Road graph v2 (.roads): + u8 width_dm, u8 lane_width_dm per edge (RoadGraph.width_of / lane_width_of; 0 on v1).
 - Road profiles use the DSM where it is smooth along the road (|2nd difference| filtered < 0.25, so trees,
   vehicles and lamp posts don't count) and no ground was measured or it is > 2 m above the DTM
   (structures, sand bodies AHN didn't classify as ground) - not under a higher, unconnected bridge.
@@ -241,6 +267,9 @@ When the user reports a bug:
   Now: AXLES_Z [-6.29, -7.6, -8.91], FIFTH_WHEEL z -1.25 (0.65 m ahead of the rear axle; combination 16.50 m),
   cab rear cz0 0.85 (2.1 m from the kingpin, trailer front swing 2.05 m), follow-steer fade 0.05..0.3 m/s.
   Result: outer 12.48 / inner 5.46 m. Fifth-wheel load = mass x (1 - com_z / middle axle z) (was inverted).
+  The test also measures every trailer kind's height (<= 4.0 m, frame y = 0 on the road) and width (2.55 m, reefer
+  2.60; meshes < 0.02 m3 = lamps ignored, 2.5 cm tolerance for trim strips): tyres moved to x 0.92, roof details
+  lowered so all kinds are <= 4.00 m.
   Coupling: Generic6DOFJoint3D at Truck FIFTH_WHEEL (0, 1.22, -1.25), yaw free, pitch/roll limited;
   Truck.set_fifth_wheel_load() stiffens the rear springs (VehicleBody3D scales spring forces with the
   body's own mass only). Company spots = nearest primary-or-smaller road to the company point.
@@ -248,7 +277,8 @@ When the user reports a bug:
   and `board`. Measure trailer yaw with atan2 of headings, not signed_angle_to (pitch leaks in).
 - Company yards (quick jobs v2, 2026-11-19): tools/map/yards.py places a 72 x 56 m paved yard + 24 m warehouse
   per company in data/companies.json (auto: cheapest spot beside an at-grade truck road of the main network
-  within 500 m; optional "yard": {e, n, heading_deg} override), removes buildings/trees, flattens terrain to the
+  within 500 m; optional "yard": {e, n, heading_deg} override - europoort_tanks uses one since the junction
+  corners took its spot; JobManager erases that key before attaching Yard nodes), removes buildings/trees, flattens terrain to the
   road height (BLEND 15 m), paints it first in the cover (C_YARD), and writes manifest "yards" (origin = middle
   of the front edge, u along the road, v into the yard). --only accepts several ranges separated by ";".
   Game: scripts/jobs/yard.gd (Yard node: docks/bays/easy box/sign, bay_transform, easy_transform,
@@ -338,8 +368,29 @@ When the user reports a bug:
   nobody hits the parked truck, traffic cost < 2.5 ms/tick). view_shot extra arg `traffic`.
 - Trailer lamps (trailer.gd _build_lamps/_update_lamps): rear indicators + side markers follow tractor.indicator /
   blink_on, brake lamps when tractor.brake_input > 0.05. TOP camera stays below a tunnel roof / deck (ray up).
+- Articulated AI semis (2026-11-20): the TrafficVehicle body is the 6.4 m tractor (TRACTOR_AHEAD 5.05 m ahead of the
+  rig centre s, sampled along the route with _sample_route), v.trailer a second AnimatableBody3D whose middle axle
+  follows the kingpin at 7.6 m (tractrix, v.trl_axle in graph coords; re-lined up after jumps), so it cuts
+  inside in turns like the player's trailer. Gap logic still uses the 16.5 m rig length.
 - Not yet: lane changes/overtaking, traffic lights, cyclists (cycleways aren't in the road graph), indicators,
   AI reacting to a moving player beside them. Main menu with live traffic is next.
+
+## Test spots, bot, ruler (2026-11-20, steps 3-5 + 0c)
+- tests/spot_test.tscn [-- id substrings]: 46 fixed spots in tests/data/spots.json (kind tricky = known hard places,
+  report = a fixed B report; optional h, back/ahead, max_kink, headroom, skip_profile): truck settles upright on the
+  road, surface profile along the heading kinks < max_kink, headroom >= 4.5 m. "SPOT {json}" lines + RESULT.
+  When a B report is fixed, add it as a spot (id report_<folder>, e/n/h/heading from report.md).
+  tools/spots/run_spots.py --godot <bin> [--tag after] [--render] [--compare before]: runs it, renders each spot
+  (view_shot), writes spot_runs/<tag>.json and a side-by-side compare_<a>_<b>.html (git-ignored).
+- Test-driving bot: tests/drive_bot.tscn -- [routes=8|all] [trailer] [minutes=60] [from=<company id>]: GPS routes
+  between companies (rightmost lane offset from the v2 graph lane widths, speed = min(limit, 80), bends 2 m/s2,
+  braking 1.3 m/s2), pure pursuit on the rear axle, DriverInput steer_direct; frozen 1.5 s after each placement (collision
+  pieces), bumps ignored 3 s after. Events: bump (> 0.8 g vertical),
+  offroad (> 3 m off its lane > 1 s), stuck (6 s; skips 60 m), fell (rolled / 4 m below; skips), timeout.
+  Writes bot_runs/<time>.json + latest.json (git-ignored); Ctrl+N in-game visits them after the map problems.
+  tools/bot/heatmap.py [run.json] [roads] [out.png] draws them over the road network (numpy only).
+- Ctrl+U = scripts/debug/debug_ruler.gd: road/lane width from the v2 road graph, the truck's distance to the road
+  edge and centre line, a 1 m-tick bar across the road 12 m ahead with the truck's 2.55 m marked. view_shot arg `ruler`.
 
 ## Conventions
 - VehicleBody3D: +Z forward, +X = left/driver side, origin at ground between axles.

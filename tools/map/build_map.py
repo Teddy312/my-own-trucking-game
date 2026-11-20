@@ -61,6 +61,7 @@ from yards import yard_heights  # noqa: E402
 import patches  # noqa: E402
 import rules  # noqa: E402
 import junctions  # noqa: E402
+import swept  # noqa: E402
 _tr = Transformer.from_crs(4326, GRID_CRS, always_xy=True)
 
 # ---------------------------------------------------------------- palette (sRGB)
@@ -802,6 +803,11 @@ class Builder:
         n_corners = junctions.corners(self.junctions, R.roads, self.road_polys, [b[0] for b in R.buildings])
         R.landuse["apron"] = junctions.aprons(self.rings, R.roads)
         self.split_quads = junctions.splitters(self.junctions, R.roads, self.road_polys, GROUND_MARK)
+        # swept path of the design semi through every truck turn; corners between main roads that it
+        # can't make are paved out to its swept area (the result is reported by the checking pass)
+        t0 = time.time()
+        self.swept = swept.run(self, pave=True)
+        print(f"  swept paths: {self.swept[1]} ({time.time() - t0:.0f}s)", flush=True)
         types = defaultdict(int)
         for J in self.junctions:
             types[J["type"]] += 1
@@ -1322,6 +1328,42 @@ class Builder:
             return 0.8, max(0.0, extra - 0.8)       # narrow left verge, hard shoulder right
         return extra / 2, extra / 2
 
+    def _bend_widening(self, r):
+        """Bend widening (bochtverbreding) on main carriageways and slip roads: a semi's trailer runs
+        inside the tractor's path by about (wheelbase^2 + kingpin-axle^2) / 2R, so the inner side of a
+        bend gets that much extra pavement (rulebook "bend_widening"). Per vertex, + = left side
+        (left-hand bend), - = right side; None when nothing to add. Cached in r["bendw"]."""
+        if "bendw" in r:
+            return r["bendw"]
+        BW = rules.data().get("bend_widening", {})
+        c = r["c"]
+        out = None
+        if BW and len(c) >= 5 and r["cls"] in RANK:
+            s = r["s"]
+            step = 12.0
+            q0 = np.clip(s - step, 0, s[-1])
+            q1 = np.clip(s + step, 0, s[-1])
+            A = np.c_[np.interp(q0, s, c[:, 0]), np.interp(q0, s, c[:, 1])]
+            C = np.c_[np.interp(q1, s, c[:, 0]), np.interp(q1, s, c[:, 1])]
+            a = np.linalg.norm(c - A, axis=1)
+            b = np.linalg.norm(C - c, axis=1)
+            cc = np.linalg.norm(C - A, axis=1)
+            cross = (c[:, 0] - A[:, 0]) * (C[:, 1] - A[:, 1]) - (c[:, 1] - A[:, 1]) * (C[:, 0] - A[:, 0])
+            rad = a * b * cc / np.maximum(2 * np.abs(cross), 1e-9)
+            k = float(BW.get("factor", 36.0))
+            w = np.where(rad < float(BW.get("below_radius", 200.0)), np.clip(k / np.maximum(rad, 1.0), 0.0,
+                         float(BW.get("max", 1.5))), 0.0)
+            w = np.where(w < 0.15, 0.0, w)
+            # real bends only: not the kinks of short junction connectors (R < 25 m) and not within
+            # 15 m of the road's ends (junction areas, where the pavement would spill over side roads)
+            w = np.where((rad < float(BW.get("min_radius", 25.0))) | (s < 15.0) | (s > s[-1] - 15.0), 0.0, w)
+            if w.any():
+                left = cross > 0          # A -> c -> C turns counter-clockwise (east/north grid): left bend
+                out = np.where(left, w, -w)
+                rules.log_counts[(r["cls"], "bend_widening", "widened")] += 1
+        r["bendw"] = out
+        return out
+
     def _shoulder_profile(self, r):
         """Per-vertex (left, right) shoulder widths, blended into the neighbours'."""
         sl, sr = self._shoulders(r)
@@ -1334,6 +1376,9 @@ class Builder:
             pl, pr = self._shoulders(roads[r["pred"]])
             w = smoothstep(s / T)
             L, Rr = pl + (L - pl) * w, pr + (Rr - pr) * w
+        bw = self._bend_widening(r)
+        if bw is not None:
+            L, Rr = L + np.maximum(bw, 0.0), Rr + np.maximum(-bw, 0.0)
         if r.get("aux"):
             # added acceleration / exit lane: the paved right side is at least that lane + 0.3 m
             aw = junctions.aux_profile(r, ROAD[r["cls"]][1], rules.normal(r["cls"], "lane_drop_taper", TAPER))
@@ -2019,6 +2064,118 @@ class Builder:
         print(f"  {len(raised)} bridge decks raised to their lower end (narrow decks)", flush=True)
         for x in sorted(raised, key=lambda x: -x[3])[:40]:
             print("     ", x, flush=True)
+        self._profile_pass()
+
+    def _profile_pass(self):
+        """Road profiles first (work order step 0): after the heights are known, every drivable road
+        gets a smooth, slope-limited profile, and the terrain follows it (at-grade road surfaces are
+        draped at the road's own height, the ground beside them blends to the AHN over the next grid
+        triangle). Per road, on a 2 m grid:
+          1. vertical-curve smoothing (Gaussian, rulebook profile.kink_sigma) - takes out the
+             'height kinks' bumps of noisy ground profiles;
+          2. grade limit at the rulebook max_grade.max of the class: a forward pass from the start
+             and a backward pass from the end, blended along the road, so both ends keep their
+             node heights.
+        Structures (bridges, tunnels) only get step 1 and move at most 0.3 m. Roads passing under a
+        structure are never raised there (clearance). Every OSM node shared with another road keeps
+        its height (the correction is spread linearly between those nodes), so pieces still meet."""
+        from scipy.ndimage import gaussian_filter1d
+        t0 = time.time()
+        roads = self.R.roads
+        P = rules.data().get("profile", {})
+        sig = float(P.get("kink_sigma", 6.0))
+        margin = float(P.get("grade_margin", 0.003))
+        no_raise = defaultdict(list)                  # lower road -> s of crossings under structures
+        for c_ in getattr(self, "_crossings", []):
+            if c_[1] >= 0:
+                no_raise[c_[1]].append(c_[4])
+        # OSM nodes shared by several drivable roads (junctions, crossings): every road keeps its
+        # height there, so pieces still meet at one height
+        from junctions import _key
+        users = defaultdict(set)
+        for i, r in enumerate(roads):
+            if len(r.get("c", ())) >= 2 and r["tags"].get("highway") not in self.SLOW:
+                for p in r["line"].coords:
+                    users[_key(p)].add(i)
+        changed = {}
+        n_grade = n_kink = n_cap = 0
+        for i, r in enumerate(roads):
+            if len(r.get("c", ())) < 2 or r["s"][-1] < 4.0 or r["tags"].get("highway") in ("steps", "elevator"):
+                continue
+            slow = r["tags"].get("highway") in self.SLOW
+            s = r["s"]
+            L = float(s[-1])
+            u = np.r_[np.arange(0.0, L, 2.0), L]
+            if u[-1] - u[-2] < 0.5:
+                u = np.r_[u[:-2], L]
+            h0 = np.interp(u, s, r["h"])
+            if not r.get("elev") and r.get("H", 0) == 0 and self.T is not None:
+                # 0. a road laid on the ground can't float far above the bare-earth model: where the
+                # surface model put it on a roof or a lamp post (no ground measured), drop it back
+                pu = np.c_[np.interp(u, s, r["c"][:, 0]), np.interp(u, s, r["c"][:, 1])]
+                # (an embankment the AHN didn't classify as ground keeps its height: the cap also
+                # allows the line between the road's own end heights)
+                ends = h0[0] + (h0[-1] - h0[0]) * (u / L)
+                cap = np.maximum(self.T.raster(pu[:, 0], pu[:, 1]), ends) + float(P.get("max_above_ground", 2.5))
+                if (h0 > cap).any():
+                    w0 = np.clip(np.minimum(u, L - u) / 10.0, 0.0, 1.0)     # ends stay (node heights)
+                    h0 = h0 - np.maximum(h0 - cap, 0.0) * w0
+                    n_cap += 1
+            if slow:
+                # cycle and foot paths: only the drop back to the ground (their own shape is kept)
+                if np.abs(h0 - np.interp(u, s, r["h"])).max() > 0.02:
+                    r["h"] = np.interp(s, u, h0)
+                    changed[i] = r
+                continue
+            # 1. vertical curves: smooth, with the ends held (weights grow over the first/last 12 m)
+            hs = gaussian_filter1d(h0, max(sig / 2.0, 0.5), mode="nearest")
+            w = np.clip(np.minimum(u, L - u) / 12.0, 0.0, 1.0)
+            h1 = h0 + (hs - h0) * w
+            structure = r.get("H", 0) != 0
+            if structure:
+                h1 = np.clip(h1, h0 - 0.3, h0 + 0.3)
+                h2 = h1
+            else:
+                # 2. grade limit, forward from the start and backward from the end
+                gmax = (rules.rule(r["cls"], "max_grade") or (0.07, 0.0, 0.08))[2] - margin
+                du = np.diff(u)
+                f = h1.copy()
+                for k in range(1, len(u)):
+                    f[k] = min(max(f[k], f[k - 1] - gmax * du[k - 1]), f[k - 1] + gmax * du[k - 1])
+                b = h1.copy()
+                for k in range(len(u) - 2, -1, -1):
+                    b[k] = min(max(b[k], b[k + 1] - gmax * du[k]), b[k + 1] + gmax * du[k])
+                wl = u / L
+                h2 = f * (1.0 - wl) + b * wl
+                if np.abs(h2 - h1).max() > 0.02:
+                    n_grade += 1
+            # hold the shared nodes: spread the correction linearly between them
+            co = r["line"].coords
+            pins = [k for k in range(1, len(co) - 1) if len(users.get(_key(co[k]), ())) > 1]
+            if pins:
+                ln = LineString(r["c"])
+                sp = np.array([0.0] + [ln.project(shapely.Point(co[k])) for k in pins] + [L])
+                order = np.argsort(sp)
+                sp = sp[order]
+                dp = np.interp(sp, u, h0) - np.interp(sp, u, h2)
+                h2 = h2 + np.interp(u, sp, dp)
+            if i in no_raise:
+                for sc in no_raise[i]:
+                    near = np.abs(u - sc) < 15.0
+                    h2[near] = np.minimum(h2[near], h0[near])
+            h_orig = np.interp(u, s, r["h"])
+            if np.abs(h2 - h_orig).max() < 0.02:
+                continue
+            if not structure and np.abs(h1 - h0).max() > 0.05:
+                n_kink += 1
+            r["h"] = np.interp(s, u, h2)
+            changed[i] = r
+        rules.log_counts[("profile", "grade_limit", "roads")] += n_grade
+        rules.log_counts[("profile", "smoothed", "roads")] += n_kink
+        rules.log_counts[("profile", "dropped_to_ground", "roads")] += n_cap
+        print(f"  road profiles: {len(changed)} roads reshaped ({n_grade} grade-limited, {n_kink} smoothed, "
+              f"{n_cap} dropped back to the ground), "
+              f"shared nodes held ({time.time() - t0:.0f}s)", flush=True)
 
     # ---- 3D structures --------------------------------------------------------------
     def _build_elevated(self):

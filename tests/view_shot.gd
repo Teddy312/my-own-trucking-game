@@ -48,6 +48,8 @@ func _ready() -> void:
 		Engine.time_scale = 4.0      # 8 s of traffic in 120 rendered frames
 		Engine.max_physics_steps_per_frame = 10
 		shot_frame = 120
+	if "ruler" in args:
+		main.get_node("DebugRuler").toggle()
 	if "board" in args and main.jobs:
 		main.hud._board.visible = true
 		main.hud._help.visible = false

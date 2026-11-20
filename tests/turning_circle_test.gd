@@ -36,6 +36,7 @@ var lap_inner: Array = []
 func _ready() -> void:
 	if "geometry" in OS.get_cmdline_user_args():
 		_geometry()
+		print(_sizes())
 		get_tree().quit(0)
 		return
 	main = load("res://scenes/main.tscn").instantiate()
@@ -58,6 +59,43 @@ func _geometry() -> void:
 	print("trailer kingpin -> middle axle %.2f m: middle axle radius %.2f m, inner side %.2f m (need >= %.1f)" % [lt, ra, ra - Trailer.WIDTH / 2, INNER])
 	var rl := Truck.WHEELBASE / tan(Truck.MAX_LOCK)
 	print("tractor alone at full lock: outer corner %.2f m" % sqrt(pow(rl + TRUCK_HALF_W, 2) + f * f))
+
+
+## Height and width of every trailer kind from its meshes (EU: 4.0 m high, 2.55 m wide, 2.60 m for
+## reefers; mirrors and lamps not counted).
+func _sizes() -> Array:
+	var bad: Array = []
+	for kind in Trailer.Kind.values():
+		var t := Trailer.new()
+		t.setup(kind, Color(0.8, 0.8, 0.8), 20000.0)
+		add_child(t)                      # the trailer builds its meshes in _ready
+		t.freeze = true
+		var lo := INF
+		var hi := -INF
+		var wmax := 0.0
+		for mi in t.find_children("*", "MeshInstance3D", true, false):
+			var xf := Transform3D()
+			var n: Node = mi
+			while n != t:
+				xf = (n as Node3D).transform * xf
+				n = n.get_parent()
+			var bb: AABB = xf * (mi as MeshInstance3D).get_aabb()
+			bb.position.y += t.com_offset.y        # trailer frame: y = 0 on the road
+			if bb.get_volume() < 0.02:
+				continue                           # lamps and markers don't count
+			lo = minf(lo, bb.position.y)
+			hi = maxf(hi, bb.end.y)
+			var w2 := maxf(absf(bb.position.x), absf(bb.end.x)) * 2.0
+			wmax = maxf(wmax, w2)
+		var limit_w := 2.60 if kind == Trailer.Kind.REEFER else 2.55
+		var name: String = Trailer.Kind.keys()[kind]
+		print("trailer %-9s height %.2f m (max 4.00), width %.2f m (max %.2f)" % [name, hi, wmax, limit_w])
+		if hi > 4.0 + 0.005:
+			bad.append("%s %.2f m high" % [name, hi])
+		if wmax > limit_w + 0.025:              # thin trim strips may stand 1 cm proud
+			bad.append("%s %.2f m wide" % [name, wmax])
+		t.free()
+	return bad
 
 
 func _yaw() -> float:
@@ -228,8 +266,7 @@ func _finish() -> void:
 		fails.append("swept outside the ring: %.2f m" % max_outer)
 	if min_inner < INNER:
 		fails.append("trailer cuts inside the ring: %.2f m < %.1f m" % [min_inner, INNER])
-	if Trailer.WIDTH > 2.55 + 0.001:
-		fails.append("trailer wider than 2.55 m")
+	fails.append_array(_sizes())
 	if length > 16.5 + 0.01:
 		fails.append("combination %.2f m > 16.5 m" % length)
 	print("RESULT ok" if fails.is_empty() else "RESULT FAIL " + "; ".join(fails))

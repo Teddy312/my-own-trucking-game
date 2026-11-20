@@ -5,3 +5,5 @@ __pycache__/
 /bug_reports/
 /map_data/*
 !/map_data/.gdignore
+/bot_runs/
+/spot_runs/

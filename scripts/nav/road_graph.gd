@@ -31,6 +31,8 @@ var e_flags: PackedByteArray
 var e_cls: PackedByteArray
 var e_lanes: PackedByteArray
 var e_speed: PackedByteArray
+var e_width: PackedByteArray       # paved width in dm (version 2+, else empty)
+var e_lane_w: PackedByteArray      # lane width in dm (version 2+)
 var pts: PackedFloat32Array        # x, y, h
 var names: Array = []
 var out_refs: Array = []           # per node: Array of refs leaving it
@@ -46,7 +48,7 @@ static func load_file(path: String) -> RoadGraph:
 	if f.get_buffer(4).get_string_from_ascii() != "NLRG":
 		push_error("Not a road graph: " + path)
 		return null
-	var _version := f.get_32()
+	var version := f.get_32()
 	g.base_e = f.get_double()
 	g.base_n = f.get_double()
 	g.node_count = f.get_32()
@@ -65,6 +67,9 @@ static func load_file(path: String) -> RoadGraph:
 	g.e_cls = f.get_buffer(n)
 	g.e_lanes = f.get_buffer(n)
 	g.e_speed = f.get_buffer(n)
+	if version >= 2:
+		g.e_width = f.get_buffer(n)
+		g.e_lane_w = f.get_buffer(n)
 	g.pts = f.get_buffer(npts * 12).to_float32_array()
 	g.names = JSON.parse_string(f.get_buffer(names_len).get_string_from_utf8())
 	g._index()
@@ -135,6 +140,15 @@ func shape(ref: int) -> PackedVector3Array:
 
 func name_of(e: int) -> String:
 	return names[e_name[e]] if e_name[e] < names.size() else ""
+
+
+## Paved width (m, incl. shoulders) and lane width of an edge; 0 when the map is older than v2.
+func width_of(e: int) -> float:
+	return e_width[e] * 0.1 if e < e_width.size() else 0.0
+
+
+func lane_width_of(e: int) -> float:
+	return e_lane_w[e] * 0.1 if e < e_lane_w.size() else 0.0
 
 
 func cls_of(e: int) -> String:

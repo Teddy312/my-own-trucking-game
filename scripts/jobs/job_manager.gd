@@ -78,6 +78,7 @@ func _ready() -> void:
 	for y in yard_data:
 		by_id[y.id] = y
 	for c in companies:
+		c.erase("yard")          # a placement override for the map builder, not a Yard node
 		c.spot = graph.nearest(float(c.e) - graph.base_e, float(c.n) - graph.base_n, NAN, Vector2.ZERO, 400.0, 4)
 		if by_id.has(c.id):
 			var yd := Yard.from_manifest(by_id[c.id])

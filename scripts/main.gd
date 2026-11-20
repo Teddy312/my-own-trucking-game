@@ -88,6 +88,10 @@ func _ready() -> void:
 		pb.name = "ProblemBrowser"
 		pb.main = self
 		add_child(pb)
+	var ruler := DebugRuler.new()
+	ruler.name = "DebugRuler"
+	ruler.main = self
+	add_child(ruler)
 	var settings_panel := SettingsPanel.new()
 	settings_panel.name = "SettingsPanel"
 	add_child(settings_panel)

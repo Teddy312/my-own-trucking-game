@@ -1,0 +1,465 @@
+{
+ "about": "Fixed places every map change is checked at (tools/spots/run_spots.py, tests/spot_test.tscn). kind: tricky = known hard places, report = a fixed bug report (B in-game) that must stay fixed. Optional per spot: h (expected road height, NAP; picks the right deck), back/ahead (metres checked along the heading, default 40/60), max_kink (m within 2 m steps, default 0.3), headroom (m free above the road, default 4.5; 0 = don't check), skip_profile.",
+ "spots": [
+  {
+   "id": "brienenoord",
+   "name": "Van Brienenoordbrug (A16)",
+   "kind": "tricky",
+   "e": 433973.2,
+   "n": 5753501.1,
+   "heading": 337.1,
+   "way": 126710288,
+   "h": 16.99
+  },
+  {
+   "id": "botlekbrug",
+   "name": "Botlekbrug (A15)",
+   "kind": "tricky",
+   "e": 420177.1,
+   "n": 5749895.3,
+   "heading": 246.3,
+   "way": 1094225737,
+   "h": 5.56
+  },
+  {
+   "id": "botlektunnel",
+   "name": "Botlektunnel (A15)",
+   "kind": "tricky",
+   "e": 419487.7,
+   "n": 5749599.2,
+   "heading": 253.1,
+   "way": 456351141,
+   "h": -22.61
+  },
+  {
+   "id": "suurhoff",
+   "name": "Suurhoffbrug, temporary (A15)",
+   "kind": "tricky",
+   "e": 404206.3,
+   "n": 5757276.3,
+   "heading": 14.0,
+   "way": 943821876,
+   "h": 16.07
+  },
+  {
+   "id": "thomassen",
+   "name": "Thomassentunnel (A15)",
+   "kind": "tricky",
+   "e": 412394.4,
+   "n": 5753011.3,
+   "heading": 88.1,
+   "way": 454302301,
+   "h": -14.0
+  },
+  {
+   "id": "benelux_tunnel",
+   "name": "Beneluxtunnel (A4)",
+   "kind": "tricky",
+   "e": 422278.8,
+   "n": 5752725.9,
+   "heading": 160.5,
+   "way": 949055754,
+   "h": -19.6
+  },
+  {
+   "id": "maasdelta",
+   "name": "Maasdeltatunnel (A24, newer than AHN)",
+   "kind": "tricky",
+   "e": 415583.7,
+   "n": 5753569.6,
+   "heading": 67.0,
+   "way": 1334232632,
+   "h": -23.32
+  },
+  {
+   "id": "ridderkerk_a15_l3",
+   "name": "Ridderkerk: A15 on level 3",
+   "kind": "tricky",
+   "e": 435989.7,
+   "n": 5749806.5,
+   "heading": 276.7,
+   "way": 126729674,
+   "h": 13.32
+  },
+  {
+   "id": "ridderkerk_link_l2",
+   "name": "Ridderkerk: A15 link on level 2",
+   "kind": "tricky",
+   "e": 435994.3,
+   "n": 5749801.0,
+   "heading": 10.9,
+   "way": 126710285,
+   "h": 13.79
+  },
+  {
+   "id": "kleinpolder",
+   "name": "Kleinpolderplein: Stadhoudersviaduct (A13)",
+   "kind": "tricky",
+   "e": 427281.2,
+   "n": 5756068.8,
+   "heading": 284.5,
+   "way": 7530615,
+   "h": 6.75
+  },
+  {
+   "id": "calandbrug",
+   "name": "Calandbrug (N15, lift bridge)",
+   "kind": "tricky",
+   "e": 412287.5,
+   "n": 5753111.3,
+   "heading": 261.0,
+   "way": 454040420,
+   "h": 13.06
+  },
+  {
+   "id": "dintelhaven",
+   "name": "Dintelhavenbrug (A15)",
+   "kind": "tricky",
+   "e": 406520.3,
+   "n": 5757062.1,
+   "heading": 71.9,
+   "way": 1291368849,
+   "h": 18.47
+  },
+  {
+   "id": "vaanplein",
+   "name": "Vaanplein (A15/A29)",
+   "kind": "tricky",
+   "e": 431699.0,
+   "n": 5748806.2,
+   "heading": 89.1,
+   "way": 507999692,
+   "h": -0.27
+  },
+  {
+   "id": "kethelplein",
+   "name": "Kethelplein (A4/A20)",
+   "kind": "tricky",
+   "e": 421485.9,
+   "n": 5755573.3,
+   "heading": 69.8,
+   "way": 126729974,
+   "h": -0.45
+  },
+  {
+   "id": "terbregseplein",
+   "name": "Terbregseplein (A16/A20)",
+   "kind": "tricky",
+   "e": 433548.8,
+   "n": 5757360.0,
+   "heading": 349.1,
+   "way": 58294073,
+   "h": -0.62
+  },
+  {
+   "id": "rozenburg",
+   "name": "Knooppunt Rozenburg (A15/A24)",
+   "kind": "tricky",
+   "e": 414523.5,
+   "n": 5751471.0,
+   "heading": 0.8,
+   "way": 1319017100,
+   "h": 10.97
+  },
+  {
+   "id": "report_2026-11-19_15-26-46",
+   "name": "bumps and holes in ground and roads",
+   "kind": "report",
+   "report": "2026-11-19_15-26-46",
+   "e": 414511.65,
+   "n": 5751488.5,
+   "h": 11.3,
+   "heading": 174.0
+  },
+  {
+   "id": "report_2026-11-19_15-27-35",
+   "name": "bumps in road",
+   "kind": "report",
+   "report": "2026-11-19_15-27-35",
+   "e": 414797.24,
+   "n": 5750362.97,
+   "h": 8.79,
+   "heading": 163.0
+  },
+  {
+   "id": "report_2026-11-19_15-27-46",
+   "name": "bumps and holes in ground/roads",
+   "kind": "report",
+   "report": "2026-11-19_15-27-46",
+   "e": 414833.01,
+   "n": 5750252.89,
+   "h": 9.57,
+   "heading": 161.0
+  },
+  {
+   "id": "report_2026-11-19_15-28-05",
+   "name": "visible seam between road and bridge",
+   "kind": "report",
+   "report": "2026-11-19_15-28-05",
+   "e": 414929.29,
+   "n": 5749939.15,
+   "h": 12.44,
+   "heading": 164.0
+  },
+  {
+   "id": "report_2026-11-19_15-28-28",
+   "name": "bumps in road/ground",
+   "kind": "report",
+   "report": "2026-11-19_15-28-28",
+   "e": 415358.41,
+   "n": 5749443.78,
+   "h": 8.34,
+   "heading": 116.0
+  },
+  {
+   "id": "report_2026-11-19_15-28-46",
+   "name": "visible seam between road and bridge",
+   "kind": "report",
+   "report": "2026-11-19_15-28-46",
+   "e": 415778.35,
+   "n": 5749316.12,
+   "h": 6.58,
+   "heading": 100.0
+  },
+  {
+   "id": "report_2026-11-19_15-29-15",
+   "name": "missing road markings",
+   "kind": "report",
+   "report": "2026-11-19_15-29-15",
+   "e": 416806.56,
+   "n": 5749331.84,
+   "h": 4.57,
+   "heading": 86.0
+  },
+  {
+   "id": "report_2026-11-19_15-29-47",
+   "name": "seam and height difference leading up to the bridge",
+   "kind": "report",
+   "report": "2026-11-19_15-29-47",
+   "e": 417691.64,
+   "n": 5749387.92,
+   "h": 4.73,
+   "heading": 85.0
+  },
+  {
+   "id": "report_2026-11-19_15-29-59",
+   "name": "bumps in road",
+   "kind": "report",
+   "report": "2026-11-19_15-29-59",
+   "e": 417939.63,
+   "n": 5749408.45,
+   "h": 13.95,
+   "heading": 89.0
+  },
+  {
+   "id": "report_2026-11-19_18-33-25",
+   "name": "bike path too low (Aveling cycle bridge)",
+   "kind": "report",
+   "report": "2026-11-19_18-33-25",
+   "e": 421391.32,
+   "n": 5750130.78,
+   "h": -0.82,
+   "heading": 57.0
+  },
+  {
+   "id": "report_2026-11-19_20-36-44",
+   "name": "weird bike bridge",
+   "kind": "report",
+   "report": "2026-11-19_20-36-44",
+   "e": 398302.3,
+   "n": 5759256.96,
+   "h": 11.9,
+   "heading": 160.0
+  },
+  {
+   "id": "report_2026-11-19_20-37-39",
+   "name": "bumpy road",
+   "kind": "report",
+   "report": "2026-11-19_20-37-39",
+   "e": 398461.71,
+   "n": 5758789.56,
+   "h": 12.45,
+   "heading": 162.0
+  },
+  {
+   "id": "report_2026-11-19_20-48-14",
+   "name": "sudden drop before bridge",
+   "kind": "report",
+   "report": "2026-11-19_20-48-14",
+   "e": 404171.47,
+   "n": 5757132.83,
+   "h": 10.09,
+   "heading": 15.0
+  },
+  {
+   "id": "report_2026-11-19_20-48-46",
+   "name": "the bridge is too low to the road below it",
+   "kind": "report",
+   "report": "2026-11-19_20-48-46",
+   "e": 404231.02,
+   "n": 5757366.91,
+   "h": 7.35,
+   "heading": 15.0
+  },
+  {
+   "id": "report_2026-11-19_20-55-30",
+   "name": "road overlapped highway, truck tipped over",
+   "kind": "report",
+   "report": "2026-11-19_20-55-30",
+   "e": 411692.54,
+   "n": 5753114.76,
+   "h": -7.22,
+   "heading": 113.0
+  },
+  {
+   "id": "report_2026-11-19_20-56-13",
+   "name": "camera in tunnels shows above the ground",
+   "kind": "report",
+   "report": "2026-11-19_20-56-13",
+   "e": 412211.79,
+   "n": 5753004.93,
+   "h": -14.02,
+   "heading": 90.0
+  },
+  {
+   "id": "report_2026-11-19_20-57-57",
+   "name": "roads misaligned and on different heights",
+   "kind": "report",
+   "report": "2026-11-19_20-57-57",
+   "e": 414591.7,
+   "n": 5752306.84,
+   "h": 6.82,
+   "heading": 85.0
+  },
+  {
+   "id": "report_2026-11-19_20-58-26",
+   "name": "road cuts through highway",
+   "kind": "report",
+   "report": "2026-11-19_20-58-26",
+   "e": 414598.77,
+   "n": 5752258.88,
+   "h": 7.85,
+   "heading": 170.0
+  },
+  {
+   "id": "report_2026-11-19_21-01-31",
+   "name": "bumps and sharp holes in road",
+   "kind": "report",
+   "report": "2026-11-19_21-01-31",
+   "e": 415300.16,
+   "n": 5749476.82,
+   "h": 9.22,
+   "heading": 119.0
+  },
+  {
+   "id": "report_2026-11-19_21-02-46",
+   "name": "gaps in roads",
+   "kind": "report",
+   "report": "2026-11-19_21-02-46",
+   "e": 417712.64,
+   "n": 5749389.71,
+   "h": 4.76,
+   "heading": 85.0
+  },
+  {
+   "id": "report_2026-11-19_21-04-48",
+   "name": "bridge has a misaligned bit the truck crashes into",
+   "kind": "report",
+   "report": "2026-11-19_21-04-48",
+   "e": 419186.33,
+   "n": 5749553.11,
+   "h": 10.63,
+   "heading": 55.0
+  },
+  {
+   "id": "report_2026-11-19_21-08-11",
+   "name": "overlapping roads",
+   "kind": "report",
+   "report": "2026-11-19_21-08-11",
+   "e": 437196.25,
+   "n": 5753840.07,
+   "h": -1.7,
+   "heading": 65.0
+  },
+  {
+   "id": "report_2026-11-19_21-08-25",
+   "name": "weird road markers",
+   "kind": "report",
+   "report": "2026-11-19_21-08-25",
+   "e": 437351.99,
+   "n": 5753913.73,
+   "h": -0.82,
+   "heading": 8.0
+  },
+  {
+   "id": "report_2026-11-19_21-09-06",
+   "name": "cars drive on invisible roads",
+   "kind": "report",
+   "report": "2026-11-19_21-09-06",
+   "e": 436869.09,
+   "n": 5754363.53,
+   "h": 4.73,
+   "heading": 318.0
+  },
+  {
+   "id": "report_2026-11-19_21-09-40",
+   "name": "bridge is misaligned with the road",
+   "kind": "report",
+   "report": "2026-11-19_21-09-40",
+   "e": 436703.63,
+   "n": 5754486.66,
+   "h": 9.64,
+   "heading": 291.0
+  },
+  {
+   "id": "report_2026-11-19_21-10-56",
+   "name": "overlapping road markings",
+   "kind": "report",
+   "report": "2026-11-19_21-10-56",
+   "e": 435637.35,
+   "n": 5755745.76,
+   "h": -1.57,
+   "heading": 3.0
+  },
+  {
+   "id": "report_2026-11-19_21-12-23",
+   "name": "very narrow roads coming out of the roundabout",
+   "kind": "report",
+   "report": "2026-11-19_21-12-23",
+   "e": 434347.38,
+   "n": 5755754.69,
+   "h": -4.19,
+   "heading": 256.0
+  },
+  {
+   "id": "report_2026-11-19_21-13-11",
+   "name": "trees too close to the on-ramp",
+   "kind": "report",
+   "report": "2026-11-19_21-13-11",
+   "e": 433904.77,
+   "n": 5755560.14,
+   "h": -1.79,
+   "heading": 3.0
+  },
+  {
+   "id": "report_2026-11-19_21-15-04",
+   "name": "bumpy road",
+   "kind": "report",
+   "report": "2026-11-19_21-15-04",
+   "e": 433428.09,
+   "n": 5758126.17,
+   "h": -4.9,
+   "heading": 354.0
+  },
+  {
+   "id": "report_2026-11-19_21-15-27",
+   "name": "roads misaligned, truck crashes into the road",
+   "kind": "report",
+   "report": "2026-11-19_21-15-27",
+   "e": 433327.81,
+   "n": 5758273.69,
+   "h": -5.25,
+   "heading": 313.0
+  }
+ ]
+}

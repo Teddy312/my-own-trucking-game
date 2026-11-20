@@ -1,6 +1,6 @@
 [
   {"id": "maasvlakte_ct", "name": "Container terminal Maasvlakte", "e": 398188, "n": 5759587, "ships": ["containers"], "takes": ["containers", "machinery"]},
-  {"id": "europoort_tanks", "name": "Europoort tank storage", "e": 411127, "n": 5753663, "ships": ["fuel", "chemicals"], "takes": ["chemicals", "fuel"]},
+  {"id": "europoort_tanks", "name": "Europoort tank storage", "e": 411127, "n": 5753663, "ships": ["fuel", "chemicals"], "takes": ["chemicals", "fuel"], "yard": {"e": 411132.71, "n": 5753666.59, "heading_deg": 32.83}},
   {"id": "botlek_chem", "name": "Botlek chemical park", "e": 417565, "n": 5749507, "ships": ["chemicals", "plastic_pellets"], "takes": ["chemicals", "machinery", "fuel"]},
   {"id": "pernis", "name": "Pernis refinery", "e": 425199, "n": 5749913, "ships": ["fuel", "chemicals"], "takes": ["machinery", "chemicals"]},
   {"id": "eemhaven", "name": "Eemhaven container depot", "e": 425857, "n": 5751648, "ships": ["containers"], "takes": ["containers", "electronics"]},

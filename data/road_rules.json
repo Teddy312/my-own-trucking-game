@@ -773,6 +773,30 @@
   "tertiary_link": 15
  },
  "curve_rule_from_kmh": 70,
+ "profile": {
+  "about": "Road profiles first (step 0): every drivable road's height profile is smoothed (vertical curves, Gaussian sigma kink_sigma m) and limited to its class max_grade.max minus grade_margin; the terrain under at-grade roads follows the profile.",
+  "kink_sigma": 6.0,
+  "max_above_ground": 2.5,
+  "grade_margin": 0.003
+ },
+ "bend_widening": {
+  "about": "Bochtverbreding: extra pavement on the inner side of bends of main carriageways and slip roads, = factor / R m (factor ~ (wheelbase^2 + kingpin-axle^2) / 2 of the design semi), only below below_radius, at most max m; under 0.15 m ignored.",
+  "factor": 36.0,
+  "below_radius": 200.0,
+  "min_radius": 25.0,
+  "max": 1.5
+ },
+ "design_vehicle": {
+  "about": "Design semi for the swept-path check (tools/map/swept.py): the game's tractor + 13.6 m trailer, EU 16.5 m combination (CROW design vehicle 'trekker met oplegger'). Must match scripts/vehicle/truck.gd, scripts/jobs/trailer.gd and JobManager.FIFTH_WHEEL.",
+  "wheelbase": 3.8,
+  "front_from_rear_axle": 5.15,
+  "rear_from_rear_axle": 1.24,
+  "fifth_wheel_ahead_of_rear_axle": 0.65,
+  "kingpin_to_trailer_axle": 7.6,
+  "trailer_front_of_kingpin": 1.6,
+  "trailer_length": 13.6,
+  "width": 2.55
+ },
  "junctions": {
   "about": "Junction templates (tools/map/junctions.py). OSM gives the junction type and which roads meet; the generator adds the standard parts: rounded corners (corner_radius of the bigger of the two roads, so trucks can turn), roundabouts as a true circle with a paved truck apron around the island, give-way triangles (haaientanden) on minor approaches and roundabout entries, stop lines where traffic lights are mapped. Motorway exits/entries: an acceleration lane (accel_lane) after each slip-road merge and an exit lane (exit_lane) before each diverge where OSM maps no extra lane, block marks on the lane line, a hatched gore (verdrijvingsvlak) where slip road and main road part.",
   "roundabout": {

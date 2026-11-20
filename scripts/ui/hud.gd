@@ -40,6 +40,7 @@ J          job market   ·   1-5 accept   ·   Shift+1-5 start hitched   ·   X 
 T          couple the trailer (reverse under it) / deliver (park it first)
 F6         route test: teleport to any company and drive to another
 Ctrl+N     next map problem from the checking pass (Ctrl+Shift+N back, Ctrl+M it's fine)
+Ctrl+U     debug ruler (road and lane widths, distance to the road edge)
 N          GPS: next company (cycles, then off)
 R          reset truck
 B          report a bug   ·   Shift+B  replay last bug position

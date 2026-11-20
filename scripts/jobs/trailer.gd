@@ -54,7 +54,7 @@ func _ready() -> void:
 	_build_lamps()
 	for z in AXLES_Z:
 		for side in [1.0, -1.0]:
-			_wheels.append(_add_wheel(Vector3(0.95 * side, 0.72, z) - com_offset))
+			_wheels.append(_add_wheel(Vector3(0.92 * side, 0.72, z) - com_offset))   # tyres end inside 2.55 m
 
 
 func _physics_process(_delta: float) -> void:
@@ -233,7 +233,7 @@ func _build_visual() -> void:
 ## Dry box van: smooth panels, rear doors.
 func _box_body(m: LowPoly, z_mid: float) -> void:
 	m.box(Vector3(0.0, 2.675, z_mid), Vector3(WIDTH, 2.65, LENGTH), colour)
-	m.box(Vector3(0.0, 4.02, z_mid), Vector3(WIDTH - 0.04, 0.05, LENGTH - 0.04), colour.darkened(0.15))
+	m.box(Vector3(0.0, 3.975, z_mid), Vector3(WIDTH - 0.04, 0.05, LENGTH - 0.04), colour.darkened(0.15))
 	for side in [1.0, -1.0]:
 		m.box(Vector3((WIDTH * 0.5 + 0.005) * side, 1.42, z_mid), Vector3(0.01, 0.12, LENGTH), colour.darkened(0.3))
 	_rear_doors(m)
@@ -243,20 +243,20 @@ func _box_body(m: LowPoly, z_mid: float) -> void:
 func _curtain(m: LowPoly, z_mid: float) -> void:
 	var rail := Color(0.7, 0.71, 0.72)
 	m.box(Vector3(0.0, 2.675, z_mid), Vector3(WIDTH - 0.02, 2.55, LENGTH - 0.1), colour)
-	m.box(Vector3(0.0, 4.0, z_mid), Vector3(WIDTH, 0.12, LENGTH), rail)
+	m.box(Vector3(0.0, 3.94, z_mid), Vector3(WIDTH, 0.12, LENGTH), rail)
 	m.box(Vector3(0.0, 1.38, z_mid), Vector3(WIDTH, 0.12, LENGTH), rail)
-	m.box(Vector3(0.0, 2.675, FRONT - 0.05), Vector3(WIDTH, 2.7, 0.1), rail)              # headboard
+	m.box(Vector3(0.0, 2.66, FRONT - 0.05), Vector3(WIDTH, 2.64, 0.1), rail)             # headboard
 	for k in 12:
 		var z := FRONT - 0.7 - k * 1.1
 		for side in [1.0, -1.0]:
-			m.box(Vector3((WIDTH * 0.5) * side, 2.6, z), Vector3(0.03, 2.5, 0.05), colour.darkened(0.3))
+			m.box(Vector3((WIDTH * 0.5 - 0.01) * side, 2.6, z), Vector3(0.03, 2.5, 0.05), colour.darkened(0.3))
 	_rear_doors(m)
 
 
 ## Refrigerated box: thick white walls, cooling unit on the front.
 func _reefer(m: LowPoly, z_mid: float) -> void:
-	m.box(Vector3(0.0, 2.7, z_mid), Vector3(WIDTH, 2.7, LENGTH), colour)
-	m.box(Vector3(0.0, 4.07, z_mid), Vector3(WIDTH - 0.06, 0.05, LENGTH - 0.06), colour.darkened(0.08))
+	m.box(Vector3(0.0, 2.635, z_mid), Vector3(WIDTH, 2.7, LENGTH), colour)
+	m.box(Vector3(0.0, 3.975, z_mid), Vector3(WIDTH - 0.06, 0.05, LENGTH - 0.06), colour.darkened(0.08))
 	for k in 9:
 		var z := FRONT - 0.8 - k * 1.5
 		for side in [1.0, -1.0]:
@@ -279,11 +279,11 @@ func _rear_doors(m: LowPoly) -> void:
 func _container(m: LowPoly, z_mid: float) -> void:
 	var c := colour
 	m.box(Vector3(0.0, 1.38, z_mid), Vector3(WIDTH - 0.1, 0.12, LENGTH - 0.4), Color(0.2, 0.2, 0.22))   # skeletal frame
-	m.box(Vector3(0.0, 2.88, z_mid), Vector3(2.44, 2.6, 12.19), c)                                       # 40 ft box
+	m.box(Vector3(0.0, 2.69, z_mid), Vector3(2.44, 2.59, 12.19), c)                                       # 40 ft box
 	for k in 24:   # corrugation
 		var z := z_mid + 6.0 - k * 0.52
 		for side in [1.0, -1.0]:
-			m.box(Vector3(1.225 * side, 2.88, z), Vector3(0.02, 2.5, 0.22), c.darkened(0.12))
+			m.box(Vector3(1.225 * side, 2.69, z), Vector3(0.02, 2.5, 0.22), c.darkened(0.12))
 
 
 func _tank(m: LowPoly, z_mid: float) -> void:
