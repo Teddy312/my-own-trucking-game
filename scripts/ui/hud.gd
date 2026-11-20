@@ -39,6 +39,7 @@ L          speed limiter on/off
 J          job market   ·   1-5 accept   ·   Shift+1-5 start hitched   ·   X cancel job
 T          couple the trailer (reverse under it) / deliver (park it first)
 F6         route test: teleport to any company and drive to another
+Ctrl+N     next map problem from the checking pass (Ctrl+Shift+N back)
 N          GPS: next company (cycles, then off)
 R          reset truck
 B          report a bug   ·   Shift+B  replay last bug position

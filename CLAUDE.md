@@ -17,7 +17,7 @@ At the start of a session and before starting the next work-order item: db_list 
 updatedAt newer than the last check below, and search the project's chats (recent_chats / conversation_search
 "brainstorm") for new decisions. Fold changes into the work order in the project doc
 `claude/architecture-and-setup.md`, tell Jessie what changed, then update the date here.
-Last check: 2026-11-19 13:50 UTC (new since the previous check: e155-e181 - triple monitor, toll, zero-emission zones, licences, truck stops, KNMI weather, sun times, low viaducts/weight limits in GPS, supermarket rounds, photo mode, accessibility, telemetry export, volumetric fog/clouds, style mock-ups).
+Last check: 2026-11-20 05:10 UTC (new since the previous check: e182-e189 - the "Map generator reliability" column: prevent by rules, checking pass, patches file, test spots, reports as tests, test bot, official data; already in the work order).
 
 ## Bug reports
 The user presses B in-game (not F8: the Godot editor uses F7-F9 to pause/stop the game). Reports land in
@@ -132,6 +132,24 @@ When the user reports a bug:
   Cover: a GEOS error on a layer no longer drops it (_robust_intersection); that made roads invisible
   (asphalt gone, markings left) e.g. Industrieweg / Rotterdamseweg near CG Roosweg. Trees are cleared 4 m
   (main roads) / 2.5 m from road edges; one-way single-lane non-main roads +0.8 m wide.
+- Generator reliability step 0+1 (2026-11-20). Clearance rule in _compute_heights: _level_crossings lists every
+  crossing of roads on different layers (and bridges over rail): need 5 m surface to surface over roads, 3 m over
+  SLOW (cycle/foot/path...), 6 m over rail, or maxheight + 0.6 of the lower road. The height block is a function
+  finish() run up to 5 passes: decks short of clearance get a cone raise (4 %, 12 m plateau; a heuristic piece first
+  gets its own profile in deck), tunnels under ground-level roads go deeper; never more than 8 m per structure, not
+  when the road below is itself raised there. join_decks("max") makes neighbouring decks follow (blend ~5 %).
+  Ceilings: at-grade roads/ramps under a structure are capped at deck - need via sources on their vertices spread
+  over the vertex graph (cprop) + a direct cap, never below g; the end-meet blend accepts steps < 12 m (length
+  |d|/0.06). Env NLMAP_NO_CLEARANCE=1 switches the rule off (compare). Checking pass tools/map/checks.py
+  (run from build_map main after prep, also with --only): clearance / joint / bump / slope / building ->
+  map_data/<name>.problems.json (errors first). Game: scripts/debug/problem_browser.gd, Ctrl+N next problem,
+  Ctrl+Shift+N back (teleports the truck onto the spot, cancels any job). tests/problem_test.tscn [-- n].
+  Fast iteration: pickle a builder with --cache, then re-run B._compute_heights() + checks.run(B, path) on it
+  (~1 min) instead of a full prep. Counts on the Rotterdam map, without -> with the rule: clearance 326 -> ~28
+  errors, joints 31 -> 5, bumps ~60, slopes ~70 (mostly short heuristic pieces / data), buildings on roads 87.
+  Cover fix: a difference in the ground-cover loop can leave a GeometryCollection with line slivers, and the
+  next intersection then failed ("mixed-dimension") and dropped the whole layer: cycle paths, footways and
+  roads were missing in ~240 tiles before 2026-11-20 (pack grew 383 -> ~430 MB when they came back).
 - Road profiles use the DSM where it is smooth along the road (|2nd difference| filtered < 0.25, so trees,
   vehicles and lamp posts don't count) and no ground was measured or it is > 2 m above the DTM
   (structures, sand bodies AHN didn't classify as ground) - not under a higher, unconnected bridge.

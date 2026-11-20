@@ -83,6 +83,11 @@ func _ready() -> void:
 		rt.name = "RouteTester"
 		rt.jobs = jobs
 		add_child(rt)
+	if map:
+		var pb := ProblemBrowser.new()
+		pb.name = "ProblemBrowser"
+		pb.main = self
+		add_child(pb)
 	var settings_panel := SettingsPanel.new()
 	settings_panel.name = "SettingsPanel"
 	add_child(settings_panel)

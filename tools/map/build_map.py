@@ -7,6 +7,7 @@ streamable tile pack for the game.
 Output (out_dir):
   <name>.nlmap   binary pack: header + tile index + zlib-compressed tile blobs
   <name>.json    manifest: tile list, bounds, spawn point
+  <name>.problems.json  checking pass (checks.py): problems with coordinates, Ctrl+N in-game
 
 Coordinates
   World grid = ETRS89 Transverse Mercator, central meridian 5.5 E (terrain.GRID_CRS), metres;
@@ -566,6 +567,20 @@ def aux_lane_dividers(tags, lanes):
 
 def cross2(a, b):
     return float(a[0] * b[1] - a[1] * b[0])
+
+
+def _metres(v):
+    """OSM length value ('4.2', '4.2 m', '13'6"') in metres, or None."""
+    if not v:
+        return None
+    v = str(v).strip().lower().replace(",", ".")
+    try:
+        if "'" in v:
+            ft, _, inch = v.partition("'")
+            return float(ft) * 0.3048 + float(inch.strip('" ') or 0) * 0.0254
+        return float(v.replace("m", "").strip())
+    except ValueError:
+        return None
 
 
 def smoothstep(x):
@@ -1458,6 +1473,40 @@ class Builder:
                                       round(float(floor - out[k]), 1), [round(float(x)) for x in c[k]]))
         return np.maximum(out, floor)
 
+    SLOW = ("cycleway", "footway", "path", "steps", "pedestrian", "bridleway", "track")
+
+    def _level_crossings(self, line_tree, rail_tree):
+        """Every point where two roads at different layers cross, or a road on a bridge crosses a
+        railway: (upper road, lower road or -1 for rail, (e, n), s on upper, s on lower,
+        clearance needed between the two surfaces in metres)."""
+        roads = self.R.roads
+        out = []
+        cls_ = [LineString(r["c"]) if len(r["c"]) >= 2 else r["line"] for r in roads]
+        layer = [eff_layer(r["tags"]) for r in roads]
+        for i, r in enumerate(roads):
+            if len(r["c"]) < 2:
+                continue
+            for j in line_tree.query(r["line"], predicate="crosses"):
+                if j <= i or len(roads[j]["c"]) < 2 or layer[i] == layer[j]:
+                    continue
+                iu, jl = (i, j) if layer[i] > layer[j] else (j, i)
+                x = roads[iu]["line"].intersection(roads[jl]["line"])
+                for pt in getattr(x, "geoms", [x]):
+                    if pt.geom_type != "Point":
+                        continue
+                    need = 3.0 if roads[jl]["tags"].get("highway") in self.SLOW else 5.0
+                    mh = _metres(roads[jl]["tags"].get("maxheight"))
+                    if mh:                     # signed height limit: a low underpass is real
+                        need = min(need, mh + 0.6)
+                    out.append((iu, jl, (pt.x, pt.y), cls_[iu].project(pt), cls_[jl].project(pt), need))
+            if rail_tree is not None and layer[i] > 0:
+                for k in rail_tree.query(r["line"], predicate="crosses"):
+                    x = r["line"].intersection(self.R.rails[k])
+                    for pt in getattr(x, "geoms", [x]):
+                        if pt.geom_type == "Point":
+                            out.append((i, -1, (pt.x, pt.y), cls_[i].project(pt), 0.0, 6.0))
+        return out
+
     def _compute_heights(self):
         """Absolute road heights (m NAP). At-grade roads follow the AHN ground profile g.
         Bridges get their deck from the DSM (or a heuristic clearance), tunnels a fixed depth;
@@ -1530,22 +1579,32 @@ class Builder:
                     deck[i] = p
         # decks measured separately meet at one height where they join (a 0.7 m step between
         # two pieces of the Beneluxplein viaduct caught trucks)
-        ends_at = defaultdict(list)
-        for i in deck:
-            ends_at[way_vids[i][0]].append((i, 0))
-            ends_at[way_vids[i][-1]].append((i, 1))
-        shift_end = defaultdict(lambda: [0.0, 0.0])
-        for v, lst in ends_at.items():
-            if len(lst) < 2:
-                continue
-            vals = [deck[i][0] if e == 0 else deck[i][-1] for i, e in lst]
-            tgt = float(np.mean(vals))
-            for (i, e), x in zip(lst, vals):
-                shift_end[i][e] = tgt - x
-        for i, (d0, d1) in shift_end.items():
-            s_ = roads[i]["s"]
-            L = max(min(40.0, s_[-1] / 2.0), 1.0)
-            deck[i] = deck[i] + d0 * smoothstep(1.0 - s_ / L) + d1 * smoothstep(1.0 - (s_[-1] - s_) / L)
+        def join_decks(how, others=None):
+            # how = "mean" (first pass) or "max" (after raising one for clearance, its neighbours
+            # follow); others: {vertex: height} of heuristic structures ending there
+            ends_at = defaultdict(list)
+            for i in deck:
+                ends_at[way_vids[i][0]].append((i, 0))
+                ends_at[way_vids[i][-1]].append((i, 1))
+            shift_end = defaultdict(lambda: [0.0, 0.0])
+            for v, lst in ends_at.items():
+                vals = [deck[i][0] if e == 0 else deck[i][-1] for i, e in lst]
+                extra = [others[v]] if others and v in others else []
+                if len(vals) + len(extra) < 2:
+                    continue
+                tgt = float(np.mean(vals)) if how == "mean" else float(max(vals + extra))
+                for (i, e), x in zip(lst, vals):
+                    if abs(tgt - x) > 0.01:
+                        shift_end[i][e] = tgt - x
+            for i, (d0, d1) in shift_end.items():
+                s_ = roads[i]["s"]
+                # blend length grows with the step (about 5 % grade), within the piece
+                L0 = max(min(max(40.0, abs(d0) / 0.05), s_[-1]), 1.0)
+                L1 = max(min(max(40.0, abs(d1) / 0.05), s_[-1]), 1.0)
+                deck[i] = deck[i] + d0 * smoothstep(1.0 - s_ / L0) + d1 * smoothstep(1.0 - (s_[-1] - s_) / L1)
+            return len(shift_end)
+
+        join_decks("mean")
         # the rest: connected structure pieces share one heuristic height
         parent = list(range(len(roads)))
 
@@ -1584,91 +1643,214 @@ class Builder:
             for m in members:
                 absval[m] = v
 
-        fixed_up, fixed_dn = {}, {}
-        for i, h in enumerate(H):
-            if h > 0:
-                vals = at_osm(i, deck[i]) if i in deck else np.full(len(way_vids[i]), absval[i])
-                for v, x in zip(way_vids[i], vals):
-                    fixed_up[v] = max(fixed_up.get(v, -1e9), float(x))
-            elif h < 0:
-                for v in way_vids[i]:
-                    fixed_dn[v] = min(fixed_dn.get(v, 1e9), absval[i])
+        # group of each heuristic structure (raised/lowered together)
+        gid = {m: k for k, members in enumerate(group.values()) for m in members}
+        gmembers = list(group.values())
 
-        def propagate(fixed, sign):
-            # sign +1: ramps down from decks; -1: ramps up from tunnels
-            best = {}
-            heap = []
-            for v, h in fixed.items():
-                best[v] = h
-                heap.append((-sign * h, v))
+        def finish():
+            fixed_up, fixed_dn = {}, {}
+            for i, h in enumerate(H):
+                if h > 0:
+                    vals = at_osm(i, deck[i]) if i in deck else np.full(len(way_vids[i]), absval[i])
+                    for v, x in zip(way_vids[i], vals):
+                        fixed_up[v] = max(fixed_up.get(v, -1e9), float(x))
+                elif h < 0:
+                    for v in way_vids[i]:
+                        fixed_dn[v] = min(fixed_dn.get(v, 1e9), absval[i])
+
+            def propagate(fixed, sign):
+                # sign +1: ramps down from decks; -1: ramps up from tunnels
+                best = {}
+                heap = []
+                for v, h in fixed.items():
+                    best[v] = h
+                    heap.append((-sign * h, v))
+                heapq.heapify(heap)
+                while heap:
+                    key, v = heapq.heappop(heap)
+                    val = -sign * key
+                    if val != best.get(v):
+                        continue
+                    for u, w in adj[v]:
+                        nval = val - sign * w
+                        if sign * (nval - G[u]) <= 0.05:
+                            continue                       # reached the real ground
+                        if u in best and sign * (best[u] - nval) >= 0:
+                            continue
+                        best[u] = nval
+                        heapq.heappush(heap, (-sign * nval, u))
+                return best
+
+            up, dn = propagate(fixed_up, 1), propagate(fixed_dn, -1)
+
+            # ceilings: a road passing under a structure stays `need` below it. Sources on the
+            # lower road's vertices, spread along the network like a ramp (so connected pieces
+            # agree) until they no longer cut into anything; footpaths that ramp up to one bridge
+            # used to run straight into the deck of the next one above them.
+            direct = defaultdict(list)
+            csrc = {}
+            for (iu, jl, pt, su, sl, need) in crossings:
+                if jl < 0 or H[jl] != 0 or H[iu] <= 0:
+                    continue
+                ru, rl = roads[iu], roads[jl]
+                hu = float(np.interp(su, ru["s"], deck[iu])) if iu in deck else absval[iu]
+                ceil_ = hu - need
+                direct[jl].append((sl, ceil_))
+                Sl = sl / max(rl["s"][-1], 1e-6) * way_s[jl][-1]
+                gr = grade_of(rl["cls"])
+                for k, v in enumerate(way_vids[jl]):
+                    if v in fixed_up or v in fixed_dn:
+                        continue
+                    val = max(ceil_ + gr * max(0.0, abs(Sl - way_s[jl][k]) - 6.0), float(G[v]))
+                    if val < csrc.get(v, 1e9):
+                        csrc[v] = val
+            cprop = dict(csrc)
+            heap = [(h_, v) for v, h_ in csrc.items()]
             heapq.heapify(heap)
             while heap:
-                key, v = heapq.heappop(heap)
-                val = -sign * key
-                if val != best.get(v):
+                val, v = heapq.heappop(heap)
+                if val != cprop.get(v):
                     continue
                 for u, w in adj[v]:
-                    nval = val - sign * w
-                    if sign * (nval - G[u]) <= 0.05:
-                        continue                       # reached the real ground
-                    if u in best and sign * (best[u] - nval) >= 0:
+                    if u in fixed_up or u in fixed_dn:
                         continue
-                    best[u] = nval
-                    heapq.heappush(heap, (-sign * nval, u))
-            return best
-
-        up, dn = propagate(fixed_up, 1), propagate(fixed_dn, -1)
-        elevated = 0
-        for i, r in enumerate(roads):
-            ids = way_vids[i]
-            hv = np.empty(len(ids))
-            for k, v in enumerate(ids):
-                if v in fixed_up:
-                    hv[k] = fixed_up[v]
-                elif v in fixed_dn:
-                    hv[k] = fixed_dn[v]
-                elif v in dn:
-                    hv[k] = dn[v]
-                elif v in up:
-                    hv[k] = up[v]
+                    nval = val + w
+                    if nval >= max(float(G[u]), up.get(u, -1e9)) - 0.02:
+                        continue                           # no longer below anything it would cap
+                    if nval < cprop.get(u, 1e9):
+                        cprop[u] = nval
+                        heapq.heappush(heap, (nval, u))
+            elevated = 0
+            for i, r in enumerate(roads):
+                ids = way_vids[i]
+                hv = np.empty(len(ids))
+                for k, v in enumerate(ids):
+                    if v in fixed_up:
+                        hv[k] = fixed_up[v]
+                    elif v in fixed_dn:
+                        hv[k] = fixed_dn[v]
+                    elif v in dn:
+                        hv[k] = dn[v]
+                    elif v in up:
+                        hv[k] = up[v]
+                    else:
+                        hv[k] = G[v]
+                r["H"] = H[i]
+                if i in deck:
+                    r["h"] = deck[i]
+                elif H[i] != 0:
+                    r["h"] = to_c(i, hv)
+                elif len(r["c"]) >= 2:
+                    # ramps: the road's own ground, raised (lowered) only where a ramp cone from a
+                    # deck (tunnel) vertex is above (below) it; dips in the ground can't add to a ramp
+                    S = r["s"] / max(r["s"][-1], 1e-6) * way_s[i][-1]
+                    gr = grade_of(r["cls"])
+                    h = r["g"].copy()
+                    for k, v in enumerate(ids):
+                        if v in fixed_up or v in up:
+                            val = fixed_up.get(v, up.get(v))
+                            h = np.maximum(h, val - gr * np.abs(S - way_s[i][k]))
+                    for k, v in enumerate(ids):
+                        if v in fixed_dn or v in dn:
+                            val = fixed_dn.get(v, dn.get(v))
+                            h = np.minimum(h, val + gr * np.abs(S - way_s[i][k]))
+                    hc = np.full(len(h), np.inf)
+                    for k, v in enumerate(ids):
+                        if v in cprop:
+                            hc = np.minimum(hc, cprop[v] + gr * np.abs(S - way_s[i][k]))
+                    for sl, cv in direct.get(i, ()):
+                        hc = np.minimum(hc, cv + gr * np.maximum(0.0, np.abs(r["s"] - sl) - 6.0))
+                    if np.isfinite(hc).any():
+                        h = np.minimum(h, np.maximum(hc, r["g"]))
+                    # meet a bridge deck / tunnel floor exactly where this road joins it
+                    for end, v in ((0, ids[0]), (1, ids[-1])):
+                        tgt = fixed_up.get(v, fixed_dn.get(v))
+                        if tgt is None:
+                            continue
+                        delta = tgt - (h[0] if end == 0 else h[-1])
+                        if 0.02 < abs(delta) < 12.0:
+                            dist_end = r["s"] if end == 0 else r["s"][-1] - r["s"]
+                            # within this road only, so its other end stays where its neighbour is;
+                            # longer for bigger steps (a ceiling below a deck can leave one)
+                            L = max(min(max(40.0, abs(delta) / 0.06), r["s"][-1]), 1.0)
+                            h = h + delta * smoothstep(1.0 - dist_end / L)
+                    r["h"] = h
                 else:
-                    hv[k] = G[v]
-            r["H"] = H[i]
-            if i in deck:
-                r["h"] = deck[i]
-            elif H[i] != 0:
-                r["h"] = to_c(i, hv)
-            elif len(r["c"]) >= 2:
-                # ramps: the road's own ground, raised (lowered) only where a ramp cone from a
-                # deck (tunnel) vertex is above (below) it; dips in the ground can't add to a ramp
-                S = r["s"] / max(r["s"][-1], 1e-6) * way_s[i][-1]
-                gr = grade_of(r["cls"])
-                h = r["g"].copy()
-                for k, v in enumerate(ids):
-                    if v in fixed_up or v in up:
-                        val = fixed_up.get(v, up.get(v))
-                        h = np.maximum(h, val - gr * np.abs(S - way_s[i][k]))
-                for k, v in enumerate(ids):
-                    if v in fixed_dn or v in dn:
-                        val = fixed_dn.get(v, dn.get(v))
-                        h = np.minimum(h, val + gr * np.abs(S - way_s[i][k]))
-                # meet a bridge deck / tunnel floor exactly where this road joins it
-                for end, v in ((0, ids[0]), (1, ids[-1])):
-                    tgt = fixed_up.get(v, fixed_dn.get(v))
-                    if tgt is None:
-                        continue
-                    delta = tgt - (h[0] if end == 0 else h[-1])
-                    if 0.02 < abs(delta) < 4.0:
-                        dist_end = r["s"] if end == 0 else r["s"][-1] - r["s"]
-                        # within this road only, so its other end stays where its neighbour is
-                        h = h + delta * smoothstep(1.0 - dist_end / max(min(40.0, r["s"][-1]), 1.0))
-                r["h"] = h
-            else:
-                r["h"] = r["g"].copy()
-            rel = r["h"] - r["g"] if len(r["h"]) else np.zeros(0)
-            r["rel"] = rel
-            r["elev"] = bool(len(rel) and (H[i] != 0 or rel.max() > 0.3 or rel.min() < -0.3))
-            elevated += r["elev"]
+                    r["h"] = r["g"].copy()
+                rel = r["h"] - r["g"] if len(r["h"]) else np.zeros(0)
+                r["rel"] = rel
+                r["elev"] = bool(len(rel) and (H[i] != 0 or rel.max() > 0.3 or rel.min() < -0.3))
+                elevated += r["elev"]
+            return elevated
+
+        # Rule: wherever two roads (or a road and a railway) cross at different levels, the upper
+        # one keeps a clearance over the lower one (5 m over roads, 3 m over cycle/foot paths, 6 m
+        # over rails). Decks that come out lower are raised (with a 4 % ramp either side; the ramps
+        # onto them then follow), tunnels below at-grade roads go deeper. Repeated until it holds,
+        # because raising a deck can lift ramps that cross something else.
+        crossings = self._level_crossings(line_tree, rail_tree)
+        self._crossings = crossings
+        if os.environ.get("NLMAP_NO_CLEARANCE"):          # debug: compare without the rule
+            crossings = []
+        adjusted = set()
+        moved = defaultdict(float)
+
+        for it in range(5):
+            elevated = finish()
+            n_fix = 0
+            for (iu, jl, pt, su, sl, need) in crossings:
+                ru = roads[iu]
+                hu = float(np.interp(su, ru["s"], ru["h"]))
+                if jl >= 0:
+                    rl = roads[jl]
+                    hl = float(np.interp(sl, rl["s"], rl["h"]))
+                else:
+                    hl = float(self.T.raster(np.array([pt[0]]), np.array([pt[1]]))[0])
+                short = need - (hu - hl)
+                if short <= 0.05 or short > 12.0:
+                    continue                  # fine, or nonsense data: left to the checking pass
+                key = iu if H[iu] > 0 else jl
+                if moved[key] + short > 8.0:
+                    continue                  # don't chase a ramp that keeps following (data problem)
+                if H[iu] > 0:
+                    if jl >= 0 and hl - float(np.interp(sl, roads[jl]["s"], roads[jl]["g"])) > 0.5:
+                        continue              # the road below is itself raised there: not the deck's fault
+                    if iu not in deck:
+                        # a heuristic piece gets its own profile, so only it is raised (raising the
+                        # whole flat group made steps where the group meets measured decks)
+                        deck[iu] = np.full(len(ru["s"]), float(absval[iu]))
+                    if iu in deck:
+                        tgt = hu + short + 0.05
+                        cone = tgt - 0.04 * np.maximum(0.0, np.abs(ru["s"] - su) - 12.0)
+                        deck[iu] = np.maximum(deck[iu], cone)
+                    else:
+                        for m in gmembers[gid[iu]]:
+                            absval[m] += short + 0.05
+                elif jl >= 0 and H[jl] < 0:
+                    if abs(hu - float(np.interp(su, ru["s"], ru["g"]))) > 0.5:
+                        continue              # the road above dips with the tunnel: lowering won't help
+                    for m in gmembers[gid[jl]]:
+                        absval[m] -= short + 0.05
+                else:
+                    continue
+                adjusted.add(key)
+                moved[key] += short + 0.05
+                n_fix += 1
+            if n_fix:
+                hv = {}
+                for i_, h_ in enumerate(H):
+                    if h_ > 0 and i_ not in deck:
+                        for v in (way_vids[i_][0], way_vids[i_][-1]):
+                            hv[v] = max(hv.get(v, -1e9), absval[i_])
+                join_decks("max", hv)
+            if n_fix == 0:
+                break
+        else:
+            elevated = finish()
+        elevated = sum(1 for r in roads if r.get("elev"))
+        self._clearance_fixed = len(adjusted)
+        print(f"  clearance rule: {len(crossings)} level crossings, {len(adjusted)} structures raised/lowered "
+              f"({it + 1} passes)", flush=True)
         nb = sum(1 for h in H if h > 0)
         nt = sum(1 for h in H if h < 0)
         print(f"  heights: {nb} bridge ways ({len(deck)} with measured deck), {nt} tunnel ways, "
@@ -2253,8 +2435,13 @@ class Builder:
     def _robust_intersection(g, remaining):
         """Intersection that survives GEOS topology errors: snap both sides, else clean them with
         a tiny buffer, else intersect piece by piece and skip only the pieces that still fail."""
-        for fix in (lambda x: shapely.set_precision(shapely.make_valid(x), SNAP),
-                    lambda x: shapely.make_valid(x).buffer(0.002).buffer(-0.002)):
+        def polys_only(x):
+            ps = [p for p in polys_of(shapely.make_valid(x)) if p.area > 0.0]
+            return MultiPolygon(ps) if ps else Polygon()
+        # usually "mixed-dimension" input: a difference left slivers as lines; keep the polygons
+        for fix in (lambda x: shapely.set_precision(polys_only(x), SNAP),
+                    lambda x: polys_only(x).buffer(0.002, quad_segs=1, join_style="mitre")
+                    .buffer(-0.002, quad_segs=1, join_style="mitre")):
             try:
                 return shapely.intersection(fix(g), fix(remaining), grid_size=SNAP)
             except shapely.errors.GEOSException:
@@ -2365,6 +2552,9 @@ class Builder:
                 tri_sets.append((colour, self._drape(g, grid)))
                 try:
                     remaining = shapely.difference(remaining, g, grid_size=SNAP)
+                    if remaining.geom_type == "GeometryCollection":     # drop line/point slivers
+                        rp = [p for p in polys_of(remaining) if p.area > 0.0]
+                        remaining = MultiPolygon(rp) if rp else Polygon()
                 except shapely.errors.GEOSException:
                     pass
             if not remaining.is_empty:
@@ -2726,6 +2916,10 @@ def main():
 
     os.makedirs(args.out_dir, exist_ok=True)
     pack_path = os.path.join(args.out_dir, args.name + ".nlmap")
+    # checking pass over the whole prepared map (also with --only): Ctrl+N in-game visits them
+    import checks
+    print("Checking the map...", flush=True)
+    checks.run(B, os.path.join(args.out_dir, args.name + ".problems.json"))
     index = []
     t0 = time.time()
     totals = defaultdict(int)
