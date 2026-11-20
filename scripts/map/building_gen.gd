@@ -9,18 +9,21 @@ extends RefCounted
 enum { GENERIC, HOUSE, APARTMENTS, INDUSTRIAL, OFFICE, GREENHOUSE, CHURCH, TANK, SHED, FARM }
 enum { FLAT, GABLED, HIPPED, PYRAMIDAL }
 
-const ROOF_GRAVEL := Color(0.40, 0.40, 0.39)
-const ROOF_METAL := Color(0.55, 0.57, 0.58)
-const ROOF_TILES: Array[Color] = [Color(0.55, 0.24, 0.16), Color(0.21, 0.21, 0.23), Color(0.62, 0.30, 0.18),
-	Color(0.30, 0.28, 0.27), Color(0.45, 0.20, 0.15), Color(0.21, 0.21, 0.23)]
+const ROOF_GRAVEL := Color(0.435, 0.427, 0.408)
+const ROOF_METAL := Color(0.424, 0.447, 0.463)      # kit GALV_DK
+const ROOF_TILES: Array[Color] = [Color(0.55, 0.24, 0.16), Color(0.22, 0.23, 0.24), Color(0.62, 0.30, 0.18),
+	Color(0.30, 0.28, 0.27), Color(0.45, 0.20, 0.15), Color(0.22, 0.23, 0.24)]
 const ROOF_THATCH := Color(0.42, 0.36, 0.24)
 const ROOF_SLATE := Color(0.24, 0.26, 0.29)
-const GLASS: Array[Color] = [Color(0.13, 0.17, 0.21), Color(0.16, 0.20, 0.25), Color(0.11, 0.14, 0.17)]
-const FRAME_WHITE := Color(0.88, 0.88, 0.85)
-const FRAME_DARK := Color(0.20, 0.21, 0.22)
-const DOOR_COLOURS: Array[Color] = [Color(0.15, 0.25, 0.40), Color(0.35, 0.12, 0.10), Color(0.12, 0.28, 0.18),
+const GLASS: Array[Color] = [Color(0.16, 0.21, 0.26), Color(0.18, 0.22, 0.27), Color(0.14, 0.18, 0.23)]
+const FRAME_WHITE := Color(0.90, 0.89, 0.85)
+const FRAME_DARK := Color(0.22, 0.23, 0.24)        # anthracite, as the kit
+const DOOR_COLOURS: Array[Color] = [Color(0.15, 0.25, 0.40), Color(0.35, 0.12, 0.10), Color(0.13, 0.30, 0.22),
 	Color(0.22, 0.22, 0.24), Color(0.85, 0.85, 0.82)]
-const LOADING_DOOR := Color(0.58, 0.60, 0.62)
+const LOADING_DOOR := Color(0.706, 0.725, 0.741)  # kit GALV
+const CONCRETE_LT := Color(0.776, 0.773, 0.749)   # kit coping / light concrete
+const PLINTH_BRICK := Color(0.45, 0.26, 0.20)
+const PLINTH_CONCRETE := Color(0.60, 0.59, 0.56)
 const MAX_WINDOW_TRIS := 300000
 
 
@@ -64,7 +67,7 @@ static func _building(b: TileBuilder._Buf, w: TileBuilder._Buf, coll: PackedVect
 	var flat := roof == FLAT or not styled
 	var parapet := 0.35 if flat and styled and kind in [APARTMENTS, OFFICE, GENERIC, INDUSTRIAL] and top - base > 4.0 else 0.0
 	var plinth := 0.55 if styled and kind in [HOUSE, APARTMENTS, OFFICE, GENERIC, CHURCH] else 0.0
-	var plinth_col := col.darkened(0.35)
+	var plinth_col := PLINTH_CONCRETE if kind in [APARTMENTS, OFFICE] else PLINTH_BRICK
 	var wall_top := top + parapet
 	for k in cnt:
 		var p0 := poly[k]
@@ -73,7 +76,7 @@ static func _building(b: TileBuilder._Buf, w: TileBuilder._Buf, coll: PackedVect
 		if d.length_squared() < 0.0001:
 			continue
 		var nrm := Vector3(-d.y, 0.0, d.x).normalized()
-		var shade := 0.82 + 0.18 * absf(nrm.dot(Vector3(0.6, 0.0, 0.8)))
+		var shade := 0.92 + 0.08 * absf(nrm.dot(Vector3(0.6, 0.0, 0.8)))
 		var wc := col * Color(shade, shade, shade)
 		var t0 := Vector3(p0.x, wall_top, p0.y)
 		var t1 := Vector3(p1.x, wall_top, p1.y)
@@ -86,6 +89,13 @@ static func _building(b: TileBuilder._Buf, w: TileBuilder._Buf, coll: PackedVect
 			b.quad(m0, m1, b1, b0, nrm, plinth_col * Color(shade, shade, shade))
 		else:
 			b.quad(t0, t1, b1, b0, nrm, wc)
+		if parapet > 0.0:       # light concrete coping on the parapet: a 0.12 m band + the top
+			var c0 := t0 + Vector3(0, 0.02, 0)
+			var c1 := t1 + Vector3(0, 0.02, 0)
+			var cs := Vector3(0, 0.14, 0)
+			var o := nrm * 0.04
+			b.quad(c0 + o, c1 + o, c1 + o - cs, c0 + o - cs, nrm, CONCRETE_LT * Color(shade, shade, shade))
+			b.quad(c0 - nrm * 0.25, c1 - nrm * 0.25, c1 + o, c0 + o, Vector3.UP, CONCRETE_LT)
 		coll.append_array([t0, t1, b1, t0, b1, b0])
 		if parapet > 0.0:       # inner face of the parapet
 			var r0 := Vector3(p0.x, top, p0.y)
@@ -174,7 +184,7 @@ static func _pitched(b: TileBuilder._Buf, top: float, col: Color, st: Dictionary
 			var g1: Vector3 = P.call(s * hl, hw, top)
 			var g2: Vector3 = P.call(s * hl, 0.0, ridge)
 			var gn := Vector3(a.x * s, 0.0, a.y * s)
-			var shade := 0.82 + 0.18 * absf(gn.dot(Vector3(0.6, 0.0, 0.8)))
+			var shade := 0.92 + 0.08 * absf(gn.dot(Vector3(0.6, 0.0, 0.8)))
 			b.tri(g0, g1, g2, gn, col * Color(shade, shade, shade))
 		return
 	# hipped / pyramidal

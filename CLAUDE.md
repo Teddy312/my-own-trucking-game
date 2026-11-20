@@ -413,6 +413,9 @@ When the user reports a bug:
   PROP_YAW turns the old prop frame (+Z to the road) into the kit frames. Trees = road kit tree_<species> (Props.tree
   fallback), turbines = MapStreamer.kit_turbine (Hub + 3 Blades in a rotor node). Not yet: hm plate digits, signs,
   traffic lights, pylons, fences, noise barriers, bus stops (road_kit "use" says where each comes from).
+  Building palette follows the kits (building_gen.gd): anthracite frames/tiles, GALV loading doors + metal roofs,
+  brick plinths (concrete on apartments/offices), CONCRETE_LT coping on parapets, wall shade 0.92-1.0;
+  build_map INDUSTRIAL cladding = GALV / GALV_DK / CONCRETE_LT / green-grey / dark green.
 - Known limits: open North Sea missing (extractor skips natural=coastline), rail bridges are not raised
   (rails follow the AHN ground). AHN only covers the Rotterdam blocks above.
 

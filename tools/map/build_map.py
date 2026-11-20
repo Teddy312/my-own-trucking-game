@@ -285,7 +285,8 @@ def road_geometry(t, where=None):
 
 # ---------------------------------------------------------------- buildings
 BRICK = [rgb("#9a5a44"), rgb("#8c4f3c"), rgb("#a3684e"), rgb("#7f4a3a"), rgb("#b07a5c"), rgb("#9b8a76")]
-INDUSTRIAL = [rgb("#b8bcbf"), rgb("#9fa7ad"), rgb("#7e8b96"), rgb("#c9c6bd"), rgb("#6d7e8c"), rgb("#a9b3a0")]
+INDUSTRIAL = [rgb("#b4b9bd"), rgb("#6c7276"), rgb("#c6c5bf"), rgb("#b4b9bd"), (0.46, 0.53, 0.48, 1.0), (0.10, 0.24, 0.17, 1.0),
+              rgb("#9fa7ad")]   # kit GALV / GALV_DK / CONCRETE_LT, green-grey, dark green cladding
 OFFICE = [rgb("#c2c4c6"), rgb("#9aa6b2"), rgb("#d0cbc1"), rgb("#8a9299")]
 TANK = [rgb("#e4e6e6"), rgb("#d2d6d8"), rgb("#c8ccd0")]
 
