@@ -1,0 +1,2715 @@
+{
+ "about": "Written by tools/models/build_infra.py: Dutch road-infrastructure kit for the map generator. parts = glb models (nodes with identity transforms; 'assembly' says where each node goes and how it scales; expressions use the variables named in the part's assembly), profiles = 2D cross-sections to sweep along road edges. Do not hand-edit: change the script and re-run it.",
+ "frames": {
+  "point": "piers, abutments, gantries, portal: +Y up, +Z along the road / bridge axis, +X across (= the left side when facing +Z, as in the vehicles)",
+  "edge": "linear pieces, repeat pieces and profiles: X = out (horizontal, away from the traffic), Y = up, Z = X x Y; Godot: Basis(out, Vector3.UP, out.cross(Vector3.UP)). Same model on both road sides.",
+  "units": "metres; 'unit' on a node = the modelled length along its stretch axis"
+ },
+ "palette": {
+  "concrete": [
+   0.655,
+   0.647,
+   0.624
+  ],
+  "concrete_lt": [
+   0.776,
+   0.773,
+   0.749
+  ],
+  "concrete_dk": [
+   0.435,
+   0.427,
+   0.408
+  ],
+  "galv": [
+   0.706,
+   0.725,
+   0.741
+  ],
+  "galv_dk": [
+   0.424,
+   0.447,
+   0.463
+  ],
+  "tunnel_grey": [
+   0.553,
+   0.545,
+   0.522
+  ],
+  "tile": [
+   0.9,
+   0.9,
+   0.86
+  ],
+  "grass": [
+   0.42,
+   0.55,
+   0.3
+  ],
+  "stone": [
+   0.53,
+   0.51,
+   0.48
+  ],
+  "asphalt": [
+   0.24,
+   0.24,
+   0.25
+  ]
+ },
+ "parts": {
+  "pier_hammerhead": {
+   "file": "res://assets/models/infra/pier_hammerhead.glb",
+   "kind": "pier",
+   "tris": 296,
+   "nodes": {
+    "Footing": {
+     "tris": 44,
+     "bounds": [
+      [
+       -1.6,
+       -1.0,
+       -1.6
+      ],
+      [
+       1.6,
+       0.15,
+       1.6
+      ]
+     ],
+     "stretch": null,
+     "place": "position (0, 0, 0); top at y 0.15, buried to y -1.0"
+    },
+    "Shaft": {
+     "tris": 64,
+     "bounds": [
+      [
+       -0.8,
+       0.0,
+       -0.8
+      ],
+      [
+       0.8,
+       1.0,
+       0.8
+      ]
+     ],
+     "stretch": "y",
+     "unit": 1.0,
+     "place": "position (0, 0, 0), scale y = H - deck_seat_above_cap_origin"
+    },
+    "Cap": {
+     "tris": 188,
+     "bounds": [
+      [
+       -4.62,
+       -0.02,
+       -0.92
+      ],
+      [
+       4.62,
+       2.15,
+       0.92
+      ]
+     ],
+     "stretch": "x (optional)",
+     "place": "position (0, H - deck_seat_above_cap_origin, 0); optional scale x = clamp((deck_width - 2.8) / 9.2, 0.75, 1.35)"
+    }
+   },
+   "about": "Single round column (d 1.6 m) with a tapered hammerhead cap beam: the standard Dutch motorway viaduct pier (over/along A-roads, e.g. A15/A16 viaducts).",
+   "frame": "origin on the ground at the column axis; +Z along the bridge axis, +X across the deck",
+   "dims": {
+    "column_diameter": 1.6,
+    "cap_width_x": 9.2,
+    "cap_depth_z": 1.8,
+    "cap_height": 2.0,
+    "deck_seat_above_cap_origin": 2.15,
+    "footing": [
+     3.2,
+     3.2
+    ],
+    "min_height": 2.65
+   },
+   "assembly": {
+    "H": "ground to deck underside (= road surface - deck thickness)",
+    "Footing": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Shaft": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      1,
+      "H - 2.15",
+      1
+     ]
+    },
+    "Cap": {
+     "position": [
+      0,
+      "H - 2.15",
+      0
+     ],
+     "scale": [
+      "s_x",
+      1,
+      1
+     ]
+    }
+   },
+   "attach": {
+    "deck_underside_y": "H",
+    "bearings_x": [
+     -3.4,
+     -1.15,
+     1.15,
+     3.4
+    ]
+   },
+   "use": {
+    "classes": [
+     "motorway",
+     "trunk",
+     "motorway_link",
+     "trunk_link",
+     "primary"
+    ],
+    "deck_width": [
+     7.0,
+     15.0
+    ],
+    "height_H": [
+     3.0,
+     25.0
+    ],
+    "span": [
+     20.0,
+     45.0
+    ],
+    "note": "one per carriageway deck; two side by side (0.3 x deck width off the axis) for decks wider than 15 m; the current generator uses PILLAR_SPACING 35 m"
+   }
+  },
+  "pier_bent": {
+   "file": "res://assets/models/infra/pier_bent.glb",
+   "kind": "pier",
+   "tris": 376,
+   "nodes": {
+    "Footing": {
+     "tris": 88,
+     "bounds": [
+      [
+       -4.7,
+       -1.0,
+       -1.1
+      ],
+      [
+       4.7,
+       0.15,
+       1.1
+      ]
+     ],
+     "stretch": null,
+     "place": "position (0, 0, 0)"
+    },
+    "Shaft": {
+     "tris": 112,
+     "bounds": [
+      [
+       -4.2,
+       0.0,
+       -0.585
+      ],
+      [
+       4.2,
+       1.0,
+       0.585
+      ]
+     ],
+     "stretch": "y",
+     "unit": 1.0,
+     "place": "both columns; scale y = H - deck_seat_above_cap_origin"
+    },
+    "Cap": {
+     "tris": 176,
+     "bounds": [
+      [
+       -5.42,
+       0.0,
+       -0.82
+      ],
+      [
+       5.42,
+       1.65,
+       0.82
+      ]
+     ],
+     "stretch": null,
+     "place": "position (0, H - deck_seat_above_cap_origin, 0)"
+    }
+   },
+   "about": "Two round columns (d 1.2 m, 7.2 m apart) under a cross beam: urban viaducts, wide slip-road decks, decks over local roads where one column would stand in the road below.",
+   "frame": "origin on the ground at the bent's centre; +Z along the bridge axis, +X across",
+   "dims": {
+    "column_diameter": 1.2,
+    "column_x": [
+     -3.6,
+     3.6
+    ],
+    "cap_width_x": 10.8,
+    "cap_depth_z": 1.6,
+    "cap_height": 1.5,
+    "deck_seat_above_cap_origin": 1.65,
+    "min_height": 2.15
+   },
+   "assembly": {
+    "H": "ground to deck underside",
+    "Footing": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Shaft": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      1,
+      "H - 1.65",
+      1
+     ]
+    },
+    "Cap": {
+     "position": [
+      0,
+      "H - 1.65",
+      0
+     ]
+    }
+   },
+   "attach": {
+    "deck_underside_y": "H",
+    "bearings_x": [
+     -4.2,
+     -1.4,
+     1.4,
+     4.2
+    ]
+   },
+   "use": {
+    "classes": [
+     "motorway_link",
+     "trunk_link",
+     "primary",
+     "secondary",
+     "tertiary"
+    ],
+    "deck_width": [
+     8.0,
+     13.0
+    ],
+    "height_H": [
+     3.0,
+     15.0
+    ],
+    "span": [
+     15.0,
+     35.0
+    ]
+   }
+  },
+  "pier_wall": {
+   "file": "res://assets/models/infra/pier_wall.glb",
+   "kind": "pier",
+   "tris": 296,
+   "nodes": {
+    "Footing": {
+     "tris": 20,
+     "bounds": [
+      [
+       -4.8,
+       -2.5,
+       -1.5
+      ],
+      [
+       4.8,
+       0.3,
+       1.5
+      ]
+     ],
+     "stretch": null,
+     "place": "position (0, 0, 0); over water put y 0 at water level - 0.5 (the pile cap then just shows), on land at the ground"
+    },
+    "Shaft": {
+     "tris": 44,
+     "bounds": [
+      [
+       -3.966,
+       -0.0,
+       -0.7
+      ],
+      [
+       3.966,
+       1.0,
+       0.7
+      ]
+     ],
+     "stretch": "y (and optional x)",
+     "unit": 1.0,
+     "place": "scale (s_x, H - deck_seat_above_cap_origin, 1)"
+    },
+    "Cap": {
+     "tris": 232,
+     "bounds": [
+      [
+       -4.156,
+       -0.05,
+       -0.9
+      ],
+      [
+       4.156,
+       0.95,
+       0.9
+      ]
+     ],
+     "stretch": "x (optional)",
+     "place": "position (0, H - deck_seat_above_cap_origin, 0), scale x s_x"
+    }
+   },
+   "about": "Wall pier: a 1.4 m thick, 8 m wide concrete blade with round noses, on a pile cap. Bridges over rivers, harbours and canals (the noses point along the water flow, i.e. along X).",
+   "frame": "origin at the top of the pile cap / bed level at the pier centre; +Z along the bridge axis, +X across the deck (the blade's long axis)",
+   "dims": {
+    "blade_width_x": 8.0,
+    "blade_thickness_z": 1.4,
+    "cap_height": 0.8,
+    "deck_seat_above_cap_origin": 0.9500000000000001,
+    "pile_cap": [
+     9.6,
+     3.0
+    ],
+    "min_height": 1.4500000000000002
+   },
+   "assembly": {
+    "H": "footing origin to deck underside",
+    "s_x": "clamp(deck_width / 10.0, 0.75, 1.6)",
+    "Footing": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      "s_x",
+      1,
+      1
+     ]
+    },
+    "Shaft": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      "s_x",
+      "H - 0.95",
+      1
+     ]
+    },
+    "Cap": {
+     "position": [
+      0,
+      "H - 0.95",
+      0
+     ],
+     "scale": [
+      "s_x",
+      1,
+      1
+     ]
+    }
+   },
+   "attach": {
+    "deck_underside_y": "H",
+    "bearings_x": [
+     -3.0,
+     -1.0,
+     1.0,
+     3.0
+    ]
+   },
+   "use": {
+    "classes": [
+     "motorway",
+     "trunk",
+     "primary",
+     "secondary",
+     "tertiary",
+     "unclassified"
+    ],
+    "where": "pier standing in water (water polygon below the pier point) or big river bridges",
+    "deck_width": [
+     7.0,
+     16.0
+    ],
+    "height_H": [
+     2.0,
+     30.0
+    ],
+    "span": [
+     25.0,
+     80.0
+    ]
+   }
+  },
+  "pier_slender": {
+   "file": "res://assets/models/infra/pier_slender.glb",
+   "kind": "pier",
+   "tris": 180,
+   "nodes": {
+    "Footing": {
+     "tris": 56,
+     "bounds": [
+      [
+       -0.6,
+       -0.6,
+       -0.6
+      ],
+      [
+       0.6,
+       0.19,
+       0.6
+      ]
+     ],
+     "stretch": null,
+     "place": "position (0, 0, 0)"
+    },
+    "Shaft": {
+     "tris": 40,
+     "bounds": [
+      [
+       -0.22,
+       0.0,
+       -0.209
+      ],
+      [
+       0.22,
+       1.0,
+       0.209
+      ]
+     ],
+     "stretch": "y",
+     "unit": 1.0,
+     "place": "scale y = H - deck_seat_above_cap_origin"
+    },
+    "Cap": {
+     "tris": 84,
+     "bounds": [
+      [
+       -0.9,
+       -0.0,
+       -0.247
+      ],
+      [
+       0.9,
+       0.41,
+       0.247
+      ]
+     ],
+     "stretch": null,
+     "place": "position (0, H - deck_seat_above_cap_origin, 0)"
+    }
+   },
+   "about": "Slender painted steel column (d 0.44 m) with a small fork head: cycle and foot bridges, light decks.",
+   "frame": "origin on the ground at the column axis; +Z along the bridge axis",
+   "dims": {
+    "column_diameter": 0.44,
+    "cap_width_x": 1.8,
+    "deck_seat_above_cap_origin": 0.41,
+    "min_height": 0.9099999999999999
+   },
+   "assembly": {
+    "H": "ground to deck underside",
+    "Footing": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Shaft": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      1,
+      "H - 0.41",
+      1
+     ]
+    },
+    "Cap": {
+     "position": [
+      0,
+      "H - 0.41",
+      0
+     ]
+    }
+   },
+   "attach": {
+    "deck_underside_y": "H"
+   },
+   "use": {
+    "classes": [
+     "cycleway",
+     "footway",
+     "path",
+     "pedestrian",
+     "bridleway"
+    ],
+    "deck_kind": "light (rulebook deck_thickness.light 0.5 m)",
+    "deck_width": [
+     2.5,
+     6.0
+    ],
+    "height_H": [
+     2.0,
+     12.0
+    ],
+    "span": [
+     12.0,
+     30.0
+    ]
+   }
+  },
+  "railing_post": {
+   "file": "res://assets/models/infra/railing_post.glb",
+   "kind": "repeat",
+   "tris": 36,
+   "nodes": {
+    "Post": {
+     "tris": 36,
+     "bounds": [
+      [
+       -0.09,
+       0.0,
+       -0.08
+      ],
+      [
+       0.09,
+       1.04,
+       0.08
+      ]
+     ]
+    }
+   },
+   "about": "Galvanised railing post of the viaduct edge railing (the rails are swept: profile viaduct_edge).",
+   "frame": "edge frame (X out, Y up, Z along); origin at the post foot",
+   "dims": {
+    "height": 1.04
+   },
+   "place": {
+    "profile": "viaduct_edge",
+    "at": [
+     0.42,
+     0.25
+    ],
+    "spacing": 2.0
+   },
+   "use": {
+    "profiles": [
+     "viaduct_edge",
+     "trough_wall_cap"
+    ]
+   }
+  },
+  "cycle_railing_bay": {
+   "file": "res://assets/models/infra/cycle_railing_bay.glb",
+   "kind": "repeat",
+   "tris": 96,
+   "nodes": {
+    "Bay": {
+     "tris": 96,
+     "bounds": [
+      [
+       -0.07,
+       0.0,
+       -0.07
+      ],
+      [
+       0.07,
+       1.3,
+       1.298
+      ]
+     ]
+    }
+   },
+   "about": "One 1.5 m bay of a cycle/foot bridge railing (1.30 m, Dutch minimum for cycle bridges): post at z 0 and six balusters; top, middle and kick rails are swept (profile cycle_bridge_edge).",
+   "frame": "edge frame; origin at the post foot on the deck edge",
+   "dims": {
+    "height": 1.3,
+    "bay": 1.5
+   },
+   "place": {
+    "profile": "cycle_bridge_edge",
+    "at": [
+     0.08,
+     0.05
+    ],
+    "spacing": 1.5,
+    "note": "the bay fills z 0..1.5 m; add one extra Bay (or just a post) at the end of the run"
+   },
+   "use": {
+    "classes": [
+     "cycleway",
+     "footway",
+     "path"
+    ]
+   }
+  },
+  "lamp_bracket": {
+   "file": "res://assets/models/infra/lamp_bracket.glb",
+   "kind": "repeat",
+   "tris": 144,
+   "nodes": {
+    "Lamp": {
+     "tris": 144,
+     "bounds": [
+      [
+       -2.65,
+       0.0,
+       -0.18
+      ],
+      [
+       0.18,
+       10.32,
+       0.18
+      ]
+     ]
+    }
+   },
+   "about": "10 m motorway lamp mast with a 2 m outreach arm, standing on the edge beam of a viaduct (or behind the guardrail on an embankment). The arm reaches over the road (towards -X in the edge frame).",
+   "frame": "edge frame; origin at the mast foot",
+   "dims": {
+    "height": 10.32,
+    "outreach": 2.6
+   },
+   "attach": {
+    "light_at": [
+     -2.25,
+     10.1,
+     0.0
+    ]
+   },
+   "place": {
+    "profile": "viaduct_edge",
+    "at": [
+     0.42,
+     0.25
+    ],
+    "spacing": 40.0,
+    "note": "Dutch motorways are mostly unlit outside junctions: use near junctions, on urban viaducts and in tunnel approaches; skip it elsewhere"
+   },
+   "use": {
+    "classes": [
+     "motorway",
+     "trunk",
+     "primary",
+     "motorway_link",
+     "trunk_link"
+    ]
+   }
+  },
+  "drain_spout": {
+   "file": "res://assets/models/infra/drain_spout.glb",
+   "kind": "repeat",
+   "tris": 36,
+   "nodes": {
+    "Spout": {
+     "tris": 36,
+     "bounds": [
+      [
+       -0.02,
+       -0.15,
+       -0.09
+      ],
+      [
+       0.364,
+       0.09,
+       0.09
+      ]
+     ]
+    }
+   },
+   "about": "Drain spout sticking out of the edge beam's outer face below the deck (water stains are left to the material).",
+   "frame": "edge frame; origin on the outer face of the edge beam",
+   "dims": {
+    "length": 0.37
+   },
+   "place": {
+    "profile": "viaduct_edge",
+    "at": [
+     0.8,
+     -0.55
+    ],
+    "spacing": 10.0
+   },
+   "use": {
+    "profiles": [
+     "viaduct_edge"
+    ]
+   }
+  },
+  "guardrail_post": {
+   "file": "res://assets/models/infra/guardrail_post.glb",
+   "kind": "repeat",
+   "tris": 24,
+   "nodes": {
+    "Post": {
+     "tris": 24,
+     "bounds": [
+      [
+       0.085,
+       -0.4,
+       -0.035
+      ],
+      [
+       0.29,
+       0.72,
+       0.035
+      ]
+     ]
+    }
+   },
+   "about": "Guardrail post + spacer for runs swept with profile w_beam (curved runs).",
+   "frame": "edge frame; origin on the ground below the beam's traffic face",
+   "dims": {
+    "height": 0.72
+   },
+   "place": {
+    "profile": "w_beam",
+    "at": [
+     0.0,
+     0.0
+    ],
+    "spacing": 4.0,
+    "note": "2.0 m spacing for higher containment (bridge approaches, gore noses)"
+   },
+   "use": {
+    "classes": [
+     "motorway",
+     "trunk",
+     "motorway_link",
+     "trunk_link",
+     "primary"
+    ]
+   }
+  },
+  "abutment": {
+   "file": "res://assets/models/infra/abutment.glb",
+   "kind": "abutment",
+   "tris": 174,
+   "nodes": {
+    "Seat": {
+     "tris": 40,
+     "bounds": [
+      [
+       -0.5,
+       -2.37,
+       -0.5
+      ],
+      [
+       0.5,
+       0.0,
+       1.01
+      ]
+     ],
+     "stretch": "x",
+     "unit": 1.0,
+     "place": "position (0, 0, 0), scale x = W"
+    },
+    "Bearing": {
+     "tris": 24,
+     "bounds": [
+      [
+       -0.27,
+       -1.44,
+       0.18
+      ],
+      [
+       0.27,
+       -1.35,
+       0.72
+      ]
+     ],
+     "stretch": null,
+     "place": "one every ~2.5 m across: position (x_i, 0, 0), |x_i| <= W/2 - 0.6"
+    },
+    "WingL": {
+     "tris": 24,
+     "bounds": [
+      [
+       -0.02,
+       -2.6,
+       -3.125
+      ],
+      [
+       0.5,
+       0.32,
+       1.05
+      ]
+     ],
+     "stretch": null,
+     "place": "position (W/2, 0, 0)"
+    },
+    "WingR": {
+     "tris": 24,
+     "bounds": [
+      [
+       -0.5,
+       -2.6,
+       -3.125
+      ],
+      [
+       0.02,
+       0.32,
+       1.05
+      ]
+     ],
+     "stretch": null,
+     "place": "position (-W/2, 0, 0)"
+    },
+    "Slope": {
+     "tris": 32,
+     "bounds": [
+      [
+       -0.5,
+       -1.0,
+       0.0
+      ],
+      [
+       0.5,
+       -0.0,
+       1.5
+      ]
+     ],
+     "stretch": "x, y, z",
+     "unit": 1.0,
+     "place": "position (0, 0, slope_origin_z), scale (W + 0.9, H, H)"
+    },
+    "ConeL": {
+     "tris": 9,
+     "bounds": [
+      [
+       0.0,
+       -1.0,
+       0.0
+      ],
+      [
+       2.0,
+       0.0,
+       1.5
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0,
+     "place": "position (W/2 + 0.45, 0, slope_origin_z), scale H"
+    },
+    "ConeR": {
+     "tris": 9,
+     "bounds": [
+      [
+       -2.0,
+       -1.0,
+       0.0
+      ],
+      [
+       0.0,
+       0.0,
+       1.5
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0,
+     "place": "position (-W/2 - 0.45, 0, slope_origin_z), scale H"
+    },
+    "Toe": {
+     "tris": 12,
+     "bounds": [
+      [
+       -0.5,
+       -0.05,
+       -0.3
+      ],
+      [
+       0.5,
+       0.25,
+       0.6
+      ]
+     ],
+     "stretch": "x",
+     "unit": 1.0,
+     "place": "position (0, -H, slope_origin_z + 1.5 H), scale x = W + 0.9"
+    }
+   },
+   "about": "Spill-through bridge end (landhoofd) as used on most Dutch viaducts: backwall + bearing shelf at the top of the embankment, short wing walls, a 1:1.5 stone/concrete revetment slope under the deck end down to the road below, and quarter cones that turn it into the 1:2 grass side slopes of the approach embankment (no vertical walls where the road meets the bridge).",
+   "frame": "origin on the bridge axis at road-surface height on the expansion joint (deck end); +Z points over the span (towards the bridge), -Z back along the approach embankment, +X across (left)",
+   "dims": {
+    "deck_thickness": 1.2,
+    "bearing_shelf_y": -1.35,
+    "shelf_bottom_y": -2.35,
+    "shelf_front_z": 1.0,
+    "front_slope": "1:1.5",
+    "side_slope": "1:2.0",
+    "slope_origin_z": -2.525,
+    "wing_thickness": 0.45,
+    "wing_length": 4.125,
+    "min_H": 3.0
+   },
+   "assembly": {
+    "W": "deck width between the outer faces of the edge beams",
+    "H": "road surface at the joint above the ground in front of the abutment",
+    "Seat": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      "W",
+      1,
+      1
+     ]
+    },
+    "Bearing": {
+     "position": [
+      "x_i",
+      0,
+      0
+     ],
+     "every": 2.5
+    },
+    "WingL": {
+     "position": [
+      "W/2",
+      0,
+      0
+     ]
+    },
+    "WingR": {
+     "position": [
+      "-W/2",
+      0,
+      0
+     ]
+    },
+    "Slope": {
+     "position": [
+      0,
+      0,
+      -2.525
+     ],
+     "scale": [
+      "W + 0.9",
+      "H",
+      "H"
+     ]
+    },
+    "ConeL": {
+     "position": [
+      "W/2 + 0.45",
+      0,
+      -2.525
+     ],
+     "scale": [
+      "H",
+      "H",
+      "H"
+     ]
+    },
+    "ConeR": {
+     "position": [
+      "-W/2 - 0.45",
+      0,
+      -2.525
+     ],
+     "scale": [
+      "H",
+      "H",
+      "H"
+     ]
+    },
+    "Toe": {
+     "position": [
+      0,
+      "-H",
+      "-2.525 + 1.5 H"
+     ],
+     "scale": [
+      "W + 0.9",
+      1,
+      1
+     ]
+    }
+   },
+   "attach": {
+    "deck_end_z": 0.0,
+    "deck_underside_y": -1.2,
+    "approach_side_slopes": "embankment_slope pieces at x = +-(W/2 + 0.45) from z = slope_origin_z backwards (1:2, same as the cones)",
+    "first_pier_min_z": "slope_origin_z + 1.5 H + 2 (keep the first pier off the slope toe)"
+   },
+   "use": {
+    "where": "every end of a deep span (generator: an open span meeting a solid ramp, or a bridge end), instead of the vertical abutment quad",
+    "H": [
+     3.0,
+     15.0
+    ],
+    "note": "for H < 3 m use only Seat + wings and let the embankment_slope pieces take the rest; over water use the Seat + wings with the quay wall below"
+   }
+  },
+  "embankment_slope": {
+   "file": "res://assets/models/infra/embankment_slope.glb",
+   "kind": "linear",
+   "tris": 64,
+   "nodes": {
+    "Slope": {
+     "tris": 32,
+     "bounds": [
+      [
+       0.0,
+       -1.0,
+       0.0
+      ],
+      [
+       2.0,
+       -0.0,
+       1.0
+      ]
+     ],
+     "stretch": "x, y, z",
+     "unit": 1.0,
+     "place": "scale (D, D, L): D = drop to the ground, L = piece length (<= 4 m on curves); the piece is solid (closed back face towards -X under the road)"
+    },
+    "Toe": {
+     "tris": 20,
+     "bounds": [
+      [
+       -0.25,
+       -0.1,
+       0.0
+      ],
+      [
+       0.55,
+       0.18,
+       1.0
+      ]
+     ],
+     "stretch": "z",
+     "unit": 1.0,
+     "optional": true,
+     "place": "position (2 D, -D, 0), scale z L"
+    },
+    "Verge": {
+     "tris": 12,
+     "bounds": [
+      [
+       0.0,
+       -0.06,
+       0.0
+      ],
+      [
+       0.5,
+       0.0,
+       1.0
+      ]
+     ],
+     "stretch": "z",
+     "unit": 1.0,
+     "optional": true,
+     "place": "position (0, 0, 0), scale z L: 0.5 m grass strip before the slope edge"
+    }
+   },
+   "about": "Generic grass embankment slope (talud 1:2) for ramps and embankments so low built road parts get a slope instead of a vertical wall; optional stone toe (riprap / bank protection where the slope meets water or a ditch).",
+   "frame": "edge frame (X out, Y up, Z along); origin at the top edge of the slope (road shoulder edge)",
+   "dims": {
+    "slope": "1:2",
+    "modelled_drop": 1.0,
+    "modelled_length": 1.0
+   },
+   "assembly": {
+    "D": "road edge height above the ground beside it",
+    "L": "length along the edge",
+    "Slope": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      "D",
+      "D",
+      "L"
+     ]
+    },
+    "Toe": {
+     "position": [
+      "2 D",
+      "-D",
+      0
+     ],
+     "scale": [
+      1,
+      1,
+      "L"
+     ]
+    },
+    "Verge": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      1,
+      1,
+      "L"
+     ]
+    }
+   },
+   "use": {
+    "where": "built ramps / embankments with |h - g| < ~5 m (instead of walls), behind abutments; D > 5 m or no room (2 D wider than the free space) -> keep the retaining wall",
+    "D": [
+     0.3,
+     6.0
+    ]
+   }
+  },
+  "tunnel_portal": {
+   "file": "res://assets/models/infra/tunnel_portal.glb",
+   "kind": "portal",
+   "tris": 708,
+   "nodes": {
+    "Frame": {
+     "tris": 216,
+     "bounds": [
+      [
+       -8.2,
+       -0.3,
+       -6.0
+      ],
+      [
+       8.2,
+       7.9,
+       0.38
+      ]
+     ],
+     "stretch": null,
+     "place": "position (0, 0, 0) at the portal face"
+    },
+    "SignBand": {
+     "tris": 24,
+     "bounds": [
+      [
+       -4.8,
+       6.15,
+       0.3
+      ],
+      [
+       4.8,
+       7.15,
+       0.345
+      ]
+     ],
+     "stretch": null,
+     "place": "position (0, 0, 0); put a Label3D/name sign on it"
+    },
+    "Liner": {
+     "tris": 468,
+     "bounds": [
+      [
+       -5.26,
+       0.0,
+       -20.0
+      ],
+      [
+       5.26,
+       5.6,
+       0.25
+      ]
+     ],
+     "stretch": null,
+     "place": "position (0, 0, 0); the generator's tunnel walls (C_TUNNEL) continue from z -20 inwards"
+    }
+   },
+   "about": "Portal of one 2-lane tube of a Dutch immersed tunnel (Botlek-/Beneluxtunnel style): heavy concrete frame, lintel with a dark band for the tunnel name, head-wall wings, the roof slab running back under the dyke, and the first 20 m of the tube: light wall panels, dark ceiling, walkway kerbs, light strips, emergency niches and a pair of jet fans.",
+   "frame": "origin at road-surface height on the tube's centre line, in the portal face plane; +Z out of the tunnel (towards the approach trough), -Z into the tube; traffic entering drives along -Z",
+   "dims": {
+    "opening_width": 10.4,
+    "opening_height": 5.6,
+    "lintel_top": 7.6,
+    "top": 7.9,
+    "outer_width": 16.4,
+    "frame_width": 12.4,
+    "liner_length": 20.0,
+    "roof_slab_back_to_z": -6.0
+   },
+   "assembly": {
+    "Frame": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "SignBand": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Liner": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "attach": {
+    "name_sign": {
+     "centre": [
+      0.0,
+      6.65,
+      0.35
+     ],
+     "size": [
+      9.4,
+      0.8
+     ],
+     "facing": "+Z"
+    },
+    "trough_wall_inner_x": [
+     -5.2,
+     5.2
+    ],
+    "trough_starts_z": 0.3,
+    "twin_tubes": "the other direction's tube: a second portal beside this one, centre lines 11.4 m apart (shared 1.0 m middle wall; the inner head-wall wings overlap, which is fine)",
+    "ground_over_portal_y": 8.0
+   },
+   "use": {
+    "where": "both ends of every tunnel=yes way with H < 0 (generator draws a single portal quad today)",
+    "lanes": [
+     1,
+     3
+    ],
+    "note": "3-lane tubes: scale x by (lanes * 3.5 + 3.4) / 10.4"
+   }
+  },
+  "guardrail": {
+   "file": "res://assets/models/infra/guardrail.glb",
+   "kind": "linear",
+   "tris": 204,
+   "nodes": {
+    "Beam": {
+     "tris": 52,
+     "bounds": [
+      [
+       0.009,
+       0.439,
+       0.0
+      ],
+      [
+       0.091,
+       0.761,
+       4.0
+      ]
+     ],
+     "stretch": "z (0.5..1.05 to fit a run exactly)",
+     "unit": 4.0,
+     "place": "one per 4 m"
+    },
+    "Post": {
+     "tris": 24,
+     "bounds": [
+      [
+       0.085,
+       -0.4,
+       1.965
+      ],
+      [
+       0.29,
+       0.72,
+       2.035
+      ]
+     ],
+     "stretch": null,
+     "place": "same transform as the Beam (post at z 2)"
+    },
+    "TerminalIn": {
+     "tris": 64,
+     "bounds": [
+      [
+       0.009,
+       -0.4,
+       0.0
+      ],
+      [
+       0.395,
+       0.761,
+       4.0
+      ]
+     ],
+     "stretch": "z (1..3 for 4-12 m lowered ends)",
+     "unit": 4.0,
+     "place": "before the first segment: z 0..4 rises from the buried end to full height (its z 4 meets the first segment's z 0)"
+    },
+    "TerminalOut": {
+     "tris": 64,
+     "bounds": [
+      [
+       0.009,
+       -0.4,
+       0.0
+      ],
+      [
+       0.395,
+       0.761,
+       4.0
+      ]
+     ],
+     "stretch": "z",
+     "unit": 4.0,
+     "place": "after the last segment: z 0 full height, z 4 buried"
+    }
+   },
+   "about": "Steel W-beam guardrail (vangrail) segment 4 m: beam centre 0.60 m (top 0.755), Sigma post + spacer in the middle of the segment (posts every 4 m), plus terminals that lower the beam into the ground over 4 m and flare it 0.3 m away from the traffic (Dutch 'afschuining').",
+   "frame": "edge frame (X out = away from the traffic, Y up, Z along); origin on the ground below the beam's traffic face at the segment start; the segment fills z 0..4",
+   "dims": {
+    "length": 4.0,
+    "beam_top": 0.755,
+    "beam_centre": 0.6,
+    "depth": 0.29
+   },
+   "assembly": {
+    "segment": "for k in n: Beam + Post at start + k * 4 m along the edge (straight chords on curves with R > 150 m; tighter curves use the w_beam profile + guardrail_post)",
+    "ends": "TerminalIn before the first, TerminalOut after the last segment (not where the rail runs into a bridge parapet or wall: there it simply ends at the wall)"
+   },
+   "use": {
+    "classes": [
+     "motorway",
+     "trunk",
+     "motorway_link",
+     "trunk_link",
+     "primary"
+    ],
+    "where": "the generator's _build_guardrails runs (median side, embankment edges)"
+   }
+  },
+  "concrete_barrier": {
+   "file": "res://assets/models/infra/concrete_barrier.glb",
+   "kind": "linear",
+   "tris": 84,
+   "nodes": {
+    "Barrier": {
+     "tris": 84,
+     "bounds": [
+      [
+       -0.3,
+       0.0,
+       0.0
+      ],
+      [
+       0.3,
+       0.8,
+       4.0
+      ]
+     ],
+     "stretch": "z (0.5..1.05 to fit a run)",
+     "unit": 4.0,
+     "place": "one per 4 m"
+    }
+   },
+   "about": "Dutch concrete step barrier (stepbarrier) segment 4 m, double-sided, 0.80 m high, 0.60 m base, with dark joints at both ends.",
+   "frame": "origin at road height on the barrier centre line at the segment start; X across, Z along (z 0..4)",
+   "dims": {
+    "length": 4.0,
+    "height": 0.8,
+    "base": 0.6,
+    "top": 0.24
+   },
+   "use": {
+    "classes": [
+     "motorway",
+     "trunk"
+    ],
+    "where": "medians narrower than ~4 m, on viaducts between carriageways, tunnel approach troughs (profile step_barrier_median for curves)"
+   }
+  },
+  "gantry": {
+   "file": "res://assets/models/infra/gantry.glb",
+   "kind": "gantry",
+   "tris": 2204,
+   "nodes": {
+    "LegL": {
+     "tris": 320,
+     "bounds": [
+      [
+       -0.6,
+       -0.5,
+       -1.15
+      ],
+      [
+       0.6,
+       8.65,
+       1.15
+      ]
+     ],
+     "stretch": null,
+     "place": "position (+S/2, 0, 0)"
+    },
+    "LegR": {
+     "tris": 320,
+     "bounds": [
+      [
+       -0.6,
+       -0.5,
+       -1.15
+      ],
+      [
+       0.6,
+       8.65,
+       1.15
+      ]
+     ],
+     "stretch": null,
+     "place": "position (-S/2, 0, 0)"
+    },
+    "Truss": {
+     "tris": 1304,
+     "bounds": [
+      [
+       -10.042,
+       7.135,
+       -1.27
+      ],
+      [
+       10.042,
+       8.665,
+       0.625
+      ]
+     ],
+     "stretch": "x",
+     "unit": 20.0,
+     "place": "position (0, 0, 0), scale x = S / 20 (0.5..2.0: bays 1-4 m)"
+    },
+    "Matrix": {
+     "tris": 188,
+     "bounds": [
+      [
+       -0.75,
+       0.0,
+       -0.26
+      ],
+      [
+       0.75,
+       1.55,
+       0.24
+      ]
+     ],
+     "stretch": null,
+     "place": "one per lane: position (lane centre x, 5.95, -0.80) - hangs under the truss front, display facing -Z"
+    },
+    "Panel": {
+     "tris": 72,
+     "bounds": [
+      [
+       -0.5,
+       0.0,
+       -0.035
+      ],
+      [
+       0.5,
+       1.0,
+       0.05
+      ]
+     ],
+     "stretch": "x, y",
+     "unit": 1.0,
+     "place": "route sign on the truss front, above the matrix signs: position (x, 7.40, -1.30), scale (w, h) (typ. 4-8 x 2-3 m)"
+    }
+   },
+   "about": "Dutch sign gantry (portaal): two braced twin-tube legs on concrete blocks, a box truss with a maintenance walkway, MSI matrix lane signals and blue route sign panels.",
+   "frame": "origin at road height in the middle of the span; X across the road, Z along it; traffic drives along +Z and sees the signs (they face -Z)",
+   "dims": {
+    "truss_bottom": 7.2,
+    "truss_depth": 1.4,
+    "truss_width_z": 1.1,
+    "leg_height": 8.6,
+    "modelled_span": 20.0,
+    "bays": 10
+   },
+   "assembly": {
+    "S": "leg spacing = paved width + 2 x 1.5 m (legs stand behind the guardrail)",
+    "LegL": {
+     "position": [
+      "S/2",
+      0,
+      0
+     ]
+    },
+    "LegR": {
+     "position": [
+      "-S/2",
+      0,
+      0
+     ]
+    },
+    "Truss": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      "S/20",
+      1,
+      1
+     ]
+    },
+    "Matrix": {
+     "position": [
+      "lane_x",
+      5.95,
+      -0.8
+     ],
+     "per": "lane"
+    },
+    "Panel": {
+     "position": [
+      "x",
+      7.4,
+      -1.3
+     ],
+     "scale": [
+      "w",
+      "h",
+      1
+     ]
+    }
+   },
+   "attach": {
+    "sign_front_z": -1.3,
+    "matrix_bottom_y": 5.95,
+    "clearance": 5.95
+   },
+   "use": {
+    "classes": [
+     "motorway",
+     "trunk"
+    ],
+    "span": [
+     10.0,
+     40.0
+    ],
+    "where": "before motorway exits (300-600 m and at the gore), at merges, every ~1 km on busy motorways (MSI)"
+   }
+  },
+  "gantry_cantilever": {
+   "file": "res://assets/models/infra/gantry_cantilever.glb",
+   "kind": "gantry",
+   "tris": 1324,
+   "nodes": {
+    "Leg": {
+     "tris": 320,
+     "bounds": [
+      [
+       -0.6,
+       -0.5,
+       -1.15
+      ],
+      [
+       0.6,
+       8.65,
+       1.15
+      ]
+     ],
+     "stretch": null,
+     "place": "position (0, 0, 0)"
+    },
+    "Arm": {
+     "tris": 744,
+     "bounds": [
+      [
+       -0.042,
+       7.135,
+       -1.27
+      ],
+      [
+       10.042,
+       8.665,
+       0.625
+      ]
+     ],
+     "stretch": "x",
+     "unit": 10.0,
+     "place": "position (0, 0, 0), scale x = R / 10 (0.5..1.4)"
+    },
+    "Matrix": {
+     "tris": 188,
+     "bounds": [
+      [
+       -0.75,
+       0.0,
+       -0.26
+      ],
+      [
+       0.75,
+       1.55,
+       0.24
+      ]
+     ],
+     "stretch": null,
+     "place": "one per lane: position (lane centre x, 5.95, -0.80) - hangs under the truss front, display facing -Z"
+    },
+    "Panel": {
+     "tris": 72,
+     "bounds": [
+      [
+       -0.5,
+       0.0,
+       -0.035
+      ],
+      [
+       0.5,
+       1.0,
+       0.05
+      ]
+     ],
+     "stretch": "x, y",
+     "unit": 1.0,
+     "place": "route sign on the truss front, above the matrix signs: position (x, 7.40, -1.30), scale (w, h) (typ. 4-8 x 2-3 m)"
+    }
+   },
+   "about": "Cantilever sign gantry (uithouder / halfportaal): one braced leg on the right road edge and a truss arm over the lanes; for slip roads, single carriageways and where the median has no room for a leg.",
+   "frame": "origin at road height at the leg; the arm reaches along +X over the road (traffic drives along +Z, the leg stands on its right: +X is the traffic's left)",
+   "dims": {
+    "reach_modelled": 10.0,
+    "truss_bottom": 7.2,
+    "truss_depth": 1.4,
+    "leg_height": 8.6
+   },
+   "assembly": {
+    "R": "reach = distance from the leg to the far edge of the last lane signed",
+    "Leg": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Arm": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      "R/10",
+      1,
+      1
+     ]
+    },
+    "Matrix": {
+     "position": [
+      "lane_x",
+      5.95,
+      -0.8
+     ],
+     "per": "lane"
+    },
+    "Panel": {
+     "position": [
+      "x",
+      7.4,
+      -1.3
+     ],
+     "scale": [
+      "w",
+      "h",
+      1
+     ]
+    }
+   },
+   "attach": {
+    "sign_front_z": -1.3,
+    "matrix_bottom_y": 5.95
+   },
+   "use": {
+    "classes": [
+     "motorway_link",
+     "trunk_link",
+     "motorway",
+     "trunk",
+     "primary"
+    ],
+    "reach": [
+     5.0,
+     14.0
+    ]
+   }
+  }
+ },
+ "profiles": {
+  "about": "2D cross-sections to sweep along a polyline. Point (x, y) is placed at edge + out * x + UP * y, where 'edge' is the reference line named in 'reference' and 'out' the horizontal unit vector away from the traffic. Polygons are counter-clockwise in (x, y); 'normals' holds the outward 2D normal of edge i (points[i] -> points[i+1]), mapped to 3D as out * nx + UP * ny: orient each swept quad by it (left and right edges then need no special winding). Closed polygons also need end caps where a sweep ends. 'repeat' lists glb pieces placed along the sweep: at = (x, y) in the same frame, spacing in metres along the reference line (start half a spacing in).",
+  "viaduct_edge": {
+   "reference": "paved edge of the deck at road-surface height (where the generator's parapet starts today)",
+   "about": "Dutch concrete edge beam (randbalk with schampkant): 0.25 m raised kerb 0.8 m wide, outer face down to 1.25 m below the road (covers a 1.2 m deck slab), drip notch; galvanised railing (leuning) on top: posts every 2 m (railing_post) + swept top and middle rails. Inside it, motorways get a guardrail (w_beam) or step barrier (step_barrier_edge) on the deck.",
+   "parts": [
+    {
+     "name": "edge_beam",
+     "colour": [
+      0.776,
+      0.773,
+      0.749
+     ],
+     "closed": true,
+     "points": [
+      [
+       0.0,
+       -1.05
+      ],
+      [
+       0.2,
+       -1.25
+      ],
+      [
+       0.74,
+       -1.25
+      ],
+      [
+       0.74,
+       -1.1
+      ],
+      [
+       0.8,
+       -1.1
+      ],
+      [
+       0.8,
+       0.18
+      ],
+      [
+       0.72,
+       0.25
+      ],
+      [
+       0.05,
+       0.25
+      ],
+      [
+       0.0,
+       0.2
+      ],
+      [
+       0.0,
+       -0.05
+      ]
+     ],
+     "normals": [
+      [
+       -0.7071,
+       -0.7071
+      ],
+      [
+       0.0,
+       -1.0
+      ],
+      [
+       1.0,
+       -0.0
+      ],
+      [
+       0.0,
+       -1.0
+      ],
+      [
+       1.0,
+       -0.0
+      ],
+      [
+       0.6585,
+       0.7526
+      ],
+      [
+       0.0,
+       1.0
+      ],
+      [
+       -0.7071,
+       0.7071
+      ],
+      [
+       -1.0,
+       -0.0
+      ],
+      [
+       -1.0,
+       -0.0
+      ]
+     ]
+    },
+    {
+     "name": "top_rail",
+     "colour": [
+      0.706,
+      0.725,
+      0.741
+     ],
+     "closed": true,
+     "points": [
+      [
+       0.459,
+       1.2725
+      ],
+      [
+       0.42,
+       1.295
+      ],
+      [
+       0.381,
+       1.2725
+      ],
+      [
+       0.381,
+       1.2275
+      ],
+      [
+       0.42,
+       1.205
+      ],
+      [
+       0.459,
+       1.2275
+      ]
+     ],
+     "normals": [
+      [
+       0.5,
+       0.866
+      ],
+      [
+       -0.5,
+       0.866
+      ],
+      [
+       -1.0,
+       -0.0
+      ],
+      [
+       -0.5,
+       -0.866
+      ],
+      [
+       0.5,
+       -0.866
+      ],
+      [
+       1.0,
+       -0.0
+      ]
+     ]
+    },
+    {
+     "name": "mid_rail",
+     "colour": [
+      0.706,
+      0.725,
+      0.741
+     ],
+     "closed": true,
+     "points": [
+      [
+       0.4,
+       0.7
+      ],
+      [
+       0.44,
+       0.7
+      ],
+      [
+       0.44,
+       0.76
+      ],
+      [
+       0.4,
+       0.76
+      ]
+     ],
+     "normals": [
+      [
+       0.0,
+       -1.0
+      ],
+      [
+       1.0,
+       -0.0
+      ],
+      [
+       0.0,
+       1.0
+      ],
+      [
+       -1.0,
+       -0.0
+      ]
+     ]
+    }
+   ],
+   "height_above_road": 1.3,
+   "depth_below_road": 1.25,
+   "width": 0.8,
+   "repeat": [
+    {
+     "part": "railing_post",
+     "at": [
+      0.42,
+      0.25
+     ],
+     "spacing": 2.0
+    },
+    {
+     "part": "drain_spout",
+     "at": [
+      0.8,
+      -0.55
+     ],
+     "spacing": 10.0
+    },
+    {
+     "part": "lamp_bracket",
+     "at": [
+      0.42,
+      0.25
+     ],
+     "spacing": 40.0,
+     "optional": true
+    }
+   ],
+   "use": {
+    "structures": "viaduct decks (rulebook deck_thickness.viaduct), all car roads"
+   }
+  },
+  "cycle_bridge_edge": {
+   "reference": "deck edge at deck-surface height",
+   "about": "Light cycle/foot bridge edge: steel edge plate down 0.5 m (light deck), kick plate, 1.30 m railing with handrail and middle rail (balusters + posts from cycle_railing_bay every 1.5 m).",
+   "parts": [
+    {
+     "name": "edge_plate",
+     "colour": [
+      0.84,
+      0.85,
+      0.84
+     ],
+     "closed": true,
+     "points": [
+      [
+       0.0,
+       -0.5
+      ],
+      [
+       0.16,
+       -0.5
+      ],
+      [
+       0.16,
+       0.05
+      ],
+      [
+       0.0,
+       0.05
+      ]
+     ],
+     "normals": [
+      [
+       0.0,
+       -1.0
+      ],
+      [
+       1.0,
+       -0.0
+      ],
+      [
+       0.0,
+       1.0
+      ],
+      [
+       -1.0,
+       -0.0
+      ]
+     ]
+    },
+    {
+     "name": "kick_plate",
+     "colour": [
+      0.84,
+      0.85,
+      0.84
+     ],
+     "closed": true,
+     "points": [
+      [
+       0.06,
+       0.05
+      ],
+      [
+       0.1,
+       0.05
+      ],
+      [
+       0.1,
+       0.17
+      ],
+      [
+       0.06,
+       0.17
+      ]
+     ],
+     "normals": [
+      [
+       0.0,
+       -1.0
+      ],
+      [
+       1.0,
+       -0.0
+      ],
+      [
+       0.0,
+       1.0
+      ],
+      [
+       -1.0,
+       -0.0
+      ]
+     ]
+    },
+    {
+     "name": "mid_rail",
+     "colour": [
+      0.84,
+      0.85,
+      0.84
+     ],
+     "closed": true,
+     "points": [
+      [
+       0.06,
+       0.62
+      ],
+      [
+       0.1,
+       0.62
+      ],
+      [
+       0.1,
+       0.66
+      ],
+      [
+       0.06,
+       0.66
+      ]
+     ],
+     "normals": [
+      [
+       0.0,
+       -1.0
+      ],
+      [
+       1.0,
+       -0.0
+      ],
+      [
+       0.0,
+       1.0
+      ],
+      [
+       -1.0,
+       -0.0
+      ]
+     ]
+    },
+    {
+     "name": "hand_rail",
+     "colour": [
+      0.84,
+      0.85,
+      0.84
+     ],
+     "closed": true,
+     "points": [
+      [
+       0.1146,
+       1.32
+      ],
+      [
+       0.08,
+       1.34
+      ],
+      [
+       0.0454,
+       1.32
+      ],
+      [
+       0.0454,
+       1.28
+      ],
+      [
+       0.08,
+       1.26
+      ],
+      [
+       0.1146,
+       1.28
+      ]
+     ],
+     "normals": [
+      [
+       0.5,
+       0.866
+      ],
+      [
+       -0.5,
+       0.866
+      ],
+      [
+       -1.0,
+       0.0
+      ],
+      [
+       -0.5,
+       -0.866
+      ],
+      [
+       0.5,
+       -0.866
+      ],
+      [
+       1.0,
+       0.0
+      ]
+     ]
+    }
+   ],
+   "height_above_road": 1.34,
+   "depth_below_road": 0.5,
+   "width": 0.16,
+   "repeat": [
+    {
+     "part": "cycle_railing_bay",
+     "at": [
+      0.08,
+      0.05
+     ],
+     "spacing": 1.5
+    }
+   ],
+   "use": {
+    "classes": [
+     "cycleway",
+     "footway",
+     "path",
+     "pedestrian"
+    ]
+   }
+  },
+  "step_barrier_median": {
+   "reference": "barrier centre line (middle of the median) at road height",
+   "about": "Dutch concrete step barrier (stepbarrier), double-sided, 0.80 m high, 0.60 m base: medians of motorways where the gap is < 4 m, and on viaducts between carriageways. Also as a glb (concrete_barrier, 4 m) for straight runs.",
+   "parts": [
+    {
+     "name": "barrier",
+     "colour": [
+      0.776,
+      0.773,
+      0.749
+     ],
+     "closed": true,
+     "points": [
+      [
+       -0.12,
+       0.8
+      ],
+      [
+       -0.255,
+       0.095
+      ],
+      [
+       -0.3,
+       0.075
+      ],
+      [
+       -0.3,
+       0.0
+      ],
+      [
+       0.3,
+       0.0
+      ],
+      [
+       0.3,
+       0.075
+      ],
+      [
+       0.255,
+       0.095
+      ],
+      [
+       0.12,
+       0.8
+      ]
+     ],
+     "normals": [
+      [
+       -0.9822,
+       0.1881
+      ],
+      [
+       -0.4061,
+       0.9138
+      ],
+      [
+       -1.0,
+       -0.0
+      ],
+      [
+       0.0,
+       -1.0
+      ],
+      [
+       1.0,
+       -0.0
+      ],
+      [
+       0.4061,
+       0.9138
+      ],
+      [
+       0.9822,
+       0.1881
+      ],
+      [
+       0.0,
+       1.0
+      ]
+     ]
+    }
+   ],
+   "height_above_road": 0.8,
+   "width": 0.6,
+   "use": {
+    "classes": [
+     "motorway",
+     "trunk"
+    ],
+    "median_width": [
+     0.8,
+     4.0
+    ]
+   }
+  },
+  "step_barrier_edge": {
+   "reference": "traffic face foot at road height (paved edge or 0.5 m inside it)",
+   "about": "Single-sided step barrier: deck edges of motorway viaducts behind the edge beam's kerb, tunnel approach troughs, narrow medians against a wall.",
+   "parts": [
+    {
+     "name": "barrier",
+     "colour": [
+      0.776,
+      0.773,
+      0.749
+     ],
+     "closed": true,
+     "points": [
+      [
+       0.0,
+       0.0
+      ],
+      [
+       0.45,
+       0.0
+      ],
+      [
+       0.45,
+       0.8
+      ],
+      [
+       0.18,
+       0.8
+      ],
+      [
+       0.045,
+       0.095
+      ],
+      [
+       0.0,
+       0.075
+      ]
+     ],
+     "normals": [
+      [
+       0.0,
+       -1.0
+      ],
+      [
+       1.0,
+       -0.0
+      ],
+      [
+       0.0,
+       1.0
+      ],
+      [
+       -0.9822,
+       0.1881
+      ],
+      [
+       -0.4061,
+       0.9138
+      ],
+      [
+       -1.0,
+       -0.0
+      ]
+     ]
+    }
+   ],
+   "height_above_road": 0.8,
+   "width": 0.45,
+   "use": {
+    "classes": [
+     "motorway",
+     "trunk",
+     "motorway_link",
+     "trunk_link"
+    ]
+   }
+  },
+  "w_beam": {
+   "reference": "ground / road surface below the beam's traffic face (as the generator's _build_guardrails)",
+   "about": "Steel W-beam guardrail (vangrail) for curved runs: beam centre 0.60 m, top 0.755 m; posts + spacers from guardrail_post every 4 m (2 m for higher containment). Straight runs can use the guardrail glb (4 m segments) instead.",
+   "parts": [
+    {
+     "name": "beam",
+     "colour": [
+      0.706,
+      0.725,
+      0.741
+     ],
+     "closed": true,
+     "points": [
+      [
+       0.0097,
+       0.4505
+      ],
+      [
+       0.0143,
+       0.4395
+      ],
+      [
+       0.091,
+       0.471
+      ],
+      [
+       0.091,
+       0.5581
+      ],
+      [
+       0.0305,
+       0.6
+      ],
+      [
+       0.091,
+       0.6419
+      ],
+      [
+       0.091,
+       0.729
+      ],
+      [
+       0.0143,
+       0.7605
+      ],
+      [
+       0.0097,
+       0.7495
+      ],
+      [
+       0.079,
+       0.721
+      ],
+      [
+       0.079,
+       0.6481
+      ],
+      [
+       0.0095,
+       0.6
+      ],
+      [
+       0.079,
+       0.5519
+      ],
+      [
+       0.079,
+       0.479
+      ]
+     ],
+     "normals": [
+      [
+       -0.9249,
+       -0.3801
+      ],
+      [
+       0.3801,
+       -0.9249
+      ],
+      [
+       1.0,
+       -0.0
+      ],
+      [
+       0.5692,
+       0.8222
+      ],
+      [
+       0.5692,
+       -0.8222
+      ],
+      [
+       1.0,
+       -0.0
+      ],
+      [
+       0.3801,
+       0.9249
+      ],
+      [
+       -0.9249,
+       0.3801
+      ],
+      [
+       -0.3801,
+       -0.9249
+      ],
+      [
+       -1.0,
+       -0.0
+      ],
+      [
+       -0.5692,
+       0.8222
+      ],
+      [
+       -0.5692,
+       -0.8222
+      ],
+      [
+       -1.0,
+       -0.0
+      ],
+      [
+       -0.3801,
+       0.9249
+      ]
+     ]
+    }
+   ],
+   "height_above_road": 0.755,
+   "width": 0.29,
+   "repeat": [
+    {
+     "part": "guardrail_post",
+     "at": [
+      0.0,
+      0.0
+     ],
+     "spacing": 4.0
+    }
+   ],
+   "use": {
+    "classes": [
+     "motorway",
+     "trunk",
+     "motorway_link",
+     "trunk_link",
+     "primary"
+    ]
+   }
+  },
+  "trough_wall_cap": {
+   "reference": "top of the trough wall's inner (road-side) face: the wall (0.6 m thick, x 0..0.6) is built by the generator from the road up to this line (ground + 1.0 m)",
+   "about": "Coping on the walls of a tunnel approach trough (U-bak) and on retaining walls: 0.7 m wide concrete cap with a drip edge, a 1.1 m fence rail on top (posts: railing_post every 2.5 m).",
+   "parts": [
+    {
+     "name": "coping",
+     "colour": [
+      0.776,
+      0.773,
+      0.749
+     ],
+     "closed": true,
+     "points": [
+      [
+       -0.06,
+       -0.12
+      ],
+      [
+       0.0,
+       -0.12
+      ],
+      [
+       0.0,
+       -0.05
+      ],
+      [
+       0.66,
+       -0.05
+      ],
+      [
+       0.66,
+       0.22
+      ],
+      [
+       -0.06,
+       0.25
+      ]
+     ],
+     "normals": [
+      [
+       0.0,
+       -1.0
+      ],
+      [
+       1.0,
+       -0.0
+      ],
+      [
+       0.0,
+       -1.0
+      ],
+      [
+       1.0,
+       -0.0
+      ],
+      [
+       0.0416,
+       0.9991
+      ],
+      [
+       -1.0,
+       -0.0
+      ]
+     ]
+    },
+    {
+     "name": "fence_rail",
+     "colour": [
+      0.706,
+      0.725,
+      0.741
+     ],
+     "closed": true,
+     "points": [
+      [
+       0.4346,
+       1.32
+      ],
+      [
+       0.4,
+       1.34
+      ],
+      [
+       0.3654,
+       1.32
+      ],
+      [
+       0.3654,
+       1.28
+      ],
+      [
+       0.4,
+       1.26
+      ],
+      [
+       0.4346,
+       1.28
+      ]
+     ],
+     "normals": [
+      [
+       0.5,
+       0.866
+      ],
+      [
+       -0.5,
+       0.866
+      ],
+      [
+       -1.0,
+       -0.0
+      ],
+      [
+       -0.5,
+       -0.866
+      ],
+      [
+       0.5,
+       -0.866
+      ],
+      [
+       1.0,
+       -0.0
+      ]
+     ]
+    }
+   ],
+   "wall": {
+    "thickness": 0.6,
+    "inner_face_x": 0.0,
+    "above_ground": 1.0,
+    "colour": [
+     0.553,
+     0.545,
+     0.522
+    ]
+   },
+   "height_above_ref": 1.34,
+   "width": 0.72,
+   "repeat": [
+    {
+     "part": "railing_post",
+     "at": [
+      0.4,
+      0.25
+     ],
+     "spacing": 2.5
+    }
+   ],
+   "use": {
+    "structures": "tunnel approach troughs (sunken ramps), retaining walls of cuttings"
+   }
+  }
+ }
+}
