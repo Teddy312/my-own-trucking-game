@@ -175,7 +175,20 @@ When the user reports a bug:
   junction connectors / signed bends), so bends are kept and only those under 50 % are listed.
   rules.note() logs other overrides (curve smoothed/kept/listed, clearance raised/lowered > 1 m listed with
   place); the build prints per-key counts (lanes, speed, lane_width, curve_radius, clearance).
-  Not yet: junction templates, official data in the order of trust.
+  Not yet: motorway exit/entry templates, official data in the order of trust.
+- Junction templates (2026-11-20, tools/map/junctions.py, rulebook "junctions" + per-class corner_radius):
+  snap_roundabouts (in Builder.__init__ before _link_roads) fits a circle to each group of junction=roundabout
+  ways (radius 6-40 m, all nodes within fit_tolerance 4 m) and moves those nodes onto it on every road that
+  shares them (276 made circular, 53 kept); aprons() = paved annulus (apron_width) inside the ring's inner edge,
+  painted as landuse "apron". find() lists at-grade junctions of non-SLOW roads from shared OSM nodes (legs with
+  bearing, major = highest RANK; type roundabout / signals (R.signals = highway=traffic_signals nodes within
+  signal_search 30 m) / priority). corners(): for neighbouring legs more than min_leg_angle apart (so the two
+  halves of a dual carriageway aren't joined) the closing U.buffer(R).buffer(-R) of the two surfaces inside
+  their wedge is unioned into the bigger road's road_polys (R = max corner_radius), minus buildings (+0.5 m);
+  runs between road_polys and road_tree (~100 s, ~104k corners). marks(): give-way triangles across the
+  inbound half (two-way) or full width (one-way) of minor legs and roundabout entries, a stop line at
+  signals, placed where the leg leaves the other legs' surfaces + back; binned into marks_by_tile.
+  checks: "roundabout diameter" test (29 of 276 outside 26-60 m).
 - Road profiles use the DSM where it is smooth along the road (|2nd difference| filtered < 0.25, so trees,
   vehicles and lamp posts don't count) and no ground was measured or it is > 2 m above the DTM
   (structures, sand bodies AHN didn't classify as ground) - not under a higher, unconnected bridge.

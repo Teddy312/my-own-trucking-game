@@ -1,5 +1,5 @@
 {
- "about": "Road rulebook: Dutch design values (Rijkswaterstaat ROA/NOA, CROW) the map generator follows, per OSM road class. Every rule is {normal, min, max}: OSM data inside the range is used as is, outside it is clamped, missing data gets the normal value (order of trust: map_patches.json, official data (later), OSM within range, this rulebook, built-in fallback). Lengths in metres, grades as fractions, speeds in km/h. tools/map/rules.py reads this; tools/map/checks.py tests every rule after each build. Extra per-class keys: curve (speed | link: which radius rule applies), max_shift (how far bend smoothing may move the road), lane_drop_taper (length over which a lane count change is blended), gore_taper (how long a slip road narrows to a point where it merges/diverges), accel_lane / exit_lane (lengths; checked later, used by junction templates).",
+ "about": "Road rulebook: Dutch design values (Rijkswaterstaat ROA/NOA, CROW) the map generator follows, per OSM road class. Every rule is {normal, min, max}: OSM data inside the range is used as is, outside it is clamped, missing data gets the normal value (order of trust: map_patches.json, official data (later), OSM within range, this rulebook, built-in fallback). Lengths in metres, grades as fractions, speeds in km/h. tools/map/rules.py reads this; tools/map/checks.py tests every rule after each build. Extra per-class keys: curve (speed | link: which radius rule applies), max_shift (how far bend smoothing may move the road), lane_drop_taper (length over which a lane count change is blended), gore_taper (how long a slip road narrows to a point where it merges/diverges), accel_lane / exit_lane (lengths; checked later, used by junction templates). corner_radius per class: kerb radius of the corner between two roads (template).",
  "classes": {
   "motorway": {
    "type": "motorway",
@@ -80,6 +80,11 @@
     "normal": 250,
     "min": 150,
     "max": 350
+   },
+   "corner_radius": {
+    "normal": 15,
+    "min": 10,
+    "max": 25
    }
   },
   "trunk": {
@@ -113,6 +118,11 @@
     "normal": 120,
     "min": 60,
     "max": 250
+   },
+   "corner_radius": {
+    "normal": 15,
+    "min": 10,
+    "max": 25
    }
   },
   "trunk_link": {
@@ -151,6 +161,11 @@
     "normal": 60,
     "min": 40,
     "max": 120
+   },
+   "corner_radius": {
+    "normal": 15,
+    "min": 10,
+    "max": 25
    }
   },
   "primary": {
@@ -174,6 +189,11 @@
     "normal": 80,
     "min": 40,
     "max": 150
+   },
+   "corner_radius": {
+    "normal": 12,
+    "min": 9,
+    "max": 20
    }
   },
   "primary_link": {
@@ -212,6 +232,11 @@
     "normal": 60,
     "min": 40,
     "max": 120
+   },
+   "corner_radius": {
+    "normal": 12,
+    "min": 9,
+    "max": 20
    }
   },
   "secondary": {
@@ -235,6 +260,11 @@
     "normal": 80,
     "min": 40,
     "max": 150
+   },
+   "corner_radius": {
+    "normal": 12,
+    "min": 8,
+    "max": 20
    }
   },
   "secondary_link": {
@@ -273,6 +303,11 @@
     "normal": 60,
     "min": 40,
     "max": 120
+   },
+   "corner_radius": {
+    "normal": 12,
+    "min": 8,
+    "max": 20
    }
   },
   "tertiary": {
@@ -294,6 +329,11 @@
     "normal": 80,
     "min": 40,
     "max": 150
+   },
+   "corner_radius": {
+    "normal": 10,
+    "min": 6,
+    "max": 15
    }
   },
   "tertiary_link": {
@@ -332,6 +372,11 @@
     "normal": 60,
     "min": 40,
     "max": 120
+   },
+   "corner_radius": {
+    "normal": 10,
+    "min": 6,
+    "max": 15
    }
   },
   "unclassified": {
@@ -353,6 +398,11 @@
     "normal": 80,
     "min": 40,
     "max": 150
+   },
+   "corner_radius": {
+    "normal": 10,
+    "min": 6,
+    "max": 15
    }
   },
   "residential": {
@@ -374,6 +424,11 @@
     "normal": 80,
     "min": 40,
     "max": 150
+   },
+   "corner_radius": {
+    "normal": 6,
+    "min": 4,
+    "max": 10
    }
   },
   "living_street": {
@@ -395,6 +450,11 @@
     "normal": 80,
     "min": 40,
     "max": 150
+   },
+   "corner_radius": {
+    "normal": 5,
+    "min": 3,
+    "max": 8
    }
   },
   "busway": {
@@ -416,6 +476,11 @@
     "normal": 80,
     "min": 40,
     "max": 150
+   },
+   "corner_radius": {
+    "normal": 10,
+    "min": 6,
+    "max": 15
    }
   },
   "road": {
@@ -437,6 +502,11 @@
     "normal": 80,
     "min": 40,
     "max": 150
+   },
+   "corner_radius": {
+    "normal": 8,
+    "min": 5,
+    "max": 12
    }
   },
   "service": {
@@ -453,7 +523,12 @@
     "max": 0.12
    },
    "speed": 20,
-   "deck": "viaduct"
+   "deck": "viaduct",
+   "corner_radius": {
+    "normal": 5,
+    "min": 3,
+    "max": 10
+   }
   },
   "track": {
    "type": "track",
@@ -697,5 +772,33 @@
   "secondary_link": 20,
   "tertiary_link": 15
  },
- "curve_rule_from_kmh": 70
+ "curve_rule_from_kmh": 70,
+ "junctions": {
+  "about": "Junction templates (tools/map/junctions.py). OSM gives the junction type and which roads meet; the generator adds the standard parts: rounded corners (corner_radius of the bigger of the two roads, so trucks can turn), roundabouts as a true circle with a paved truck apron around the island, give-way triangles (haaientanden) on minor approaches and roundabout entries, stop lines where traffic lights are mapped. Motorway exits/entries come later.",
+  "roundabout": {
+   "inscribed_diameter": {
+    "normal": 36,
+    "min": 26,
+    "max": 60
+   },
+   "apron_width": {
+    "normal": 2.0,
+    "min": 1.5,
+    "max": 3.0
+   },
+   "fit_tolerance": 4.0
+  },
+  "give_way_teeth": {
+   "base": 0.5,
+   "height": 0.7,
+   "gap": 0.3,
+   "back": 1.0
+  },
+  "stop_line": {
+   "width": 0.3,
+   "back": 1.5
+  },
+  "signal_search": 30.0,
+  "min_leg_angle": 20.0
+ }
 }

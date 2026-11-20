@@ -60,6 +60,7 @@ from terrain import GRID_CRS  # noqa: E402
 from yards import yard_heights  # noqa: E402
 import patches  # noqa: E402
 import rules  # noqa: E402
+import junctions  # noqa: E402
 _tr = Transformer.from_crs(4326, GRID_CRS, always_xy=True)
 
 # ---------------------------------------------------------------- palette (sRGB)
@@ -105,6 +106,7 @@ LANDUSE = {
     "orchard":    (rgb("#7c9c4c"), -0.062),
     "parking":    (rgb("#6a6b6e"), -0.040),
     "concrete":   (rgb("#a3a29c"), -0.045),
+    "apron":      (rgb("#9b968c"), -0.030),     # roundabout truck apron (junction template)
 }
 
 def landuse_class(t):
@@ -659,6 +661,7 @@ class Region:
         self.rails = []        # LineString
         self.buildings = []    # (Polygon, height, colour)
         self.turbines = []     # (E, N, height)
+        self.signals = []      # (E, N) of highway=traffic_signals nodes (junction templates)
         self.trees_src = []    # polygons that get trees
 
 
@@ -676,6 +679,8 @@ def load_region(path):
                 elif kind == "w":
                     _load_way(R, o, t)
                 elif kind == "n":
+                    if t.get("highway") == "traffic_signals":
+                        R.signals.append(tuple(proj([o["c"]])[0]))
                     if t.get("power") == "generator" and t.get("generator:source") == "wind":
                         e, n = proj([o["c"]])[0]
                         h = parse_float(t.get("height"), None) or parse_float(t.get("generator:height"), None) or 100.0
@@ -780,6 +785,8 @@ class Builder:
         self.water_geoms = R.water + [l.buffer(w / 2, quad_segs=2, cap_style="flat") for l, w in R.waterlines]
         self.water_tree = shapely.STRtree(self.water_geoms)
         self._water_levels()
+        # junction template: roundabout rings as true circles (before the roads are densified)
+        self.rings = junctions.snap_roundabouts(R.roads)
         self._link_roads()
         self._ground_profiles()
         self._compute_heights()
@@ -788,6 +795,16 @@ class Builder:
             if r.get("elev"):
                 r["pave"] = self._median_pave(i, r)
         self.road_polys = [self._road_polygon(r) for r in R.roads]
+        # junction templates: rounded corners (added to the bigger road's surface), roundabout aprons
+        self.junctions = junctions.find(R.roads, RANK, getattr(R, "signals", []))
+        n_corners = junctions.corners(self.junctions, R.roads, self.road_polys, [b[0] for b in R.buildings])
+        R.landuse["apron"] = junctions.aprons(self.rings, R.roads)
+        types = defaultdict(int)
+        for J in self.junctions:
+            types[J["type"]] += 1
+            rules.log_counts[("junction", "type", J["type"])] += 1
+        print(f"  junctions: {len(self.junctions)} ({dict(types)}), {n_corners} corners rounded, "
+              f"{len(self.rings)} roundabouts made circular", flush=True)
         self.road_tree = shapely.STRtree(self.road_polys)
         self.road_lines = np.array([LineString(r["c"]) if len(r["c"]) >= 2 else r["line"] for r in R.roads])
         self.rail_polys = [l.buffer(1.7, quad_segs=1, cap_style="flat") for l in R.rails]
@@ -807,6 +824,13 @@ class Builder:
         # markings, binned by quad centre
         self.marks_by_tile = defaultdict(list)
         self._build_markings()
+        jq = junctions.marks(self.junctions, R.roads, self.road_polys, GROUND_MARK)
+        if len(jq):
+            cen = jq[:, :, :2].mean(axis=1)
+            tx = np.floor(cen[:, 0] / TILE).astype(int)
+            ty = np.floor(cen[:, 1] / TILE).astype(int)
+            for k in set(zip(tx.tolist(), ty.tolist())):
+                self.marks_by_tile[k].append(jq[(tx == k[0]) & (ty == k[1])])
         self.elev_by_tile = defaultdict(lambda: {"flat": [], "lit": [], "coll": []})
         self.cut_by_tile = defaultdict(list)     # ground cut away under ramps/troughs
         self.low_by_tile = defaultdict(list)     # (road, quad): near-grade parts of ramps, draped

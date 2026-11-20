@@ -181,6 +181,13 @@ def run(B, out_path=None):
                     bad = rad[k] < need_r * 0.8
                     tested("min curve radius", bad, need_r - rad[k])
 
+    # -- junction templates: roundabouts within the rulebook's size range
+    rb = rules.data().get("junctions", {}).get("roundabout", {}).get("inscribed_diameter", {})
+    for (cx, cy), rad, ids in getattr(B, "rings", []):
+        dia = 2 * rad + max(roads[i]["width"] for i in ids)
+        tested("roundabout diameter", not (rb.get("min", 0) <= dia <= rb.get("max", 999)),
+               max(rb.get("min", 0) - dia, dia - rb.get("max", 999)))
+
     # -- lane widths: every road's width must fit its class (mapped widths outside are clamped)
     for i, r in enumerate(roads):
         lw = rules.rule(r["cls"], "lane_width")
