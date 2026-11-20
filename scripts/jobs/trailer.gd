@@ -14,7 +14,7 @@ const LENGTH := 13.6
 const FRONT := 1.6               # body extends this far in front of the kingpin
 const WIDTH := 2.55
 const KINGPIN_Y := 1.22          # height of the kingpin / fifth wheel plate
-const AXLES_Z := [-8.15, -9.45, -10.75]
+const AXLES_Z := [-6.29, -7.6, -8.91]   # kingpin -> middle axle 7.6 m (EU turning ring)
 const WHEEL_RADIUS := 0.48
 const EMPTY_MASS := 7000.0
 const MAX_BRAKE_DECEL := 6.5
@@ -97,7 +97,7 @@ func _follow_steer() -> void:
 	var v := linear_velocity + angular_velocity.cross(mid - global_position)
 	var vf := v.dot(b.z)
 	var yaw_rate := angular_velocity.dot(b.y)
-	var fade := clampf((absf(vf) - 0.3) / 0.7, 0.0, 1.0)
+	var fade := clampf((absf(vf) - 0.05) / 0.25, 0.0, 1.0)   # also at walking pace: low-speed turns are where a rigid tri-axle scrubs most
 	for w in _wheels:
 		var dz := w.position.z + com_offset.z - AXLES_Z[1]
 		var ang := 0.0
@@ -215,7 +215,7 @@ func _build_visual() -> void:
 	m.box(Vector3(0.0, 0.75, FRONT - LENGTH + 0.05), Vector3(WIDTH - 0.1, 0.18, 0.12), chassis)
 	for side in [1.0, -1.0]:
 		m.box(Vector3(1.0 * side, 0.95, FRONT - LENGTH - 0.02), Vector3(0.35, 0.12, 0.06), Color(0.8, 0.08, 0.06))
-		m.box(Vector3(1.24 * side, 0.95, -9.45), Vector3(0.06, 0.55, 3.6), chassis)          # mudguards/side skirt
+		m.box(Vector3(1.24 * side, 0.95, AXLES_Z[1]), Vector3(0.06, 0.55, 3.6), chassis)          # mudguards/side skirt
 	var body := m.instance("Body")
 	body.position = -com_offset
 	add_child(body)

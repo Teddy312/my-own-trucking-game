@@ -54,7 +54,7 @@ func _physics_process(delta: float) -> void:
 			j.call("set_param_" + axis, Generic6DOFJoint3D.PARAM_ANGULAR_UPPER_LIMIT, lim)
 		j.node_a = j.get_path_to(truck)
 		j.node_b = j.get_path_to(trailer)
-		truck.set_fifth_wheel_load(trailer.mass * clampf(trailer.com_offset.z / Trailer.AXLES_Z[1], 0.0, 1.0))
+		truck.set_fifth_wheel_load(trailer.mass * clampf(1.0 - trailer.com_offset.z / Trailer.AXLES_Z[1], 0.0, 1.0))
 	for a in ["throttle", "brake", "steer_left", "steer_right"]:
 		Input.action_release(a)
 	var ph: Array = []

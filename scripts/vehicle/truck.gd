@@ -385,7 +385,7 @@ func _unhandled_input(event: InputEvent) -> void:
 # --- construction --------------------------------------------------------
 
 func _build_collision() -> void:
-	_add_box_shape(Vector3(2.5, 2.7, 2.4), Vector3(0.0, 2.45, 1.95))   # cab
+	_add_box_shape(Vector3(2.5, 2.7, 2.3), Vector3(0.0, 2.45, 2.0))    # cab
 	_add_box_shape(Vector3(1.3, 0.55, 6.1), Vector3(0.0, 0.85, -0.05)) # frame
 
 

@@ -76,15 +76,15 @@ def tractor():
     for z in (-2.9, -1.2, 0.6, 2.6):
         p.append(box(-0.38, 0.38, 0.80, 0.95, z - 0.06, z + 0.06, "chassis"))
     # fifth wheel (coupling plate)
-    p.append(box(-0.60, 0.60, 1.02, 1.14, -2.10, -0.95, "chassis"))
-    p.append(box(-0.12, 0.12, 1.08, 1.16, -2.10, -1.60, "grille"))  # slot
+    p.append(box(-0.60, 0.60, 1.02, 1.14, -1.80, -0.65, "chassis"))
+    p.append(box(-0.12, 0.12, 1.08, 1.16, -1.80, -1.30, "grille"))  # slot
     # rear mudguard bracket + light bar
     p.append(box(-1.15, 1.15, 0.80, 0.95, -3.12, -3.00, "chassis"))
     p.append(box(0.80, 1.10, 0.82, 0.93, -3.14, -3.11, "tail"))
     p.append(box(-1.10, -0.80, 0.82, 0.93, -3.14, -3.11, "tail"))
 
     # --- cab -------------------------------------------------------------
-    cz0, cz1 = 0.75, 3.10          # rear / front of cab
+    cz0, cz1 = 0.85, 3.10          # rear / front of cab (rear >= 2.1 m from the kingpin: trailer swing)
     p.append(box(-1.25, 1.25, 1.05, 3.20, cz0, cz1, "cab"))          # main body
     p.append(box(-1.22, 1.22, 3.20, 3.80, cz0, cz1 - 0.15, "cab"))   # high roof
     p.append(box(-1.10, 1.10, 3.25, 3.70, cz1 - 0.15, cz1 - 0.05, "cab_dark"))  # roof front lip

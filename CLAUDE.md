@@ -232,7 +232,16 @@ When the user reports a bug:
   The front/rear trailer axles self-steer (_follow_steer) so the rigid tri-axle doesn't scrub itself loose.
   (The truck's COM is 0.4 m / 0.95 m off its origin: same issue, much smaller; not fixed yet.)
   tests/trailer_corner_test.tscn -- --test-world [tonnes]: slip angles at set speeds, RESULT ok/FAIL.
-  Coupling: Generic6DOFJoint3D at Truck FIFTH_WHEEL (0, 1.22, -1.55), yaw free, pitch/roll limited;
+  Turning circle (2026-11-20, work order 0c): tests/turning_circle_test.tscn -- --test-world [geometry] = EU ring
+  (96/53/EC): tractor outer front corner on 12.5 m (steering corrected per lap from a circle fit of the rear axle
+  path), trailer inner side + tractor inner rear corner must stay >= 5.3 m; also tractor alone at full lock and
+  sizes (width 2.55, combination <= 16.5 m). Was failing badly (trailer inner edge ~2.3 m): kingpin -> middle axle
+  was 9.45 m (real ~7.7) and the self-steering axles faded out below 1 m/s, so the rigid tri-axle scrubbed at
+  walking pace and dragged the tractor's rear inward (rig turned 20 % tighter than steered, speed collapsed).
+  Now: AXLES_Z [-6.29, -7.6, -8.91], FIFTH_WHEEL z -1.25 (0.65 m ahead of the rear axle; combination 16.50 m),
+  cab rear cz0 0.85 (2.1 m from the kingpin, trailer front swing 2.05 m), follow-steer fade 0.05..0.3 m/s.
+  Result: outer 12.48 / inner 5.46 m. Fifth-wheel load = mass x (1 - com_z / middle axle z) (was inverted).
+  Coupling: Generic6DOFJoint3D at Truck FIFTH_WHEEL (0, 1.22, -1.25), yaw free, pitch/roll limited;
   Truck.set_fifth_wheel_load() stiffens the rear springs (VehicleBody3D scales spring forces with the
   body's own mass only). Company spots = nearest primary-or-smaller road to the company point.
   Test: res://tests/job_test.tscn (whole job with autopilot + delivery). view_shot args `trailer:<cargo>`

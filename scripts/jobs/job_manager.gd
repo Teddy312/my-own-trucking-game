@@ -22,7 +22,7 @@ const SAVE_VERSION := 2
 const OFFER_COUNT := 5
 const SPOT_RADIUS := 40.0          # v1 fallback: m from the beacon to load / deliver
 const MAX_STOP_KMH := 3.0
-const FIFTH_WHEEL := Vector3(0.0, Trailer.KINGPIN_Y, -1.55)   # truck-local
+const FIFTH_WHEEL := Vector3(0.0, Trailer.KINGPIN_Y, -1.25)   # truck-local (0.65 m ahead of the rear axle)
 const COUPLE_DIST := 1.2           # m between kingpin and fifth wheel (horizontal)
 const COUPLE_ANGLE := 35.0
 const SPAWN_DIST := 700.0          # spawn the waiting trailer when this close to the yard
@@ -530,7 +530,7 @@ func couple(t: Trailer) -> void:
 	_joint.node_b = _joint.get_path_to(t)
 	# share of the trailer's weight on the kingpin (centre of mass vs. middle axle)
 	var com_z := t.com_offset.z
-	truck.set_fifth_wheel_load(t.mass * clampf(com_z / Trailer.AXLES_Z[1], 0.0, 1.0))
+	truck.set_fifth_wheel_load(t.mass * clampf(1.0 - com_z / Trailer.AXLES_Z[1], 0.0, 1.0))
 	if camera:
 		camera.distance = maxf(camera.distance, 26.0)
 
