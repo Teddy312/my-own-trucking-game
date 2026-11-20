@@ -9,6 +9,7 @@ const KIT_FILES := ["res://data/infra_kit.json", "res://data/port_kit.json", "re
 static var _files := {}      # part -> res:// glb path
 static var _meshes := {}     # "part/Node" -> Mesh (null when missing)
 static var _merged := {}     # key -> ArrayMesh
+static var _warm_refs: Array = []   # keeps the warmed scenes loaded
 
 
 static func _load_index() -> void:
@@ -80,3 +81,17 @@ static func merged(part: String, xforms := {}, only: Array = [], key := "") -> M
 		push_warning("kit part not found: " + part)
 	_merged[key] = out
 	return out
+
+
+## Loads every kit model once (call at start-up), so the first tile that uses a part doesn't stall
+## the main thread. Returns the time taken in ms.
+static func warm() -> float:
+	var t0 := Time.get_ticks_usec()
+	_load_index()
+	var seen := {}
+	for part in _files:
+		var f: String = _files[part]
+		if not seen.has(f):
+			seen[f] = load(f)
+	_warm_refs = seen.values()
+	return (Time.get_ticks_usec() - t0) / 1000.0

@@ -42,6 +42,7 @@ func _init(map_pack: MapPack) -> void:
 
 
 func _ready() -> void:
+	print("kit models loaded in %.0f ms" % KitMeshes.warm())
 	# Below the water: something to land on if you drive into a harbour.
 	var bed := StaticBody3D.new()
 	bed.name = "WaterBed"
@@ -418,7 +419,7 @@ func _trees(tr: PackedFloat32Array) -> Array:
 
 
 ## Infra kit parts (tile section 11): one MultiMesh per part node, per-instance yaw + scale.
-func _kit_instances(k: Dictionary) -> Array:
+static func _kit_instances(k: Dictionary) -> Array:
 	var names: PackedStringArray = k.names
 	var d: PackedFloat32Array = k.data
 	var st: int = k.get("stride", 9)
@@ -450,13 +451,38 @@ func _kit_instances(k: Dictionary) -> Array:
 		var mmi := MultiMeshInstance3D.new()
 		mmi.name = "Kit_" + names[ni].replace("/", "_")
 		mmi.multimesh = mm
-		mmi.material_override = LowPoly.material()
-		var small := names[ni].begins_with("railing_post") or names[ni].begins_with("guardrail_post") \
-				or names[ni].begins_with("drain_spout") or names[ni].ends_with("/Bearing") \
-				or names[ni].begins_with("bollard")
-		mmi.visibility_range_end = 450.0 if small else 2000.0
+		var nm: String = names[ni]
+		mmi.material_override = _kit_glass() if nm.get_slice("/", 1).begins_with("Glass") else LowPoly.material()
+		var vis := 2000.0
+		for pre in KIT_NEAR:
+			if nm.begins_with(pre):
+				vis = 450.0
+				break
+		if nm.begins_with("sign_digits"):
+			vis = 160.0
+		elif nm.begins_with("pylon") or nm.begins_with("windmill"):
+			vis = 4000.0
+		mmi.visibility_range_end = vis
 		out.append(mmi)
 	return out
+
+
+## Kit parts drawn only within 450 m (small repeat pieces, street furniture).
+const KIT_NEAR := ["railing_post", "guardrail_post", "drain_spout", "bollard", "sign_", "fence_", "hedge",
+	"bus_stop", "cattle_grid", "traffic_light", "mv_pole", "abutment/Bearing"]
+static var _glass: StandardMaterial3D
+
+
+## Glass of kit parts (bus shelters, glass noise barriers): like the truck's glass.
+static func _kit_glass() -> StandardMaterial3D:
+	if _glass == null:
+		_glass = StandardMaterial3D.new()
+		_glass.albedo_color = Color(0.3, 0.4, 0.46, 0.32)
+		_glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_glass.roughness = 0.1
+		_glass.metallic_specular = 0.8
+		_glass.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return _glass
 
 
 ## Street furniture (tile section 10): kind 0 urban lamp, 1 hectometre post, 2 motorway lamp

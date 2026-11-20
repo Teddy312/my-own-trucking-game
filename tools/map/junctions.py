@@ -282,9 +282,12 @@ def _inbound(r, g):
     return towards_end != rev
 
 
-def marks(junctions, roads, road_polys, mark_z):
+def marks(junctions, roads, road_polys, mark_z, spots=None):
     """Give-way triangles across the inbound lanes of minor approaches (priority junctions) and of
-    every roundabout entry; a stop line at signalised junctions. Returns quads (N, 4, 3)."""
+    every roundabout entry; a stop line at signalised junctions. Returns quads (N, 4, 3).
+    spots (list): gets one dict per marked approach for the signs / traffic lights (furniture.py):
+    kind (priority | roundabout | signals), p (point on the centre line at the mark), t (driving
+    direction), lo/hi (inbound lanes from .. to, metres right of p), z, road, node."""
     T = _J().get("give_way_teeth", {})
     base, hgt, gap, back = (float(T.get(k, v)) for k, v in (("base", 0.5), ("height", 0.7), ("gap", 0.3), ("back", 1.0)))
     S = _J().get("stop_line", {})
@@ -331,6 +334,10 @@ def marks(junctions, roads, road_polys, mark_z):
             lo += 0.3
             hi -= 0.3
             z = float(np.interp(sp, r["s"], r["h"])) + mark_z
+            if spots is not None:
+                spots.append({"kind": J["type"], "p": np.array(p, float), "t": np.array(t, float),
+                              "lo": lo - 0.3, "hi": hi + 0.3, "z": z - mark_z, "road": g["road"],
+                              "node": np.asarray(J["p"], float)[:2]})
             if J["type"] == "signals":
                 a, b = p + nrm * lo, p + nrm * hi
                 quads.append([[*(a - t * sw / 2), z], [*(b - t * sw / 2), z], [*(b + t * sw / 2), z], [*(a + t * sw / 2), z]])

@@ -411,8 +411,30 @@ When the user reports a bug:
   "port kit: sts, stacking, containers, ships, chimneys, flares" (122/254/30.8k/17/68/4).
   Props: kind 0 lamp_urban, 1 hm_post, 2 lamp_motorway (motorway/trunk + links, 1.4 m out); MapStreamer.prop_mesh,
   PROP_YAW turns the old prop frame (+Z to the road) into the kit frames. Trees = road kit tree_<species> (Props.tree
-  fallback), turbines = MapStreamer.kit_turbine (Hub + 3 Blades in a rotor node). Not yet: hm plate digits, signs,
-  traffic lights, pylons, fences, noise barriers, bus stops (road_kit "use" says where each comes from).
+  fallback), turbines = MapStreamer.kit_turbine (Hub + 3 Blades in a rotor node).
+- Road furniture in the generator (2026-11-20, tools/map/furniture.py, build(B) after port.build): load_region keeps
+  R.furniture ({kind, geom, tags}: noise_barrier / fence / hedge / cattle_grid / line / minor_line / windmill /
+  bus_stop / stop, via _furniture_kind) and R.power_nodes (tower/pole tags by rounded E/N). junctions.marks(...,
+  spots) fills B.sign_spots (kind, p, t, lo/hi = inbound lanes right of p, z, road, node). Placed: B6 give-way (B7
+  where an OSM highway=stop is within 25 m) on minor legs + roundabout entries; traffic_light (pole) or
+  traffic_light_arm (>= 2 inbound lanes or >= 70 km/h; one head per lane + a pole head) beyond each stop line;
+  A1 speed signs where a road's maxspeed differs from every road it meets (for traffic entering it), H1 place-name
+  signs where nl:kom starts, C19/C21 with the value where maxheight/maxweight starts (stacked under the first
+  sign); size 1.5 on motorway/trunk/>= 90, 0.67 at <= 30. Signs stand 0.9-3.5 m beside the edge, never on another
+  road surface. Noise barriers (5 m bays, glass when material=glass, face towards the nearest road), fences (mesh /
+  wood / farm by fence_type), hedges, all skipping segments on roads/water; pylons (Donau, Wintrack by design, MV
+  poles below 50 kV) at every power line vertex + sagging wires as 3-sided tubes in the lit mesh; windmills (sails
+  to the SW; the building footprint there is dropped from bld_by_tile); bus shelters (shelter=yes, else just the
+  pole) 1.5 m behind the kerb on the stop's side; cattle grids; hm numbers (white glyphs, "12,3") on every hm post.
+  Glyphs: Placer.text() = road_kit sign_digits rules. Build prints "road furniture: ..." (Rotterdam: give-way 2.3k,
+  speed 2.4k, place 710, C19 221, C21 78, lights 680 + arms 1.2k, Donau pylons 970, 800 wire spans, windmills 35,
+  bus stops 1.2k, noise barrier 50 km, farm fence 730 km, hedge 130 km, hm numbers 6.9k).
+  Game: kit Glass* nodes use a transparent material; KIT_NEAR parts (signs, fences, hedges, lights, bus stops,
+  MV poles, small repeat pieces) draw to 450 m, digits to 160 m, pylons/windmills to 4 km. KitMeshes.warm() loads
+  every kit glb at MapStreamer._ready (~40 ms) so a tile's first use of a part doesn't stall (was ~50 ms);
+  kit MultiMeshes then cost 2-6 ms per tile on the main thread (tests/tile_bench.gd prints it).
+  Not yet: church towers, fuel stations, gates, direction panels/gantries, crash cushions, reflector posts,
+  windmill/turbine sail spin, place names on the H1 face, lit lamps at night.
   Building palette follows the kits (building_gen.gd): anthracite frames/tiles, GALV loading doors + metal roofs,
   brick plinths (concrete on apartments/offices), CONCRETE_LT coping on parapets, wall shade 0.92-1.0;
   build_map INDUSTRIAL cladding = GALV / GALV_DK / CONCRETE_LT / green-grey / dark green.

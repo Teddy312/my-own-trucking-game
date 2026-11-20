@@ -726,6 +726,8 @@ class Region:
         self.signals = []      # (E, N) of highway=traffic_signals nodes (junction templates)
         self.trees_src = []    # polygons that get trees
         self.features = []     # port/industry objects for the port kit: {kind, geom, tags} (port.py)
+        self.furniture = []    # road furniture sources for furniture.py: {kind, geom, tags}
+        self.power_nodes = {}  # (round e, round n) -> tags of power=tower/pole nodes
 
 
 def load_region(path):
@@ -749,6 +751,20 @@ def load_region(path):
                         R.features.append({"kind": mm, "geom": g, "tags": t})
                     if kind != "a" or mm != "crane":
                         continue
+                fk = _furniture_kind(t)
+                if fk:
+                    if kind == "n":
+                        e_, n_ = proj([o["c"]])[0]
+                        if fk in ("tower", "pole"):
+                            R.power_nodes[(round(e_, 1), round(n_, 1))] = t
+                        else:
+                            R.furniture.append({"kind": fk, "geom": Point(e_, n_), "tags": t})
+                    elif kind == "w" and len(o["c"]) >= 2:
+                        R.furniture.append({"kind": fk, "geom": LineString(proj(o["c"])), "tags": t})
+                    elif kind == "a":
+                        g_ = _poly_from_rings(o["rings"])
+                        if g_ is not None and not g_.is_empty:
+                            R.furniture.append({"kind": fk, "geom": g_, "tags": t})
                 if kind == "a":
                     _load_area(R, o, t)
                 elif kind == "w":
@@ -767,6 +783,22 @@ def load_region(path):
     print(f"Loaded: {len(R.water)} water areas, {len(R.roads)} roads, {len(R.buildings)} buildings, "
           f"{sum(len(v) for v in R.landuse.values())} landuse, {len(R.turbines)} turbines ({time.time() - t0:.0f}s)")
     return R
+
+
+def _furniture_kind(t):
+    """Kind of road-furniture source (tools/map/furniture.py) an OSM object is, or None."""
+    b = t.get("barrier")
+    if b in ("noise_barrier", "fence", "hedge", "cattle_grid") or t.get("wall") == "noise_barrier":
+        return "noise_barrier" if t.get("wall") == "noise_barrier" else b
+    pw = t.get("power")
+    if pw in ("line", "minor_line", "tower", "pole"):
+        return pw
+    if t.get("man_made") == "windmill":
+        return "windmill"
+    hw = t.get("highway")
+    if hw in ("bus_stop", "stop"):
+        return hw
+    return None
 
 
 def _poly_from_rings(rings):
@@ -917,7 +949,8 @@ class Builder:
         # markings, binned by quad centre
         self.marks_by_tile = defaultdict(list)
         self._build_markings()
-        jq = junctions.marks(self.junctions, R.roads, self.road_polys, GROUND_MARK)
+        self.sign_spots = []
+        jq = junctions.marks(self.junctions, R.roads, self.road_polys, GROUND_MARK, self.sign_spots)
         if len(jq):
             cen = jq[:, :, :2].mean(axis=1)
             tx = np.floor(cen[:, 0] / TILE).astype(int)
@@ -946,6 +979,8 @@ class Builder:
         self._build_props()
         import port
         port.build(self)
+        import furniture
+        furniture.build(self)
         print(f"  done ({time.time() - t0:.0f}s)", flush=True)
 
     # ---- terrain -------------------------------------------------------------------
