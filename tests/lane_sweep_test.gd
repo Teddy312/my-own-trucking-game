@@ -288,8 +288,8 @@ func _add_probes() -> Array:
 			var is_tree := nm.begins_with("Trees_")
 			if not nm.begins_with("Kit_") and not is_tree:
 				continue
-			var part := nm.substr(4).replace("_", "/") if not is_tree else "tree (%s)" % nm.substr(6)
-			if KIT_SKIP.any(func(s: String) -> bool: return nm.replace("Kit_", "").replace("_", "/").contains(s)):
+			var part: String = str(mmi.get_meta("kit", nm.substr(4))) if not is_tree else "tree (%s)" % nm.substr(6)
+			if not is_tree and KIT_SKIP.any(func(s: String) -> bool: return part.contains(s)):
 				continue
 			var mm: MultiMesh = mmi.multimesh
 			if mm == null or mm.mesh == null:

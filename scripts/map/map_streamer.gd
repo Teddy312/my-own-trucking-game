@@ -450,6 +450,7 @@ static func _kit_instances(k: Dictionary) -> Array:
 				mm.set_instance_color(j, Color8((c >> 16) & 255, (c >> 8) & 255, c & 255))
 		var mmi := MultiMeshInstance3D.new()
 		mmi.name = "Kit_" + names[ni].replace("/", "_")
+		mmi.set_meta("kit", names[ni])
 		mmi.multimesh = mm
 		var nm: String = names[ni]
 		mmi.material_override = _kit_glass() if nm.get_slice("/", 1).begins_with("Glass") else LowPoly.material()

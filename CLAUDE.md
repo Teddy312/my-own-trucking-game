@@ -555,6 +555,19 @@ When the user reports a bug:
   offroad (> 3 m off its lane > 1 s), stuck (6 s; skips 60 m), fell (rolled / 4 m below; skips), timeout.
   Writes bot_runs/<time>.json + latest.json (git-ignored); Ctrl+N in-game visits them after the map problems.
   tools/bot/heatmap.py [run.json] [roads] [out.png] draws them over the road network (numpy only).
+- Lane sweep (2026-11-20): tests/lane_sweep_test.tscn -- [area=e0,n0,e1,n1 | tiles=tx0,ty0,tx1,ty1] [step=4] [main]:
+  per 2 km cell loads the map, then slides a 2.4 x 3.8 m box (0.45 m above the surface found by a ray nearest the
+  graph height) along every lane centre of every road-graph edge (lanes symmetric about the centre line, lane width
+  from the v2 graph). Kinds: sweep_obstacle (contact height hrel: < 1.3 m = guardrail/kerb/wall top, else wall /
+  column / building), sweep_headroom (ceiling within 0.6 m of the box top), sweep_surface_step (surface rises
+  > 0.45 m within one 4 m box), sweep_no_surface (no surface within 1.2 m of the graph height), sweep_kit /
+  sweep_tree (kit models and tree trunks have no collision: temporary probe boxes from their mesh AABB on layer
+  1<<19; MapStreamer sets meta "kit" = part/Node on kit MultiMeshInstances). Hits merge along lanes (count, length).
+  Error on main roads (motorway..secondary), else warn. Writes sweep_runs/<time>.json + latest.json (Ctrl+N after
+  the bot events). Whole test pack: ~6.5 min, 3.1 M boxes, 12,400 lane-km. Baseline 2026-11-20 (old pack): 964
+  errors (434 obstacles, 335 steps, 167 no-surface, 28 headroom). Found + fixed so far: road graph heights drifted
+  > 1 m on vertical curves (road_graph._simplify now keeps the profile within 0.1 m); tunnel roofs followed dips
+  in the ground above (TUNNEL_MIN_HEAD 4.8 m). /tmp/heavy.sh = shared flock for builds + Godot runs (agents).
 - Ctrl+U = scripts/debug/debug_ruler.gd: road/lane width from the v2 road graph, the truck's distance to the road
   edge and centre line, a 1 m-tick bar across the road 12 m ahead with the truck's 2.55 m marked. view_shot arg `ruler`.
 
