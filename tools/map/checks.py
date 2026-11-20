@@ -220,6 +220,22 @@ def run(B, out_path=None):
         lo = r["lanes"] * lw[1] - 0.01
         hi = r["lanes"] * lw[2] + sh + 0.01
         tested("road width", not (lo <= r["width"] <= hi), max(lo - r["width"], r["width"] - hi))
+    # official data (WKD, tools/map/official.py): our width / lane count vs Rijkswaterstaat's
+    for j2, r in enumerate(roads):
+        o = r.get("official")
+        if not o or o.get("cover", 0) < 0.6 or len(r["c"]) < 2 or r["cls"] in SLOW:
+            continue
+        if "width" in o and o["width"] > 0.5:
+            d = r["width"] - o["width"]
+            # statistic only for now: WKD widths differ both ways by ~3.5 m (what they measure isn't settled)
+            tested("width vs official (WKD), within 2 m (info)", abs(d) > 2.0, abs(d))
+        if "lanes" in o and r.get("lanes"):
+            d = int(r["lanes"]) - int(o["lanes"])
+            tested("lanes vs official (rijkswegen)", d != 0, abs(d))
+            if d != 0 and r["cls"] in ("motorway", "trunk") and o.get("cover", 0) >= 0.8 and lines[j2].length >= 300:
+                e, n, h, hd = _at(r, lines[j2].length / 2)
+                add("official", "warn", e, n, h, hd,
+                    f"{_name(r)}: {r['lanes']} lanes, official {o['lanes']}", (j2,))
     # other overrides: bends still tighter than the rulebook after smoothing, structures raised or
     # lowered by more than a metre for clearance (both worth a look in-game)
     by_id = {int(r["id"]): j for j, r in enumerate(roads)}
@@ -264,7 +280,7 @@ def run(B, out_path=None):
         probs[:] = [p for p in probs if not patches.ignored(P, p)]
         print(f"  checks: {n0 - len(probs)} problems ignored (data/map_patches.json)", flush=True)
     order = {"error": 0, "warn": 1}
-    rank = {"clearance": 0, "joint": 1, "bump": 2, "slope": 3, "building": 4, "swept": 5, "rule": 6}
+    rank = {"clearance": 0, "joint": 1, "bump": 2, "slope": 3, "building": 4, "swept": 5, "rule": 6, "official": 7}
     probs.sort(key=lambda p: (order[p["sev"]], rank.get(p["kind"], 9), p["e"], p["n"]))
     counts = defaultdict(lambda: [0, 0])
     for p in probs:

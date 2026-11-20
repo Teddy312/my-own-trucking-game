@@ -33,7 +33,10 @@ static func build(blob: PackedByteArray) -> Dictionary:
 			7: out.structures = _lit(p)
 			8: out.road_collision = p.slice(4).to_vector3_array()
 			9: bstyle = p
-			10: out.props = p.slice(4).to_float32_array()
+			10:
+				out.props = p.slice(4).to_float32_array()
+				var np_ := p.decode_u32(0)
+				out.props_stride = 6 if np_ > 0 and out.props.size() == np_ * 6 else 5
 	if not bld.is_empty():
 		out.buildings = BuildingGen.build(bld, bstyle)
 	var faces := PackedVector3Array()

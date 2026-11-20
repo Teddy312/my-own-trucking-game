@@ -235,7 +235,7 @@ func _make_tile_node(t: Vector2i, data: Dictionary) -> Node3D:
 			wi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 			node.add_child(wi)
 	if data.has("props") and data.props.size() > 0:
-		for mmi in _props(data.props):
+		for mmi in _props(data.props, data.get("props_stride", 6)):
 			node.add_child(mmi)
 	if data.has("structures"):
 		node.add_child(_mesh_instance("Structures", data.structures, mat, true))
@@ -376,10 +376,10 @@ func _trees(tr: PackedFloat32Array) -> Array:
 
 
 ## Street furniture (tile section 10): lamp posts, hectometre posts.
-func _props(pr: PackedFloat32Array) -> Array:
+func _props(pr: PackedFloat32Array, stride := 6) -> Array:
 	var meshes := [Props.lamp(), Props.hm_post()]
 	var by_kind := {}
-	for i in range(0, pr.size(), 5):
+	for i in range(0, pr.size(), stride):
 		var kind := int(pr[i + 4])
 		if kind < 0 or kind >= meshes.size():
 			continue

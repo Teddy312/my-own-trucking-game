@@ -36,7 +36,8 @@ Tile blob layout (little endian), see scripts/map/tile_builder.gd:
     9 BSTYLE   u32 n (= BUILDING n), per building: u8 kind, u8 roof, u8 levels, u8 seed,
                f32 roof height, f32 cx, f32 cz, f32 half length, f32 half width, f32 ridge angle
                (rad, in the x/z plane; the roof sits on that rectangle). kind: B_* below; roof: R_*
-   10 PROPS    u32 n, f32[n*5] (x, z, y, yaw, kind)   kind: P_LAMP, P_HM (hectometre post)
+   10 PROPS    u32 n, f32[n*6] (x, z, y, yaw, kind, value)   kind: P_LAMP, P_HM (hectometre post,
+               value = hectometre number from NWB, 0 = unknown)
 """
 import argparse
 import gzip
@@ -1602,21 +1603,26 @@ class Builder:
         print(f"  building roofs: {n_pitch:,} pitched of {len(out):,}", flush=True)
 
     def _build_props(self):
-        """Street furniture (tile section 10): lamp posts every 32 m on the right of urban
-        tertiary-and-up/residential roads (3+ buildings within 45 m), hectometre posts every 100 m
-        on the right of motorway carriageways. Not on structures or inside other roads."""
+        """Street furniture (tile section 10), entries (e, n, y, yaw, kind, value):
+        lamp posts on the right of roads: where the official data (WKD verlichting, tag lit) says the
+        road is lit every 32-36 m (lit=limited: 60 m), never where it says unlit; without data on urban
+        tertiary-and-up/residential roads with 3+ buildings within 45 m. Hectometre posts: the real NWB
+        hectopunten (R.hectopunten, value = hectometre number) on the right edge of the road they were
+        matched to; without official data every 100 m on motorway carriageways. Never on structures,
+        inside other roads or in buildings."""
         roads = self.R.roads
         bpolys = np.array([b[0] for b in self.R.buildings], dtype=object)
         btree = shapely.STRtree(bpolys) if len(bpolys) else None
         lamp_cls = {"primary", "secondary", "tertiary", "unclassified", "residential", "trunk",
-                    "primary_link", "secondary_link", "tertiary_link"}
+                    "primary_link", "secondary_link", "tertiary_link", "living_street"}
+        hecto = getattr(self.R, "hectopunten", None) or []
+        hm_by_road = defaultdict(list)
+        for e, n, v, side, ri in hecto:
+            if ri >= 0:
+                hm_by_road[ri].append((e, n, v, side))
         n_lamp = n_hm = 0
-        for i, r in enumerate(roads):
-            cls = r["cls"]
-            hm = cls == "motorway" and r["oneway"]
-            lamp = cls in lamp_cls
-            if not (hm or lamp) or len(r["c"]) < 2 or r["H"] != 0 or r["tags"].get("junction"):
-                continue
+
+        def frame(r, side=-1):
             left, right, z = self._edges(r)
             e0, e1 = r.get("_ext", (False, False))
             nrm = r["n"]
@@ -1624,20 +1630,17 @@ class Builder:
                 nrm = np.vstack([nrm[:1], nrm])
             if e1:
                 nrm = np.vstack([nrm, nrm[-1:]])
+            edge = right if side < 0 else left
             rel = self._pad_ends(r, r["rel"]) if r["elev"] else np.zeros(len(z))
-            seg = np.hypot(*np.diff(right, axis=0).T)
-            s = np.concatenate([[0.0], np.cumsum(seg)])
-            if s[-1] < 10.0:
-                continue
-            step, off = (100.0, 1.4) if hm else ((32.0 if cls != "residential" else 36.0), 1.1)
-            phase = (r["id"] * 7.31) % step
-            ss = np.arange(phase, s[-1] - 2.0, step)
-            if not len(ss):
-                continue
-            px = np.interp(ss, s, right[:, 0])
-            py = np.interp(ss, s, right[:, 1])
-            nx = -np.interp(ss, s, nrm[:, 0])     # right side: outward = -left normal
-            ny = -np.interp(ss, s, nrm[:, 1])
+            seg = np.hypot(*np.diff(edge, axis=0).T)
+            return edge, nrm * (1 if side > 0 else -1), z, rel, np.concatenate([[0.0], np.cumsum(seg)])
+
+        def place(edge, nrm, z, rel, s, ss, off, kind, values=None, urban=False):
+            nonlocal n_lamp, n_hm
+            px = np.interp(ss, s, edge[:, 0])
+            py = np.interp(ss, s, edge[:, 1])
+            nx = np.interp(ss, s, nrm[:, 0])
+            ny = np.interp(ss, s, nrm[:, 1])
             nl = np.maximum(np.hypot(nx, ny), 1e-6)
             nx, ny = nx / nl, ny / nl
             pz = np.interp(ss, s, z)
@@ -1650,19 +1653,56 @@ class Builder:
             if btree is not None:
                 bi, _ = btree.query(pts, predicate="dwithin", distance=0.6)
                 ok[bi] = False
-                if lamp and not hm:
+                if urban:
                     ci, _ = btree.query(pts, predicate="dwithin", distance=45.0)
-                    near = np.bincount(ci, minlength=len(pts))
-                    ok &= near >= 3
+                    ok &= np.bincount(ci, minlength=len(pts)) >= 3
             for k in np.nonzero(ok)[0]:
                 yaw = math.atan2(-nx[k], ny[k])    # prop faces the road
                 e, n = float(pos[k, 0]), float(pos[k, 1])
-                self.props_by_tile[tile_of(e, n)].append((e, n, float(pz[k]), yaw, P_HM if hm else P_LAMP))
-                if hm:
+                v = float(values[k]) if values is not None else 0.0
+                self.props_by_tile[tile_of(e, n)].append((e, n, float(pz[k]), yaw, kind, v))
+                if kind == P_HM:
                     n_hm += 1
                 else:
                     n_lamp += 1
-        print(f"  props: {n_lamp:,} lamp posts, {n_hm:,} hectometre posts", flush=True)
+
+        for i, r in enumerate(roads):
+            cls = r["cls"]
+            if len(r["c"]) < 2 or r["H"] != 0:
+                continue
+            lit = r["tags"].get("lit")
+            # hectometre posts
+            if i in hm_by_road:
+                for side in (-1, 1):
+                    pts = [h for h in hm_by_road[i] if (h[3] or -1) == side or (r["oneway"] and side < 0)]
+                    if not pts:
+                        continue
+                    edge, nrm, z, rel, s = frame(r, side)
+                    if s[-1] < 2.0:
+                        continue
+                    el = LineString(edge)
+                    ss = np.array([el.project(shapely.Point(h[0], h[1])) for h in pts])
+                    place(edge, nrm, z, rel, s, ss, 1.4, P_HM, values=[h[2] for h in pts])
+            elif not hecto and cls == "motorway" and r["oneway"]:
+                edge, nrm, z, rel, s = frame(r)
+                if s[-1] >= 10.0:
+                    ss = np.arange((r["id"] * 7.31) % 100.0, s[-1] - 2.0, 100.0)
+                    place(edge, nrm, z, rel, s, ss, 1.4, P_HM)
+            # lamp posts
+            if r["tags"].get("junction") or lit in ("no", "disused"):
+                continue
+            if lit in ("yes", "limited") or cls in lamp_cls:
+                edge, nrm, z, rel, s = frame(r)
+                if s[-1] < 10.0:
+                    continue
+                step = 60.0 if lit == "limited" else (32.0 if cls not in ("residential", "living_street") else 36.0)
+                if cls in ("motorway", "trunk"):
+                    step = 45.0
+                ss = np.arange((r["id"] * 7.31) % step, s[-1] - 2.0, step)
+                if len(ss):
+                    place(edge, nrm, z, rel, s, ss, 1.1, P_LAMP, urban=lit not in ("yes", "limited"))
+        print(f"  props: {n_lamp:,} lamp posts, {n_hm:,} hectometre posts"
+              f"{' (official hectopunten)' if hecto else ''}", flush=True)
 
     def _fit_buildings_under_bridges(self):
         """Buildings stand on the terrain (base below the lowest corner). Buildings mapped
@@ -2608,6 +2648,13 @@ class Builder:
                 g = T.raster(probe[:, 0], probe[:, 1])
                 if r["cls"] in RANK:
                     want |= (z - g) > 1.5
+                # official guardrails (WKD geleiderails, official.py): runs along the OSM line as fractions
+                orails = [(f0, f1) for f0, f1, sd in r.get("official_rails", ()) if sd == side]
+                if orails:
+                    seg = np.hypot(*np.diff(P, axis=0).T)
+                    frac = np.concatenate([[0.0], np.cumsum(seg)]) / max(float(seg.sum()), 1e-6)
+                    for f0, f1 in orails:
+                        want |= (frac >= f0) & (frac <= f1)
                 want &= ~built
                 want |= median & (rel < 2.0)          # median barrier also along troughs and ramps
                 if not want.any():
@@ -3216,8 +3263,9 @@ class Builder:
             trees = np.column_stack([tp[:, 0] - e0, -(tp[:, 1] - n0), ty_, sc]).ravel().tolist()
 
         props = []
-        for e, n, y, yaw, kind in getattr(self, "props_by_tile", {}).get((tx, ty), []):
-            props.extend((e - e0, -(n - n0), y, yaw, kind))
+        for pr in getattr(self, "props_by_tile", {}).get((tx, ty), []):
+            e, n, y, yaw, kind = pr[:5]
+            props.extend((e - e0, -(n - n0), y, yaw, kind, pr[5] if len(pr) > 5 else 0.0))
 
         turbines = []
         for e, n, h in self.turb_by_tile.get((tx, ty), []):
@@ -3238,7 +3286,7 @@ class Builder:
         if tops:
             sections.append((9, struct.pack("<I", len(tops)) + bytes(bstyle)))
         if props:
-            sections.append((10, struct.pack("<I", len(props) // 5) + np.asarray(props, np.float32).tobytes()))
+            sections.append((10, struct.pack("<I", len(props) // 6) + np.asarray(props, np.float32).tobytes()))
         if trees:
             sections.append((5, struct.pack("<I", len(trees) // 4) + np.asarray(trees, np.float32).tobytes()))
         if turbines:
@@ -3412,6 +3460,8 @@ def main():
     ap.add_argument("--companies", help="companies.json (default: data/companies.json in the repo)")
     ap.add_argument("--patches", help="hand fixes (default data/map_patches.json in the repo)")
     ap.add_argument("--routes", help="tests/data/routes.json to re-height (old heights were relative)")
+    ap.add_argument("--official", help="official road data extract (default <game root>/data/official_rotterdam.ndjson.gz,"
+                                       " from tools/map/extract_official.bat); 'none' = OSM only")
     args = ap.parse_args()
 
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -3428,6 +3478,13 @@ def main():
         print(f"Loaded builder from {args.cache} (way patches need a fresh prep)", flush=True)
     else:
         R = load_region(args.src)
+        off = args.official or os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
+            os.path.dirname(os.path.abspath(__file__)))))), "data", "official_rotterdam.ndjson.gz")
+        if off != "none" and os.path.exists(off):
+            import official
+            official.apply(R, off, rules)
+        else:
+            print("  official road data: not used (run tools/map/extract_official.bat)", flush=True)
         R.patches = patches.load(args.patches or os.path.join(
             os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "data", "map_patches.json"))
         patches.apply_ways(R, R.patches, road_geometry)

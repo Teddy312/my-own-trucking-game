@@ -310,6 +310,25 @@ When the user reports a bug:
   hm post, turbine (tapered tower, nacelle, twisted blades). MapStreamer._trees = one MultiMesh per species
   (picked from the position, TREE_WEIGHTS) with per-tree colour variation; _props = MultiMesh per prop kind.
   Preview without a map: tests/env_shot.tscn -- out.png [street|south|trees|top|far].
+- Official road data (2026-11-20, work order step 6): Jessie downloads NWB-Wegen (geopackage Nederland_totaal) and
+  WKD geopackage zips (Maximum snelheden, Komgrenzen, Hoogte-/Last-/Lengtebeperkingen, Rijstroken, Wegbreedte,
+  Geleiderails, Middenbermbreedte, Verlichting, Vrachtwagentolheffingsnetwerk) into the checkout's data/official/
+  (git-ignored, ~2.5 GB; zip names don't matter). tools/map/extract_official.bat (stdlib only: zipfile + sqlite3
+  + the gpkg rtree) writes <game root>/data/official_rotterdam.ndjson.gz (~90 MB): {"ds", "p", "g": WKB hex} in
+  RD New, bbox RD 52-106 km x 426-448 km. tools/map/official.py: load + match + apply, run in build_map main right
+  after load_region and BEFORE the patches (order of trust patch > official > OSM > rulebook); --official <file|none>,
+  default <game root>/data/official_rotterdam.ndjson.gz. RD -> grid must go via lon/lat (28992 -> 4326 -> GRID_CRS):
+  a direct 28992 -> GRID_CRS transformer is a "ballpark" transform without the datum shift (~56 m off!).
+  Matching: OSM drivable roads sampled every 10 m -> nearest NWB wegvak (motor BST codes) within 12 m, angle < 35 deg,
+  one-way roads must match the NWB driving direction (RIJRICHTNG H/T), name match -3 / mismatch +2, road number
+  (ref digits vs WEGNUMMER) match -4 / mismatch +4, motorway on a municipal street +6. 96-100 % of main classes match.
+  WKD records are per wegvak with VAN/TOT = metres along it (Snelheden VAN/NAAR + KENM_RICHT direction). Applied per
+  road (majority over samples): maxspeed (living_street keeps OSM: WKD woonerf data is unreliable; old value in
+  osm:maxspeed), maxspeed:conditional (day/night), nl:kom, maxheight/maxweight/maxlength (C19/C21/C17 signs, min),
+  lit (yes/no/limited), toll:hgv; r["official"] = {cover, width, lanes} (checked only: checks.py "official" problems
+  + rule tests), r["official_rails"] = [(f0, f1, side)] -> _build_guardrails adds them (RANK roads). R.hectopunten =
+  [(e, n, hm, side, road)] -> real hm posts with their number (props value). Props section 10 now has 6 floats
+  (x, z, y, yaw, kind, value); TileBuilder sets props_stride (5 for older test packs).
 - Known limits: open North Sea missing (extractor skips natural=coastline), rail bridges are not raised
   (rails follow the AHN ground). AHN only covers the Rotterdam blocks above.
 
