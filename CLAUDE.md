@@ -166,8 +166,16 @@ When the user reports a bug:
   rulebook at import. Clearance rule: measured (DSM) decks need the min, estimated decks the normal value;
   crossings tuples are (iu, jl, pt, su, sl, need_min, need_norm). checks.py prints a rule-test table (clearance,
   max grade, road width, min curve radius - radius only checked, warn < 50 % on main roads) and writes
-  "rule_tests" + kind "rule" problems (width clamps, tight bends). Not yet: junction templates, curve smoothing
-  into bends, override log for every rule (only lane_width so far), official data in the order of trust.
+  "rule_tests" + kind "rule" problems (width clamps, tight bends). Part 2 (2026-11-20): per-class "curve"
+  (speed | link; speed rule only from curve_rule_from_kmh 70 up, links use link_curve_radius), max_shift,
+  lane_drop_taper (replaces TAPER in _drive_half_profile/_shoulder_profile), gore_taper (_merge_tapers),
+  accel_lane/exit_lane (values only, for junction templates). _smooth_bends (in _link_roads) widens the line
+  smoothing where a bend is under 90 % of the minimum, but only while the road moves <= max_shift from c0:
+  in practice it hardly ever applies (Gaussian smoothing cuts corners; nearly all tight bends are real
+  junction connectors / signed bends), so bends are kept and only those under 50 % are listed.
+  rules.note() logs other overrides (curve smoothed/kept/listed, clearance raised/lowered > 1 m listed with
+  place); the build prints per-key counts (lanes, speed, lane_width, curve_radius, clearance).
+  Not yet: junction templates, official data in the order of trust.
 - Road profiles use the DSM where it is smooth along the road (|2nd difference| filtered < 0.25, so trees,
   vehicles and lamp posts don't count) and no ground was measured or it is > 2 m above the DTM
   (structures, sand bodies AHN didn't classify as ground) - not under a higher, unconnected bridge.

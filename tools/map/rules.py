@@ -20,6 +20,7 @@ DEFAULT_PATH = os.path.join(ROOT, "data", "road_rules.json")
 _R = None
 log_counts = Counter()          # (class, key, "clamped" | "defaulted" | "osm") -> n
 clamps = []                     # (class, key, osm value, used value, where) where = (e, n) or None
+notes = []                      # (class, key, where (e, n), message, way id): other overrides worth a look
 
 
 def load(path=None):
@@ -35,10 +36,15 @@ def data():
     return _R
 
 
+def attr(cls, key, default=None):
+    """A plain (non-range) class setting such as "curve" or "deck"."""
+    return data()["classes"].get(cls, {}).get(key, default)
+
+
 def rule(cls, key):
     """(normal, min, max) of a class rule, or None."""
     c = data()["classes"].get(cls)
-    if not c or key not in c:
+    if not c or key not in c or isinstance(c[key], str):
         return None
     v = c[key]
     if isinstance(v, dict):
@@ -99,8 +105,25 @@ def clearance(upper_cls, lower_cls, maxheight=None):
     return fn + dn, fm + dm
 
 
+def note(cls, key, action, where=None, msg="", way=None):
+    """Log an override that isn't a simple clamp (bend smoothed, deck raised, ...)."""
+    log_counts[(cls, key, action)] += 1
+    if where is not None and msg and len(notes) < 20000:
+        notes.append((cls, key, where, msg, way))
+
+
+def min_radius_for(cls, speed_kmh):
+    """Smallest bend radius the rulebook wants on this class, or None (no curve rule: town streets)."""
+    kind = attr(cls, "curve")
+    if kind == "link":
+        return float(data()["link_curve_radius"].get(cls, 25))
+    if kind == "speed" and speed_kmh >= data().get("curve_rule_from_kmh", 70):
+        return min_radius(speed_kmh)          # town-speed roads turn at junction corners
+    return None
+
+
 def min_radius(speed_kmh):
-    tab = {int(k): float(v) for k, v in data()["min_curve_radius"].items() if k != "about"}
+    tab = {int(k): float(v) for k, v in data()["min_curve_radius"].items() if k.isdigit()}
     best = None
     for s in sorted(tab):
         if s <= speed_kmh:
@@ -113,5 +136,8 @@ def summary():
     by = Counter()
     for (cls, key, what), n in log_counts.items():
         by[(key, what)] += n
-    return [f"{key}: {by[(key, 'osm')]} from OSM, {by[(key, 'defaulted')]} defaulted, {by[(key, 'clamped')]} clamped"
-            for key in sorted({k for k, _ in by})]
+    out = []
+    for key in sorted({k for k, _ in by}):
+        parts = [f"{n} {what}" for (k, what), n in sorted(by.items()) if k == key]
+        out.append(f"{key}: " + ", ".join(parts))
+    return out

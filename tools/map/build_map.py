@@ -249,6 +249,7 @@ def road_geometry(t, where=None):
     if cls == "service" and t.get("service") == "parking_aisle":
         lane_w = 2.8; lanes_def = 2
     lanes = parse_float(t.get("lanes"))
+    rules.log_counts[(cls, "lanes", "osm" if lanes and lanes > 0 else "defaulted")] += 1
     lanes = int(lanes) if lanes and lanes > 0 else (lanes_def if (oneway or lanes_def == 1) else lanes_def)
     if not oneway and lanes == 1 and cls in ("tertiary", "unclassified", "residential", "secondary", "primary"):
         lanes = 2
@@ -469,6 +470,34 @@ def densify(coords, step=6.0):
     if len(c) < 2:
         return c
     return np.asarray(shapely.segmentize(LineString(c), step).coords)
+
+
+def bend_radius(c, step=15.0):
+    """(smallest radius over three points `step` apart, distance along the line where it is)."""
+    s = cumdist(c)
+    if len(c) < 3 or s[-1] < 2 * step + 1.0:
+        return 1e9, 0.0
+    q = np.arange(0.0, s[-1], step)
+    P = np.column_stack([np.interp(q, s, c[:, 0]), np.interp(q, s, c[:, 1])])
+    if len(P) < 3:
+        return 1e9, 0.0
+    a = np.linalg.norm(P[1:-1] - P[:-2], axis=1)
+    b = np.linalg.norm(P[2:] - P[1:-1], axis=1)
+    c2 = np.linalg.norm(P[2:] - P[:-2], axis=1)
+    cross = np.abs((P[1:-1, 0] - P[:-2, 0]) * (P[2:, 1] - P[:-2, 1]) - (P[1:-1, 1] - P[:-2, 1]) * (P[2:, 0] - P[:-2, 0]))
+    rad = np.where(cross > 1e-6, a * b * c2 / np.maximum(2 * cross, 1e-9), 1e9)
+    k = int(np.argmin(rad))
+    return float(rad[k]), float(q[k + 1])
+
+
+def road_speed(t, cls):
+    """Signed speed (km/h) from OSM, else the rulebook's normal speed for the class."""
+    v = parse_float(t.get("maxspeed"))
+    if v and 5 <= v <= 130:
+        rules.log_counts[(cls, "speed", "osm")] += 1
+        return v
+    rules.log_counts[(cls, "speed", "defaulted")] += 1
+    return rules.normal(cls, "speed", 50.0)
 
 
 def smooth_line(c, sigma=6.0, pin=12.0):
@@ -952,6 +981,44 @@ class Builder:
             n_chains += 1
         print(f"  main-road profiles smoothed as {n_chains} chains", flush=True)
 
+    def _smooth_bends(self, r, c0, c):
+        """Road rulebook: bends on main roads and slip roads get at least the minimum radius for
+        their speed (rules.min_radius_for). Kinks in the mapped line are smoothed out with a wider
+        filter, but the road may move at most max_shift metres from where it was mapped; real
+        tight bends that would need more stay as they are and are listed."""
+        cls = r["cls"]
+        if len(c) < 8 or r["tags"].get("junction") == "roundabout":
+            return c
+        need = rules.min_radius_for(cls, road_speed(r["tags"], cls))
+        if not need:
+            return c
+        rad, at = bend_radius(c)
+        if rad >= need * 0.9:
+            return c
+        cap = float(rules.attr(cls, "max_shift", 1.0))
+        best, best_rad = c, rad
+        for sigma in (10.0, 15.0, 22.0, 30.0, 40.0):
+            c2 = smooth_line(c0, sigma, pin=max(12.0, sigma * 1.5))
+            if float(np.max(np.hypot(*(c2 - c0).T))) > cap:
+                break
+            r2, at2 = bend_radius(c2)
+            if r2 > best_rad:
+                best, best_rad, at = c2, r2, at2
+            if r2 >= need * 0.9:
+                break
+        ss = cumdist(best)
+        where = (float(np.interp(at, ss, best[:, 0])), float(np.interp(at, ss, best[:, 1])))
+        if best is not c and best_rad >= need * 0.9:
+            rules.note(cls, "curve_radius", "smoothed")
+        elif best_rad >= need * 0.5:
+            # most are real: junction connectors, polder-road corners (the mapped line is right)
+            rules.note(cls, "curve_radius", "tighter than the rule, kept")
+        else:
+            rules.note(cls, "curve_radius", "far too tight, listed", where,
+                       f"bend radius {best_rad:.0f} m, under half the rulebook minimum {need:.0f} m "
+                       f"(mapping error? smoothing may move the road {cap:.1f} m at most)", r["id"])
+        return best
+
     # ---- road chains + lane profiles ------------------------------------------
     def _link_roads(self):
         """Find the straight-on predecessor/successor of each one-way major road, so
@@ -961,8 +1028,9 @@ class Builder:
         starts, ends = defaultdict(list), defaultdict(list)
         for i, r in enumerate(roads):
             r["pred"] = r["succ"] = None
-            c = densify(r["line"].coords, 4.0)
-            c = smooth_line(c, 6.0 if r["cls"] in RANK else 4.0)
+            c0 = densify(r["line"].coords, 4.0)
+            c = smooth_line(c0, 6.0 if r["cls"] in RANK else 4.0)
+            c = self._smooth_bends(r, c0, c)
             r["c"] = c
             if len(c) < 2:
                 continue
@@ -1181,7 +1249,7 @@ class Builder:
                 if not inside:
                     continue
                 s, total = r["s"], r["s"][-1]
-                L = min(60.0, total * 0.6)
+                L = min(rules.normal(r["cls"], "gore_taper", 60.0), total * 0.6)
                 x = (total - s) / L if at_end else s / L
                 r["fade"] = np.minimum(r["fade"], 0.15 + 0.85 * smoothstep(x))
 
@@ -1196,7 +1264,7 @@ class Builder:
         h = np.full(len(c), self._drive_half(r) if (r["cls"] in RANK and r["oneway"]) else r["width"] / 2)
         if not (r["cls"] in RANK and r["oneway"]):
             return h
-        T = min(TAPER, total * 0.5)
+        T = min(rules.normal(r["cls"], "lane_drop_taper", TAPER), total * 0.5)
         roads = self.R.roads
         # Only the wider of two joined pieces tapers, so widths match at the joint.
         if r["pred"] is not None:
@@ -1221,7 +1289,7 @@ class Builder:
         n = len(r["c"])
         L, Rr = np.full(n, sl), np.full(n, sr)
         s, total = r["s"], r["s"][-1]
-        T = min(TAPER, total * 0.5)
+        T = min(rules.normal(r["cls"], "lane_drop_taper", TAPER), total * 0.5)
         roads = self.R.roads
         if r["pred"] is not None:
             pl, pr = self._shoulders(roads[r["pred"]])
@@ -1873,6 +1941,12 @@ class Builder:
                     continue
                 adjusted.add(key)
                 moved[key] += short + 0.05
+                below = roads[jl]["tags"].get("ref") or roads[jl]["tags"].get("name") or roads[jl]["cls"] if jl >= 0 else "railway"
+                rk = roads[key]
+                rules.note(rk["cls"], "clearance", "raised" if H[iu] > 0 and key == iu else "lowered",
+                           pt if short > 1.0 else None,
+                           f"{'raised' if key == iu else 'lowered'} {short:.1f} m to keep the rulebook clearance "
+                           f"({need:.1f} m surface to surface) over/under {below}", rk["id"])
                 n_fix += 1
             if n_fix:
                 hv = {}

@@ -7,8 +7,9 @@ problems with coordinates, so they can be visited in-game (Ctrl+N) instead of fo
   bump        a sudden kink in a road's own height profile
   slope       steeper than the road rulebook allows for that class (over 20 m)
   building    a building standing on an at-grade drivable road
-  rule        the rulebook overrode the map data (a mapped width outside the allowed range), or a
-              rule that is checked but not enforced yet fails (curve radius below the minimum)
+  rule        the rulebook overrode the map data: a mapped width outside the allowed range (clamped),
+              a bend still tighter than the minimum radius after smoothing, a bridge raised / tunnel
+              lowered by more than a metre for clearance
 
 Every rule in data/road_rules.json has a test here; the build prints a table with how many roads /
 crossings each test checked and how many failed.
@@ -175,13 +176,10 @@ def run(B, out_path=None):
                 rad = np.where(cross > 1e-6, a * b * c2 / np.maximum(2 * cross, 1e-9), 1e9)
                 k = int(np.argmin(rad))
                 spd = _speed(r)
-                need_r = rules.min_radius(spd)
-                bad = rad[k] < need_r * 0.8
-                tested("min curve radius", bad, need_r - rad[k])
-                if rad[k] < need_r * 0.5 and r["cls"] in ("motorway", "trunk", "primary", "secondary"):
-                    e, n, h, hd = _at(r, q[k + 1])
-                    add("rule", "warn", e, n, h, hd,
-                        f"{_name(r)}: bend radius {rad[k]:.0f} m, rulebook minimum at {spd} km/h is {need_r:.0f} m", (i,))
+                need_r = rules.min_radius_for(r["cls"], spd)
+                if need_r:                 # town streets have no curve rule (their corners are junctions)
+                    bad = rad[k] < need_r * 0.8
+                    tested("min curve radius", bad, need_r - rad[k])
 
     # -- lane widths: every road's width must fit its class (mapped widths outside are clamped)
     for i, r in enumerate(roads):
@@ -192,6 +190,16 @@ def run(B, out_path=None):
         lo = r["lanes"] * lw[1] - 0.01
         hi = r["lanes"] * lw[2] + sh + 0.01
         tested("road width", not (lo <= r["width"] <= hi), max(lo - r["width"], r["width"] - hi))
+    # other overrides: bends still tighter than the rulebook after smoothing, structures raised or
+    # lowered by more than a metre for clearance (both worth a look in-game)
+    by_id = {int(r["id"]): j for j, r in enumerate(roads)}
+    for cls, key, where, msg, way in rules.notes:
+        j = by_id.get(int(way)) if way is not None else None
+        if j is None or len(roads[j]["c"]) < 2:
+            continue
+        r = roads[j]
+        e, n, h, hd = _at(r, lines[j].project(Point(where)))
+        add("rule", "warn", e, n, h, hd, f"{_name(r)}: {msg}", (j,))
     for cls, key, osm, used, where in rules.clamps:
         if where and cls not in SLOW:
             add("rule", "warn", where[0], where[1], 0.0, 0.0,
