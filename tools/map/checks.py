@@ -188,6 +188,14 @@ def run(B, out_path=None):
         tested("roundabout diameter", not (rb.get("min", 0) <= dia <= rb.get("max", 999)),
                max(rb.get("min", 0) - dia, dia - rb.get("max", 999)))
 
+    # -- acceleration / exit lanes the generator added: as long as the rulebook asks
+    for r in roads:
+        for kind, got in r.get("ramp_len", {}).items():
+            key = "accel_lane" if kind == "entry" else "exit_lane"
+            rl = rules.rule(r["cls"], key) or rules.rule("motorway_link", key)
+            if rl:
+                tested("acceleration / exit lane length", got < rl[1] - 1.0, rl[1] - got)
+
     # -- lane widths: every road's width must fit its class (mapped widths outside are clamped)
     for i, r in enumerate(roads):
         lw = rules.rule(r["cls"], "lane_width")

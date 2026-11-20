@@ -774,7 +774,7 @@
  },
  "curve_rule_from_kmh": 70,
  "junctions": {
-  "about": "Junction templates (tools/map/junctions.py). OSM gives the junction type and which roads meet; the generator adds the standard parts: rounded corners (corner_radius of the bigger of the two roads, so trucks can turn), roundabouts as a true circle with a paved truck apron around the island, give-way triangles (haaientanden) on minor approaches and roundabout entries, stop lines where traffic lights are mapped. Motorway exits/entries come later.",
+  "about": "Junction templates (tools/map/junctions.py). OSM gives the junction type and which roads meet; the generator adds the standard parts: rounded corners (corner_radius of the bigger of the two roads, so trucks can turn), roundabouts as a true circle with a paved truck apron around the island, give-way triangles (haaientanden) on minor approaches and roundabout entries, stop lines where traffic lights are mapped. Motorway exits/entries: an acceleration lane (accel_lane) after each slip-road merge and an exit lane (exit_lane) before each diverge where OSM maps no extra lane, block marks on the lane line, a hatched gore (verdrijvingsvlak) where slip road and main road part.",
   "roundabout": {
    "inscribed_diameter": {
     "normal": 36,
@@ -787,6 +787,13 @@
     "max": 3.0
    },
    "fit_tolerance": 4.0
+  },
+  "splitter_island": {
+   "about": "Druppel on two-way roundabout approaches: painted, hatched island between entry and exit, road widened around it.",
+   "width": 2.0,
+   "tip_width": 0.4,
+   "length": 18.0,
+   "min_road_width": 5.0
   },
   "give_way_teeth": {
    "base": 0.5,

@@ -17,7 +17,7 @@ At the start of a session and before starting the next work-order item: db_list 
 updatedAt newer than the last check below, and search the project's chats (recent_chats / conversation_search
 "brainstorm") for new decisions. Fold changes into the work order in the project doc
 `claude/architecture-and-setup.md`, tell Jessie what changed, then update the date here.
-Last check: 2026-11-20 07:20 UTC (new since the previous check: e198-e205 "Road rulebook (Dutch standards)" column + doc core decision and work-order step 0b; first part built the same day).
+Last check: 2026-11-20 11:20 UTC (new since the previous check: work-order step 0c "Truck scale & turning" in the doc - EU turning circle test first, vehicle sizes, swept-path check per junction, rulebook lane widening; brainstorm advises running the turning circle test first).
 
 ## Bug reports
 The user presses B in-game (not F8: the Godot editor uses F7-F9 to pause/stop the game). Reports land in
@@ -175,7 +175,7 @@ When the user reports a bug:
   junction connectors / signed bends), so bends are kept and only those under 50 % are listed.
   rules.note() logs other overrides (curve smoothed/kept/listed, clearance raised/lowered > 1 m listed with
   place); the build prints per-key counts (lanes, speed, lane_width, curve_radius, clearance).
-  Not yet: motorway exit/entry templates, official data in the order of trust.
+  Not yet: official data in the order of trust.
 - Junction templates (2026-11-20, tools/map/junctions.py, rulebook "junctions" + per-class corner_radius):
   snap_roundabouts (in Builder.__init__ before _link_roads) fits a circle to each group of junction=roundabout
   ways (radius 6-40 m, all nodes within fit_tolerance 4 m) and moves those nodes onto it on every road that
@@ -189,6 +189,21 @@ When the user reports a bug:
   inbound half (two-way) or full width (one-way) of minor legs and roundabout entries, a stop line at
   signals, placed where the leg leaves the other legs' surfaces + back; binned into marks_by_tile.
   checks: "roundabout diameter" test (29 of 276 outside 26-60 m).
+  splitters() (after aprons): two-way roundabout approaches (not service, width >= 5 m) get a painted, hatched
+  splitter island (rulebook junctions.splitter_island: 2.0 m at the ring -> 0.4 m tip over 18 m) with the road
+  surface widened by its width (tapering back 15 m past the tip); leg["split"] shifts the give-way teeth over.
+  Painted only: AI lanes still run at the normal offsets (they brush the island edge).
+- Motorway exits/entries (2026-11-20, junctions.ramps/aux_profile/gores): each 1-lane motorway_link/trunk_link
+  joining a one-way main carriageway (>= 2 lanes; trunk only motorroad=yes or >= 80 km/h) on the right.
+  _next_main finds the straight-on continuation even where succ/pred is None (viaduct piece -> at grade).
+  OSM almost always maps the lane already in Rotterdam (lanes +1 after a merge / -1 after a diverge, or turn:lanes
+  merge_to_left / slight_right): ~110 mapped vs 2 added. Mapped without turn:lanes -> r["aux_block"]: that divider
+  gets block marks. Not mapped -> r["aux"] = [(s0, s1, kind)] over accel_lane/exit_lane of the rulebook along the
+  chain: right shoulder widened to the lane + 0.3 (_shoulder_profile), right edge becomes block marks, a solid edge
+  outside the extra lane tapering over lane_drop_taper; link r["ramp_len"] -> checks "acceleration / exit lane
+  length". gores(): hatched verdrijvingsvlak between the main road's lane edge and the slip road's near edge from
+  where they part until 2.5 m apart (stops where the heights differ > 0.4 m); _hatch(poly, axis, z) = diagonal
+  stripes + outline as triangles in the marks. Build prints "ramps: n entries, n exits" + rulebook counts.
 - Road profiles use the DSM where it is smooth along the road (|2nd difference| filtered < 0.25, so trees,
   vehicles and lamp posts don't count) and no ground was measured or it is > 2 m above the DTM
   (structures, sand bodies AHN didn't classify as ground) - not under a higher, unconnected bridge.

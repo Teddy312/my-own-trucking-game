@@ -788,6 +788,8 @@ class Builder:
         # junction template: roundabout rings as true circles (before the roads are densified)
         self.rings = junctions.snap_roundabouts(R.roads)
         self._link_roads()
+        # motorway exit/entry templates: acceleration / exit lanes where OSM maps none
+        self.ramps = junctions.ramps(R.roads)
         self._ground_profiles()
         self._compute_heights()
         for i in getattr(self, "_opp", {}):
@@ -799,6 +801,7 @@ class Builder:
         self.junctions = junctions.find(R.roads, RANK, getattr(R, "signals", []))
         n_corners = junctions.corners(self.junctions, R.roads, self.road_polys, [b[0] for b in R.buildings])
         R.landuse["apron"] = junctions.aprons(self.rings, R.roads)
+        self.split_quads = junctions.splitters(self.junctions, R.roads, self.road_polys, GROUND_MARK)
         types = defaultdict(int)
         for J in self.junctions:
             types[J["type"]] += 1
@@ -831,6 +834,18 @@ class Builder:
             ty = np.floor(cen[:, 1] / TILE).astype(int)
             for k in set(zip(tx.tolist(), ty.tolist())):
                 self.marks_by_tile[k].append(jq[(tx == k[0]) & (ty == k[1])])
+        gq = junctions.gores(self.ramps, R.roads, GROUND_MARK, self._shoulder_profile)
+        if len(self.split_quads):
+            gq = np.concatenate([gq, self.split_quads]) if len(gq) else self.split_quads
+        if len(gq):
+            cen = gq[:, :, :2].mean(axis=1)
+            tx = np.floor(cen[:, 0] / TILE).astype(int)
+            ty = np.floor(cen[:, 1] / TILE).astype(int)
+            for k in set(zip(tx.tolist(), ty.tolist())):
+                self.marks_by_tile[k].append(gq[(tx == k[0]) & (ty == k[1])])
+        print(f"  ramps: {sum(1 for f in self.ramps if f[3] == 'entry')} entries, "
+              f"{sum(1 for f in self.ramps if f[3] == 'exit')} exits, "
+              f"{sum(1 for r in R.roads if r.get('aux'))} main pieces with an added lane", flush=True)
         self.elev_by_tile = defaultdict(lambda: {"flat": [], "lit": [], "coll": []})
         self.cut_by_tile = defaultdict(list)     # ground cut away under ramps/troughs
         self.low_by_tile = defaultdict(list)     # (road, quad): near-grade parts of ramps, draped
@@ -1319,6 +1334,10 @@ class Builder:
             pl, pr = self._shoulders(roads[r["pred"]])
             w = smoothstep(s / T)
             L, Rr = pl + (L - pl) * w, pr + (Rr - pr) * w
+        if r.get("aux"):
+            # added acceleration / exit lane: the paved right side is at least that lane + 0.3 m
+            aw = junctions.aux_profile(r, ROAD[r["cls"]][1], rules.normal(r["cls"], "lane_drop_taper", TAPER))
+            Rr = np.where(aw > 0.0, np.maximum(Rr, aw + 0.3), Rr)
         return L, Rr
 
     def _yoff(self, r):
@@ -2343,11 +2362,23 @@ class Builder:
             if r["oneway"] and r["cls"] in RANK:
                 lane_w = ROAD[r["cls"]][1]
                 edges.append(stripe_var(c, n, h, 0.10 if kind == "motorway" else 0.08, hgt=z))
-                edges.append(stripe_var(c, n, -h, 0.10 if kind == "motorway" else 0.08, hgt=z))
+                ew = 0.10 if kind == "motorway" else 0.08
+                if r.get("aux"):
+                    # added acceleration / exit lane: block marks (1 m on, 3 m off) where the right
+                    # edge line was, a solid edge line outside the extra lane, tapering at its end
+                    aw = junctions.aux_profile(r, lane_w, rules.normal(r["cls"], "lane_drop_taper", TAPER))
+                    on = aw > 0.3
+                    edges.append(stripe_var(c, n, -h, ew, hgt=z, valid=~on))
+                    quads.append(stripe_var(c, n, -h, 0.15, 1.0, 3.0, hgt=z, valid=aw > lane_w * 0.5))
+                    edges.append(stripe_var(c, n, -(h + aw), ew, hgt=z, valid=on))
+                else:
+                    edges.append(stripe_var(c, n, -h, ew, hgt=z))
                 lanes_max = max(r["lanes"],
                                 roads[r["pred"]]["lanes"] if r["pred"] is not None else 0,
                                 roads[r["succ"]]["lanes"] if r["succ"] is not None else 0)
                 aux = aux_lane_dividers(r["tags"], r["lanes"])
+                if r.get("aux_block") and r["lanes"] >= 2:
+                    aux.add(r["lanes"] - 1)       # OSM lane gain/drop at a slip road, no turn:lanes
                 for k in range(1, lanes_max):
                     off = h - k * lane_w
                     if k in aux:     # acceleration / exit lane: short wide block marks

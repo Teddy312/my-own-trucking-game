@@ -322,6 +322,12 @@ def marks(junctions, roads, road_polys, mark_z):
             half = r["width"] / 2
             # inbound part: right half of a two-way road, all of a one-way road
             lo, hi = (0.0, half) if not r["oneway"] else (-half, half)
+            sw_ = 0.0
+            if "split" in g:                       # splitter island: the entry lane sits beside it
+                d0_, len_, w0_, w1_ = g["split"]
+                x_ = float(np.clip((d - d0_) / len_, 0.0, 1.0))
+                sw_ = (w0_ + (w1_ - w0_) * x_ ** 0.8) / 2 if d <= d0_ + len_ else 0.0
+            lo, hi = lo + sw_, hi + sw_
             lo += 0.3
             hi -= 0.3
             z = float(np.interp(sp, r["s"], r["h"])) + mark_z
@@ -340,4 +346,368 @@ def marks(junctions, roads, road_polys, mark_z):
                 n_teeth += 1
     rules.log_counts[("junction", "give_way", "teeth")] += n_teeth
     rules.log_counts[("junction", "stop_line", "signals")] += n_stop
+    return np.asarray(quads, dtype=np.float64).reshape(-1, 4, 3) if quads else np.zeros((0, 4, 3))
+
+
+# ---------------------------------------------------------------- motorway exits / entries
+MAIN = ("motorway", "trunk")
+LINKS = ("motorway_link", "trunk_link")
+
+
+def _flow_ends(r):
+    """(first, last) OSM node of a one-way road in its driving direction."""
+    co = r["line"].coords
+    if r["tags"].get("oneway") == "-1":
+        return co[-1], co[0]
+    return co[0], co[-1]
+
+
+def _next_main(roads, i, downstream, ends):
+    """Straight-on continuation of main road i: its succ/pred, else a main road of the same class
+    starting (ending) at its last (first) node within 30 degrees (succ/pred are only set between
+    pieces at the same level, so a viaduct piece ending at grade has none)."""
+    r = roads[i]
+    nxt = r.get("succ") if downstream else r.get("pred")
+    if nxt is not None:
+        return nxt
+    co = r["line"].coords
+    node = co[-1] if downstream else co[0]
+    c = r["c"]
+    t = c[-1] - c[-2] if downstream else c[1] - c[0]
+    best, best_a = None, math.radians(30)
+    for j in ends[1 if downstream else 0].get(_key(node), ()):
+        if j == i or roads[j]["cls"] != r["cls"] or len(roads[j]["c"]) < 2:
+            continue
+        cj = roads[j]["c"]
+        tj = cj[1] - cj[0] if downstream else cj[-1] - cj[-2]
+        a = abs(math.atan2(t[0] * tj[1] - t[1] * tj[0], t[0] * tj[0] + t[1] * tj[1]))
+        if a < best_a:
+            best, best_a = j, a
+    return best
+
+
+def _chain_ranges(roads, i, s0, length, downstream, ends):
+    """Split [s0, s0 +/- length] along road i and its straight-on successors (or predecessors)
+    into per-road ranges: [(road, a, b)]."""
+    out = []
+    left = length
+    cur, s = i, s0
+    for _ in range(20):
+        r = roads[cur]
+        total = r["s"][-1]
+        if downstream:
+            b = min(total, s + left)
+            out.append((cur, s, b))
+            left -= b - s
+            nxt = _next_main(roads, cur, True, ends)
+            s = 0.0
+        else:
+            a = max(0.0, s - left)
+            out.append((cur, a, s))
+            left -= s - a
+            nxt = _next_main(roads, cur, False, ends)
+            if nxt is not None:
+                s = roads[nxt]["s"][-1]
+        if left <= 1.0 or nxt is None:
+            break
+        cur = nxt
+    return out
+
+
+def _right_turn(r):
+    """turn:lanes value of the rightmost lane ('' when not mapped)."""
+    tl = r["tags"].get("turn:lanes")
+    return tl.split("|")[-1] if tl else ""
+
+
+def _lane_mapped(roads, kind, up, down):
+    """Does OSM already map the acceleration lane (lanes go up after the merge, or the rightmost lane
+    is merge_to_left) or the exit lane (lanes go down after the diverge, or the rightmost lane turns
+    off: slight_right / right) on the main road around this node?"""
+    if kind == "entry":
+        if down["lanes"] > up["lanes"]:
+            return True
+        r = down
+        for _ in range(2):           # the merge_to_left piece can start a little after the node
+            if "merge_to_left" in _right_turn(r):
+                return True
+            if r.get("succ") is None:
+                break
+            r = roads[r["succ"]]
+        return False
+    if up["lanes"] > down["lanes"]:
+        return True
+    r = up
+    for _ in range(2):
+        if any(t in _right_turn(r) for t in ("slight_right", "right")):
+            return True
+        if r.get("pred") is None:
+            break
+        r = roads[r["pred"]]
+    return False
+
+
+def ramps(roads):
+    """Motorway / autoweg entries and exits: where a slip road joins a one-way main carriageway and
+    OSM maps no extra lane there, the main road gets an acceleration lane after the merge (exit lane
+    before the diverge) of the rulebook length: r["aux"] = [(a, b, kind)] on the main pieces it
+    covers (the right edge becomes block marking, the lane tapers out at its end). Returns
+    [(link road, main road, s on main, kind)] for the gore markings."""
+    idx = defaultdict(list)
+    lines = {}
+    for i, r in enumerate(roads):
+        if r["cls"] in MAIN and r["oneway"] and len(r["c"]) >= 2:
+            for p in r["line"].coords:
+                idx[_key(p)].append(i)
+    ends = (defaultdict(list), defaultdict(list))          # main roads by first node, by last node
+    for i, r in enumerate(roads):
+        if r["cls"] in MAIN and r["oneway"] and len(r["c"]) >= 2:
+            co = r["line"].coords
+            ends[0][_key(co[0])].append(i)
+            ends[1][_key(co[-1])].append(i)
+    ends = (ends[1], ends[0])        # downstream of a last node: roads whose FIRST node it is
+    found = []
+    n_acc = n_exit = n_mapped = 0
+    for li, r in enumerate(roads):
+        if r["cls"] not in LINKS or len(r["c"]) < 2:
+            continue
+        if r["lanes"] >= 2:
+            continue                 # 2-lane connectors of an interchange: lane gain / drop, OSM maps it
+        first, last = _flow_ends(r)
+        for node, kind in ((last, "entry"), (first, "exit")):
+            for mi in idx.get(_key(node), []):
+                m = roads[mi]
+                if m["lanes"] < 2:
+                    continue         # single-lane motorway pieces are connectors themselves
+                if m["cls"] == "trunk" and m["tags"].get("motorroad") != "yes" and \
+                        float(rules.normal("trunk", "speed", 80) if not m["tags"].get("maxspeed", "").isdigit()
+                              else m["tags"]["maxspeed"]) < 80:
+                    continue         # urban trunk: slip roads end at junctions, no merging lanes
+                if mi not in lines:
+                    lines[mi] = LineString(m["c"])
+                sm = lines[mi].project(Point(node))
+                # the gore lies before a merge / after a diverge: on the piece that runs there
+                gore = (li, mi, sm, kind) if (sm > 5.0 if kind == "entry" else sm < m["s"][-1] - 5.0) else None
+                if any(t in _right_turn(m) for t in ("right", "merge")):
+                    n_mapped += 1
+                    if gore:
+                        found.append(gore)
+                    continue
+                # only slip roads that leave / join on the right of the carriageway
+                sl_ = 30.0 if (kind == "exit") != (r["tags"].get("oneway") == "-1") else r["s"][-1] - 30.0
+                sl_ = float(np.clip(sl_, 0.0, r["s"][-1]))
+                q = np.array([np.interp(sl_, r["s"], r["c"][:, 0]), np.interp(sl_, r["s"], r["c"][:, 1])])
+                k = int(np.clip(np.searchsorted(m["s"], sm), 1, len(m["c"]) - 1))
+                t = m["c"][k] - m["c"][k - 1]
+                p0 = m["c"][k - 1]
+                if t[0] * (q[1] - p0[1]) - t[1] * (q[0] - p0[0]) > 0:     # left of the main road
+                    continue
+                L = float(rules.normal(r["cls"], "accel_lane" if kind == "entry" else "exit_lane", 0.0)
+                          or rules.normal("motorway_link", "accel_lane" if kind == "entry" else "exit_lane", 250.0))
+                # OSM already maps the extra lane when the main road has more lanes on the link side
+                nd, nu = _next_main(roads, mi, True, ends), _next_main(roads, mi, False, ends)
+                down = m if sm < m["s"][-1] - 1.0 or nd is None else roads[nd]
+                up = m if sm > 1.0 or nu is None else roads[nu]
+                if _lane_mapped(roads, kind, up, down):
+                    n_mapped += 1
+                    # OSM lane gain / drop without turn:lanes: still an acceleration / exit lane
+                    # (or a weaving section), so its divider gets block marks
+                    lane_piece = down if kind == "entry" else up
+                    if not lane_piece["tags"].get("turn:lanes") and lane_piece["s"][-1] < 1500 \
+                            and lane_piece["lanes"] > (up if kind == "entry" else down)["lanes"]:
+                        lane_piece["aux_block"] = True
+                    if gore:
+                        found.append(gore)
+                    continue
+                got = 0.0
+                for (ri, a, b) in _chain_ranges(roads, mi, sm, L, kind == "entry", ends):
+                    roads[ri].setdefault("aux", []).append((a, b, kind))
+                    got += b - a
+                r.setdefault("ramp_len", {})[kind] = got
+                if gore:
+                    found.append(gore)
+                if kind == "entry":
+                    n_acc += 1
+                else:
+                    n_exit += 1
+                break
+    rules.log_counts[("junction", "ramps", "acceleration lane added")] += n_acc
+    rules.log_counts[("junction", "ramps", "exit lane added")] += n_exit
+    rules.log_counts[("junction", "ramps", "lane already mapped")] += n_mapped
+    return found
+
+
+def aux_profile(r, lane_w, taper=60.0):
+    """Per-vertex extra right width of an added acceleration/exit lane on main road r (0 elsewhere):
+    full lane width over the range, tapering to 0 at the far end (end of an acceleration lane,
+    start of an exit lane)."""
+    s = r["s"]
+    w = np.zeros(len(s))
+    for a, b, kind in r.get("aux", ()):
+        inside = (s >= a) & (s <= b)
+        if kind == "entry":         # full from the merge, tapering over the last `taper` metres
+            f = np.clip((b - s) / taper, 0.0, 1.0)
+        else:                       # tapering in over the first metres, full up to the diverge
+            f = np.clip((s - a) / taper, 0.0, 1.0)
+        w = np.maximum(w, np.where(inside, lane_w * f, 0.0))
+    return w
+
+
+def gores(found, roads, mark_z, shoulders=None):
+    """Hatched gore areas (verdrijvingsvlak) between a slip road and the main road where they part
+    or meet: the strip between the main road's right lane edge and the slip road's left edge,
+    from where they touch until they are apart by the main road's paved right shoulder (2.5..6 m;
+    `shoulders(r)` -> per-vertex (left, right) widths), with diagonal stripes every 4 m."""
+    quads = []
+    n = 0
+    for li, mi, sm, kind in found:
+        lk, m = roads[li], roads[mi]
+        hl = lk["width"] / 2
+        mline = LineString(m["c"])
+        sh_r = shoulders(m)[1] if shoulders is not None else np.full(len(m["c"]), 2.0)
+        # walk along the slip road away from the node
+        sl_node = 0.0 if kind == "exit" else lk["s"][-1]
+        if lk["tags"].get("oneway") == "-1":
+            sl_node = lk["s"][-1] - sl_node
+        step = 2.0
+        pts_l, pts_m, zs = [], [], []
+        d = 0.0
+        while d < 150.0:
+            sp = sl_node + d if sl_node == 0.0 else sl_node - d
+            if sp < 0 or sp > lk["s"][-1]:
+                break
+            k = int(np.clip(np.searchsorted(lk["s"], sp), 1, len(lk["c"]) - 1))
+            pc = np.array([np.interp(sp, lk["s"], lk["c"][:, 0]), np.interp(sp, lk["s"], lk["c"][:, 1])])
+            t = lk["c"][k] - lk["c"][k - 1]
+            t = t / max(float(np.hypot(*t)), 1e-6)
+            nl = np.array([-t[1], t[0]])
+            sm_k = mline.project(Point(pc))
+            km = int(np.clip(np.searchsorted(m["s"], sm_k), 1, len(m["c"]) - 1))
+            pm = np.array([np.interp(sm_k, m["s"], m["c"][:, 0]), np.interp(sm_k, m["s"], m["c"][:, 1])])
+            tm = m["c"][km] - m["c"][km - 1]
+            tm = tm / max(float(np.hypot(*tm)), 1e-6)
+            nm = np.array([-tm[1], tm[0]])
+            hm = float(np.interp(sm_k, m["s"], m["half"])) if "half" in m else m["width"] / 2
+            edge_m = pm - nm * hm                      # main road's right lane edge
+            if float(np.dot(pc - pm, -nm)) < 0:        # slip road on the left: no gore here
+                break
+            cand = [pc + nl * hl, pc - nl * hl]        # the slip road edge nearest the main road
+            edge_l = min(cand, key=lambda q: float(np.dot(q - edge_m, -nm)))
+            gap = float(np.dot(edge_l - edge_m, -nm))
+            if gap > float(np.clip(np.interp(sm_k, m["s"], sh_r) + 0.5, 2.5, 6.0)):
+                break
+            hm_ = float(np.interp(sm_k, m["s"], m["h"]))
+            if abs(float(np.interp(sp, lk["s"], lk["h"])) - hm_) > 0.4:
+                break                                  # slip road already above / below the main road
+            if gap > 0.05:
+                pts_l.append(edge_l)
+                pts_m.append(edge_m)
+                zs.append(float(np.interp(sm_k, m["s"], m["h"])) + mark_z)
+            d += step
+        if len(pts_l) < 4:
+            continue
+        poly = Polygon(np.vstack([pts_m, pts_l[::-1]]))
+        if not poly.is_valid or poly.area < 2.0:
+            continue
+        z = float(np.mean(zs))
+        if _hatch(poly, pts_m[-1] - pts_m[0], z, quads):
+            n += 1
+    rules.log_counts[("junction", "gores", "hatched")] += n
+    return np.asarray(quads, dtype=np.float64).reshape(-1, 4, 3) if quads else np.zeros((0, 4, 3))
+
+
+def _hatch(poly, axis, z, quads, every=4.0, width=0.3, edge=0.1):
+    """Hatched area marking: diagonal stripes (`width` wide every `every` m along `axis`) clipped
+    to poly, plus a solid outline; appended to quads as triangles (last corner doubled)."""
+    L = float(np.hypot(*axis))
+    if L < 2.0:
+        return False
+    u = np.asarray(axis) / L
+    v = np.array([-u[1], u[0]])
+    diag = (u + v) / math.sqrt(2.0)
+    across = np.array([-diag[1], diag[0]])
+    x0, y0, x1, y1 = poly.bounds
+    o = np.array([(x0 + x1) / 2, (y0 + y1) / 2])
+    R = float(np.hypot(x1 - x0, y1 - y0)) / 2 + 2.0
+    shapes = []
+    for k in range(-int(R / every) - 2, int(R / every) + 3):
+        c0 = o + u * (k * every)
+        st = Polygon([c0 - diag * R * 2 - across * width / 2, c0 + diag * R * 2 - across * width / 2,
+                      c0 + diag * R * 2 + across * width / 2, c0 - diag * R * 2 + across * width / 2])
+        shapes.append(poly.intersection(st))
+    shapes.append(poly.boundary.buffer(edge, cap_style="flat").intersection(poly.buffer(0.01)))
+    for g in shapes:
+        for pg in getattr(g, "geoms", [g]):
+            if pg.geom_type != "Polygon" or pg.area < 0.01:
+                continue
+            for tri in shapely.constrained_delaunay_triangles(pg).geoms:
+                a, b, c = np.asarray(tri.exterior.coords)[:3]
+                if (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) < 0:
+                    b, c = c, b                  # counter-clockwise (e, n) like every other marking
+                quads.append([[*a, z], [*b, z], [*c, z], [*c, z]])
+    return True
+
+
+def splitters(junctions, roads, road_polys, mark_z):
+    """Splitter islands (druppels) on two-way roundabout approaches: a painted, hatched island
+    between the entry and exit lanes, from the ring outwards, with the road widened by the island
+    width around it (so the lanes keep their width). Sets leg["split"] = (d0, length, w0, w1), the island profile
+    (marks() moves the give-way teeth over by half its width there). Returns marking quads."""
+    S = _J().get("splitter_island", {})
+    W0 = float(S.get("width", 2.0))
+    W1 = float(S.get("tip_width", 0.4))
+    length = float(S.get("length", 18.0))
+    min_w = float(S.get("min_road_width", 5.0))
+    quads = []
+    n = 0
+    for J in junctions:
+        if J["type"] != "roundabout":
+            continue
+        legs = J["legs"]
+        for g in legs:
+            i = g["road"]
+            r = roads[i]
+            if (r["oneway"] or r["tags"].get("junction") in ("roundabout", "circular")
+                    or r["cls"] in ("service", "track") or r["width"] < min_w or r["s"][-1] < length + 8):
+                continue
+            # the island starts at the ring's outer edge (the ring itself, not its rounded corners)
+            others = [roads[h["road"]]["line"].buffer(roads[h["road"]]["width"] / 2 + 0.5)
+                      for h in legs if h["road"] != i
+                      and roads[h["road"]]["tags"].get("junction") in ("roundabout", "circular")]
+            if not others:
+                continue
+            U = shapely.union_all(others)
+            d0 = 1.0
+            while d0 < 30.0 and U.contains(Point(_leg_point(r, g, d0)[0])):
+                d0 += 0.5
+            if d0 >= 30.0:
+                continue
+            half = r["width"] / 2
+            ds = np.arange(d0 - 1.5, d0 + length + 0.01, 1.0)
+            pts, nrms, ws, zs = [], [], [], []
+            for d in ds:
+                p, t, sp = _leg_point(r, g, d)
+                x = float(np.clip((d - d0) / length, 0.0, 1.0))
+                pts.append(p)
+                nrms.append(np.array([t[1], -t[0]]))
+                ws.append(W0 + (W1 - W0) * x ** 0.8)
+                zs.append(float(np.interp(sp, r["s"], r["h"])))
+            pts, nrms, ws = np.array(pts), np.array(nrms), np.array(ws)
+            isl = Polygon(np.vstack([pts + nrms * (ws / 2)[:, None], (pts - nrms * (ws / 2)[:, None])[::-1]]))
+            isl = shapely.make_valid(isl).buffer(0.2).buffer(-0.2)     # round the tip a little
+            # widen the road around it (tapering back to the normal width past the tip)
+            ext = np.arange(d0 + length, d0 + length + 15.01, 1.5)
+            wide_p = list(pts) + [_leg_point(r, g, d)[0] for d in ext]
+            wide_n = list(nrms) + [np.array([_leg_point(r, g, d)[1][1], -_leg_point(r, g, d)[1][0]]) for d in ext]
+            wide_w = list(ws / 2) + list(np.linspace(W1 / 2, 0.0, len(ext)))
+            wp, wn, ww = np.array(wide_p), np.array(wide_n), np.array(wide_w)
+            wide = Polygon(np.vstack([wp + wn * (half + ww)[:, None], (wp - wn * (half + ww)[:, None])[::-1]]))
+            wide = shapely.make_valid(wide)
+            if not isl.is_valid or isl.area < 3.0:
+                continue
+            road_polys[i] = shapely.make_valid(road_polys[i].union(wide))
+            _hatch(isl, pts[-1] - pts[0], float(np.mean(zs)) + mark_z, quads, every=2.5, width=0.25, edge=0.12)
+            g["split"] = (d0, length, W0, W1)
+            n += 1
+    rules.log_counts[("junction", "splitter_island", "added")] += n
     return np.asarray(quads, dtype=np.float64).reshape(-1, 4, 3) if quads else np.zeros((0, 4, 3))
