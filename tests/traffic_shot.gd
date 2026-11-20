@@ -46,7 +46,7 @@ func _ready() -> void:
 		if a.begins_with("one:"):
 			one = a.substr(4)
 	if one != "":
-		var m := TrafficVehicle.build_model(one, cols[0] if not one.begins_with("trailer") else cols[7])
+		var m := TrafficVehicle.trailer_model(one.substr(8), cols[7]) if one.begins_with("trailer_") else TrafficVehicle.build_model(one, cols[0])
 		add_child(m)
 		var big := not one.begins_with("car")
 		focus = Vector3(0, 1.6 if big else 0.8, 0)
@@ -58,18 +58,18 @@ func _ready() -> void:
 		var rig := TrafficVehicle.build_model("rigid_box", cols[0])
 		rig.position = Vector3(x, 0, 0)
 		add_child(rig)
-		var tl := ["trailer_box", "trailer_curtain", "trailer_reefer"]
+		var tl := ["box", "curtain", "reefer"]
 		for i in 2:
 			x -= 5.0
 			var t := TrafficVehicle.tractor_model(cols[1 + i], 3 + i * 5)
 			t.position = Vector3(x, 0, 0)
 			add_child(t)
 			var kp := TrafficVehicle.TRACTOR_LEN * 0.0 - TrafficVehicle.KINGPIN_BEHIND
-			var trl := TrafficVehicle.build_model(tl[i], [Color(0.93, 0.93, 0.91), Color(0.12, 0.25, 0.55)][i])
+			var trl := TrafficVehicle.trailer_model(tl[i], [Color(0.93, 0.93, 0.91), Color(0.12, 0.25, 0.55)][i])
 			trl.position = Vector3(x, 0, kp - (TrafficVehicle.TRAILER_LEN * 0.5 - TrafficVehicle.TRAILER_FRONT))
 			add_child(trl)
 		x -= 5.0
-		var rf := TrafficVehicle.build_model("trailer_reefer", Color(0.93, 0.93, 0.91))
+		var rf := TrafficVehicle.trailer_model("tank", Color(0.93, 0.93, 0.91))
 		rf.position = Vector3(x, 0, -6.5)
 		add_child(rf)
 		focus = Vector3(-6.0, 1.8, -2.0)

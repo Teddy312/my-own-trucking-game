@@ -89,9 +89,6 @@ const MODELS := {
 	"car_city": preload("res://assets/models/traffic/car_city.glb"),
 	"van": preload("res://assets/models/traffic/van.glb"),
 	"rigid_box": preload("res://assets/models/traffic/rigid_box.glb"),
-	"trailer_box": preload("res://assets/models/traffic/trailer_box.glb"),
-	"trailer_reefer": preload("res://assets/models/traffic/trailer_reefer.glb"),
-	"trailer_curtain": preload("res://assets/models/traffic/trailer_curtain.glb"),
 }
 const VARIANTS := {
 	Kind.CAR: ["car_hatch", "car_estate", "car_suv", "car_city"],
@@ -99,7 +96,8 @@ const VARIANTS := {
 	Kind.RIGID: ["rigid_box"],
 	Kind.SEMI: ["tractor"],      # the player truck's cabs + chassis, see tractor_model
 }
-const TRAILERS := ["trailer_box", "trailer_curtain", "trailer_reefer", "trailer_box"]
+## AI semi-trailers = the player's job trailers (build_trailers.py), kingpin frame.
+const TRAILERS := ["box", "curtain", "reefer", "box", "curtain", "container", "tank"]
 const TRAILER_COLOURS := [Color(0.93, 0.93, 0.91), Color(0.93, 0.93, 0.91), Color(0.93, 0.93, 0.91),
 	Color(0.62, 0.64, 0.66), Color(0.12, 0.25, 0.55), Color(0.70, 0.10, 0.10), Color(0.15, 0.40, 0.25),
 	Color(0.95, 0.70, 0.10), Color(0.14, 0.14, 0.15)]
@@ -231,9 +229,62 @@ static func model_for(k: Kind, vid: int) -> String:
 
 
 ## Semi-trailer for the articulated AI semi: origin at its middle (between kingpin + 1.6 and - 12.0).
+## Built from the player's trailer models, merged into a tinted body + one fixed mesh per kind.
 static func _trailer_model(vid: int) -> Node3D:
-	return build_model(TRAILERS[pick(vid, TRAILERS.size(), 2)],
-		TRAILER_COLOURS[pick(vid, TRAILER_COLOURS.size(), 3)], "Trailer")
+	return trailer_model(TRAILERS[pick(vid, TRAILERS.size(), 2)], TRAILER_COLOURS[pick(vid, TRAILER_COLOURS.size(), 3)])
+
+
+static var _trailers := {}      # kind -> [body, fixed]
+
+static func trailer_model(kind: String, colour: Color) -> Node3D:
+	if not _trailers.has(kind):
+		_trailers[kind] = _merge_trailer(kind)
+	var root := Node3D.new()
+	root.name = "Trailer"
+	var ms: Array = _trailers[kind]
+	var mats := [paint_material(colour), LowPoly.material()]
+	for i in 2:
+		if ms[i] != null:
+			var mi := MeshInstance3D.new()
+			mi.mesh = ms[i]
+			mi.material_override = mats[i]
+			mi.position.z = TRAILER_LEN * 0.5 - TRAILER_FRONT   # kingpin frame -> middle of the body
+			root.add_child(mi)
+	return root
+
+
+static func _glb_mesh(path: String, node: String) -> Mesh:
+	var key := path + "#" + node
+	if not _meshes.has(key):
+		var inst: Node = (load(path) as PackedScene).instantiate()
+		var mi: MeshInstance3D = inst.find_child(node, true, false) if node != "" else null
+		if mi == null and node == "":
+			mi = inst.find_children("*", "MeshInstance3D", true, false)[0]
+		_meshes[key] = mi.mesh if mi else null
+		inst.free()
+	return _meshes[key]
+
+
+static func _merge_trailer(kind: String) -> Array:
+	var path := "res://assets/models/trailer_%s.glb" % kind
+	var body := SurfaceTool.new()
+	var fixed := SurfaceTool.new()
+	body.begin(Mesh.PRIMITIVE_TRIANGLES)
+	fixed.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var parts := [[body, _glb_mesh(path, "Body"), Transform3D()],
+		[fixed, _glb_mesh(path, "Frame"), Transform3D()],
+		[fixed, _glb_mesh(Trailer.LEGS_MODEL, ""), Transform3D(Basis(), Vector3(0, 0.35, 0))]]   # legs up
+	var wheel := _glb_mesh(Trailer.WHEEL_MODEL, "")
+	for z in Trailer.AXLES_Z:
+		for side in [1.0, -1.0]:
+			for ox in [0.17, -0.17]:
+				parts.append([fixed, wheel, Transform3D(Basis(), Vector3(0.92 * side + ox, Trailer.WHEEL_RADIUS, float(z)))])
+	for pt in parts:
+		var m: Mesh = pt[1]
+		if m != null:
+			for si in m.get_surface_count():
+				(pt[0] as SurfaceTool).append_from(m, si, pt[2])
+	return [body.commit(), fixed.commit()]
 
 
 static func _model(k: Kind, c: Color, vid: int) -> Node3D:

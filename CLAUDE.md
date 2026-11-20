@@ -388,7 +388,8 @@ When the user reports a bug:
   follows the kingpin at 7.6 m (tractrix, v.trl_axle in graph coords; re-lined up after jumps), so it cuts
   inside in turns like the player's trailer. Gap logic still uses the 16.5 m rig length.
 - Traffic models (2026-11-20): tools/models/build_traffic.py -> assets/models/traffic/*.glb (cars car_hatch/estate/suv/city,
-  van, rigid_box, trailer_box/curtain/reefer; ~1.5k-3.5k tris). AI semi tractors use the player truck configurations
+  van, rigid_box; ~1.5k-3k tris). AI semi-trailers use the player's trailer models (TrafficVehicle.trailer_model:
+  box/curtain/reefer/container/tank, Body tinted, frame + raised legs + 6 wheels merged into one cached mesh per kind). AI semi tractors use the player truck configurations
   (TrafficVehicle.tractor_model: brand + axles (mostly 4x2) from the id, cab/chassis/wheels merged into 3 cached
   meshes per config, opaque dark glass), so new brands/axles show up in traffic automatically. Each glb has a "Paint" mesh (white,
   tinted per vehicle with a cached material, TrafficVehicle.paint_material) and a "Fixed" mesh (LowPoly material).

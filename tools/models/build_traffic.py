@@ -556,109 +556,7 @@ def rigid():
 
 # semi tractors: the AI uses the player truck's cabs + chassis (build_truck.py, TrafficVehicle).
 
-# ---------------------------------------------------------------- semi trailers
-
-T_HL = 6.8                     # trailer half length (origin at its middle)
-T_KP = T_HL - 1.6              # kingpin z
-T_AX = [T_KP - 7.6 + 1.31, T_KP - 7.6, T_KP - 7.6 - 1.31]
-T_HW = 1.275
-T_FLOOR = 1.30
-T_R = 0.47
-
-
-def trailer_chassis(q, rear_doors=True):
-    hw = T_HW
-    # main beams, kingpin plate, landing legs, side guards, mudguards, rear bumper + lights
-    for s in (1, -1):
-        q.add(box(*sx(s * 0.40, s * 0.52), 0.92, T_FLOOR, -T_HL + 0.3, T_HL - 0.2, "chassis"))
-    q.add(box(-1.10, 1.10, 1.14, T_FLOOR, T_KP - 0.6, T_HL - 0.05, "chassis"))
-    q.add(cyl(0.05, 0.10, "y", (0, 1.09, T_KP), "chrome", 6))
-    for s in (1, -1):
-        q.add(box(*sx(s * 0.80, s * 0.92), 0.30, 1.14, 2.95, 3.07, "alu"))
-        q.add(box(*sx(s * 0.78, s * 0.94), 0.05, 0.12, 2.88, 3.14, "chassis"))
-        q.add(box(*sx(s * 0.40, s * 0.80), 0.80, 0.86, 2.98, 3.04, "chassis"))
-    side_guard(q, T_AX[0] + 0.62, 2.70, hw, (0.62, 0.92))
-    for s in (1, -1):
-        q.add(hull([(x, y, z) for x in sx(s * 0.45, s * (hw - 0.02)) for (z, y) in
-                    ((T_AX[0] + 0.62, T_FLOOR - 0.01), (T_AX[2] - 0.62, T_FLOOR - 0.01),
-                     (T_AX[2] - 0.62, T_FLOOR - 0.10), (T_AX[0] + 0.62, T_FLOOR - 0.10))], "black"))
-        q.add(box(*sx(s * 0.60, s * (hw - 0.05)), 0.20, T_FLOOR - 0.05, T_AX[2] - 0.64, T_AX[2] - 0.62, "black"))
-    underrun_rear(q, -T_HL + 0.12, hw, 0.52)
-    truck_rear_lights(q, -T_HL + 0.05, 0.80, hw)
-    q.add(box(-0.26, 0.26, 0.98, 1.09, -T_HL + 0.04, -T_HL + 0.05, PLATE))
-    # axles + air tank
-    for z in T_AX:
-        q.add(box(-0.90, 0.90, T_R - 0.06, T_R + 0.06, z - 0.06, z + 0.06, "chassis"))
-    q.add(cyl(0.14, 1.0, "z", (0, 0.95, T_AX[0] + 1.3), "chassis", 8))
-    q.add(wheels(T_AX, T_R, 0.58, hw - 0.33, 10, "rim", 0.66))
-
-
-def trailer_box(reefer=False):
-    q = Parts()
-    hw, top = T_HW, 4.0
-    z0, z1 = -T_HL, T_HL
-    q.add(pt(bbox(-hw, hw, T_FLOOR, top, z0 + 0.05, z1, P, r=0.05)))
-    # frame: corner posts, top + bottom rails
-    for s in (1, -1):
-        for z in (z0, z1 - 0.08):
-            q.add(box(*sx(s * (hw - 0.07), s * (hw + 0.012)), T_FLOOR, top, z, z + 0.08, "alu"))
-        q.add(box(*sx(s * (hw - 0.07), s * (hw + 0.012)), top - 0.09, top + 0.01, z0, z1, "alu"))
-        q.add(box(*sx(s * (hw - 0.07), s * (hw + 0.015)), T_FLOOR - 0.04, T_FLOOR + 0.12, z0, z1, "alu"))
-        for z in np.linspace(-5.0, 5.0, 4):            # side marker lamps
-            q.add(box(*sx(s * hw, s * (hw + 0.02)), T_FLOOR + 0.02, T_FLOOR + 0.08, z - 0.05, z + 0.05, "amber"))
-        # a few panel seams in a darker paint shade
-        for z in np.linspace(-4.5, 4.5, 4):
-            q.add(pt(box(*sx(s * (hw - 0.01), s * (hw + 0.004)), T_FLOOR + 0.12, top - 0.09, z - 0.01, z + 0.01, P2)))
-    q.add(box(-hw, hw, top - 0.09, top + 0.01, z1 - 0.08, z1, "alu"))
-    # rear: doors + lock bars, hinges
-    q.add(box(-hw + 0.06, hw - 0.06, T_FLOOR + 0.1, top - 0.1, z0 - 0.01, z0 + 0.05, "alu"))
-    q.add(box(-0.012, 0.012, T_FLOOR + 0.1, top - 0.1, z0 - 0.02, z0, "chassis"))
-    for x in (-0.95, -0.40, 0.40, 0.95):
-        q.add(box(x - 0.022, x + 0.022, T_FLOOR + 0.12, top - 0.12, z0 - 0.05, z0 - 0.01, "chrome"))
-    for s in (1, -1):
-        for y in (T_FLOOR + 0.4, 2.6, top - 0.4):
-            q.add(box(*sx(s * (hw - 0.12), s * (hw - 0.02)), y - 0.05, y + 0.05, z0 - 0.04, z0, "chassis"))
-    if reefer:
-        # fridge unit on the front wall
-        q.add(bbox(-1.05, 1.05, 2.30, 3.85, z1, z1 + 0.42, (0.85, 0.86, 0.87), r=0.06))
-        q.add(bbox(-0.85, 0.85, 2.55, 3.60, z1 + 0.41, z1 + 0.45, "plastic", r=0.02))
-        for x in (-0.42, 0.42):
-            q.add(cyl(0.30, 0.02, "z", (x, 3.08, z1 + 0.455), "black", 10))
-        q.add(box(-0.5, 0.5, 2.36, 2.48, z1 + 0.42, z1 + 0.43, (0.15, 0.30, 0.65)))
-    trailer_chassis(q)
-    return q
-
-
-def trailer_curtain():
-    q = Parts()
-    hw, top = T_HW, 4.0
-    z0, z1 = -T_HL, T_HL
-    # curtain body (paint), slightly inset between the rails
-    q.add(pt(bbox(-(hw - 0.02), hw - 0.02, T_FLOOR + 0.12, top - 0.12, z0 + 0.06, z1 - 0.06, P, r=0.03)))
-    # front wall (solid, paint) + roof (alu)
-    q.add(pt(bbox(-hw, hw, T_FLOOR, top, z1 - 0.12, z1, P2, r=0.03)))
-    q.add(bbox(-hw, hw, top - 0.13, top, z0, z1 - 0.1, "alu", r=0.03))
-    for s in (1, -1):
-        q.add(box(*sx(s * (hw - 0.07), s * (hw + 0.015)), T_FLOOR - 0.04, T_FLOOR + 0.12, z0, z1, "alu"))
-        # straps with buckles every ~1.1 m
-        for z in np.linspace(z0 + 0.5, z1 - 0.5, 12):
-            q.add(box(*sx(s * (hw - 0.02), s * (hw + 0.004)), T_FLOOR + 0.10, top - 0.10, z - 0.022, z + 0.022,
-                      (0.22, 0.22, 0.24)))
-            q.add(box(*sx(s * (hw - 0.02), s * (hw + 0.02)), T_FLOOR + 0.05, T_FLOOR + 0.20, z - 0.04, z + 0.04, "alu"))
-        # a mid post
-        q.add(box(*sx(s * (hw - 0.06), s * (hw + 0.01)), T_FLOOR, top - 0.1, -0.05, 0.05, "alu"))
-        for z in np.linspace(-5.0, 5.0, 4):
-            q.add(box(*sx(s * hw, s * (hw + 0.02)), T_FLOOR + 0.02, T_FLOOR + 0.08, z - 0.05, z + 0.05, "amber"))
-    # rear frame + doors
-    for s in (1, -1):
-        q.add(box(*sx(s * (hw - 0.10), s * hw), T_FLOOR, top, z0, z0 + 0.10, "alu"))
-    q.add(box(-hw + 0.08, hw - 0.08, T_FLOOR + 0.1, top - 0.1, z0 - 0.01, z0 + 0.06, "alu"))
-    q.add(box(-0.012, 0.012, T_FLOOR + 0.1, top - 0.1, z0 - 0.02, z0, "chassis"))
-    for x in (-0.95, -0.40, 0.40, 0.95):
-        q.add(box(x - 0.022, x + 0.022, T_FLOOR + 0.12, top - 0.12, z0 - 0.05, z0 - 0.01, "chrome"))
-    trailer_chassis(q)
-    return q
-
+# semi trailers: the AI uses the player's trailer models (build_trailers.py, TrafficVehicle.trailer_model).
 
 # ---------------------------------------------------------------- export
 
@@ -680,9 +578,6 @@ def main():
         export(name, car(st))
     export("van", van())
     export("rigid_box", rigid())
-    export("trailer_box", trailer_box())
-    export("trailer_reefer", trailer_box(reefer=True))
-    export("trailer_curtain", trailer_curtain())
 
 
 if __name__ == "__main__":
