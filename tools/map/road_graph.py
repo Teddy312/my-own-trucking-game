@@ -41,7 +41,9 @@ def speed_of(t, cls):
             return max(5, min(130, int(m.group(1))))
     if cls == "service" and t.get("service") in ("parking_aisle", "driveway"):
         return 10
-    return DEFAULT_SPEED[cls]
+    import rules                      # the road rulebook's normal speed for the class
+    r = rules.rule(cls, "speed")
+    return int(r[0]) if r else DEFAULT_SPEED[cls]
 
 
 def truck_allowed(t):

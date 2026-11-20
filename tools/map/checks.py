@@ -5,8 +5,13 @@ problems with coordinates, so they can be visited in-game (Ctrl+N) instead of fo
   clearance   two roads (or road over rail) at different levels with too little room between them
   joint       connected road pieces at different heights where they meet (a step)
   bump        a sudden kink in a road's own height profile
-  slope       steeper than a truck road should be (over 20 m)
+  slope       steeper than the road rulebook allows for that class (over 20 m)
   building    a building standing on an at-grade drivable road
+  rule        the rulebook overrode the map data (a mapped width outside the allowed range), or a
+              rule that is checked but not enforced yet fails (curve radius below the minimum)
+
+Every rule in data/road_rules.json has a test here; the build prints a table with how many roads /
+crossings each test checked and how many failed.
 
 Written as <name>.problems.json next to the pack:
   {"version": 1, "counts": {kind: n}, "problems": [{kind, sev, e, n, h, heading, msg}, ...]}
@@ -19,6 +24,8 @@ from collections import defaultdict
 
 import numpy as np
 import shapely
+
+import rules
 from shapely import LineString, Point
 
 SLOW = ("cycleway", "footway", "path", "steps", "pedestrian", "bridleway", "track")
@@ -40,6 +47,15 @@ def _at(r, s):
     return e, n, h, _heading(c, int(np.searchsorted(ss, s)))
 
 
+def _speed(r):
+    import re
+    v = r["tags"].get("maxspeed", "")
+    m = re.match(r"(\d+)", str(v))
+    if m:
+        return int(m.group(1))
+    return int(rules.normal(r["cls"], "speed", 50))
+
+
 def _name(r):
     t = r["tags"]
     return t.get("ref") or t.get("name") or t.get("highway", "road")
@@ -54,7 +70,16 @@ def run(B, out_path=None):
                       "heading": hd, "msg": msg, "ways": [int(roads[w]["id"]) for w in ways]})
 
     # -- clearance at level crossings (the rule in _compute_heights should have fixed these)
-    for iu, jl, pt, su, sl, need in getattr(B, "_crossings", []):
+    tests = defaultdict(lambda: [0, 0, 0.0])      # rule -> [checked, failed, worst]
+
+    def tested(name, failed, worst=0.0):
+        t = tests[name]
+        t[0] += 1
+        if failed:
+            t[1] += 1
+            t[2] = max(t[2], worst)
+
+    for iu, jl, pt, su, sl, need, need_norm in getattr(B, "_crossings", []):
         ru = roads[iu]
         if ru["H"] == 0 and (jl < 0 or roads[jl]["H"] >= 0):
             continue        # layers differ but neither is a bridge/tunnel: they cross at grade, no clash
@@ -67,6 +92,7 @@ def run(B, out_path=None):
             hl = float(B.T.raster(np.array([pt[0]]), np.array([pt[1]]))[0])
             below = "railway"
         room = hu - hl
+        tested("clearance (free height + deck)", room < need - 0.1, need - room)
         if room < need - 0.1:
             short = need - room
             # surfaces closer than ~2.5 m: the road below runs into the deck
@@ -131,10 +157,45 @@ def run(B, out_path=None):
         if len(u) > w:
             gr = np.abs(hu[w:] - hu[:-w]) / (u[w:] - u[:-w])
             k = int(np.argmax(gr))
-            if gr[k] > 0.08:
+            lim = (rules.rule(r["cls"], "max_grade") or (0.07, 0.0, 0.08))[2]
+            tested("max grade", gr[k] > lim + 0.005, gr[k] - lim)
+            if gr[k] > lim + 0.005:
                 e, n, h, hd = _at(r, u[k] + 10.0)
-                add("slope", "error" if gr[k] > 0.12 else "warn", e, n, h, hd,
-                    f"{_name(r)}: {gr[k] * 100:.0f} % over 20 m", (i,))
+                add("slope", "error" if gr[k] > lim + 0.04 else "warn", e, n, h, hd,
+                    f"{_name(r)}: {gr[k] * 100:.0f} % over 20 m (rulebook max for {r['cls']}: {lim * 100:.1f} %)", (i,))
+        # curve radius (checked, not enforced yet): smallest radius over 3 points 15 m apart
+        if ss[-1] >= 40.0 and r["tags"].get("junction") != "roundabout":
+            q = np.arange(0.0, ss[-1], 15.0)
+            if len(q) >= 3:
+                P = np.column_stack([np.interp(q, ss, r["c"][:, 0]), np.interp(q, ss, r["c"][:, 1])])
+                a = np.linalg.norm(P[1:-1] - P[:-2], axis=1)
+                b = np.linalg.norm(P[2:] - P[1:-1], axis=1)
+                c2 = np.linalg.norm(P[2:] - P[:-2], axis=1)
+                cross = np.abs((P[1:-1, 0] - P[:-2, 0]) * (P[2:, 1] - P[:-2, 1]) - (P[1:-1, 1] - P[:-2, 1]) * (P[2:, 0] - P[:-2, 0]))
+                rad = np.where(cross > 1e-6, a * b * c2 / np.maximum(2 * cross, 1e-9), 1e9)
+                k = int(np.argmin(rad))
+                spd = _speed(r)
+                need_r = rules.min_radius(spd)
+                bad = rad[k] < need_r * 0.8
+                tested("min curve radius", bad, need_r - rad[k])
+                if rad[k] < need_r * 0.5 and r["cls"] in ("motorway", "trunk", "primary", "secondary"):
+                    e, n, h, hd = _at(r, q[k + 1])
+                    add("rule", "warn", e, n, h, hd,
+                        f"{_name(r)}: bend radius {rad[k]:.0f} m, rulebook minimum at {spd} km/h is {need_r:.0f} m", (i,))
+
+    # -- lane widths: every road's width must fit its class (mapped widths outside are clamped)
+    for i, r in enumerate(roads):
+        lw = rules.rule(r["cls"], "lane_width")
+        if not lw or len(r["c"]) < 2:
+            continue
+        sh = sum((rules.rule(r["cls"], k) or (0, 0, 0))[2] for k in ("shoulder_right", "shoulder_left")) + 1.0 + 0.8
+        lo = r["lanes"] * lw[1] - 0.01
+        hi = r["lanes"] * lw[2] + sh + 0.01
+        tested("road width", not (lo <= r["width"] <= hi), max(lo - r["width"], r["width"] - hi))
+    for cls, key, osm, used, where in rules.clamps:
+        if where and cls not in SLOW:
+            add("rule", "warn", where[0], where[1], 0.0, 0.0,
+                f"{cls} {key.replace('_', ' ')}: mapped {osm:.1f} m is outside the rulebook range, used {used:.1f} m")
 
     # -- buildings on at-grade drivable roads
     drive = [i for i, r in enumerate(roads)
@@ -165,15 +226,21 @@ def run(B, out_path=None):
         probs[:] = [p for p in probs if not patches.ignored(P, p)]
         print(f"  checks: {n0 - len(probs)} problems ignored (data/map_patches.json)", flush=True)
     order = {"error": 0, "warn": 1}
-    rank = {"clearance": 0, "joint": 1, "bump": 2, "slope": 3, "building": 4}
+    rank = {"clearance": 0, "joint": 1, "bump": 2, "slope": 3, "building": 4, "rule": 5}
     probs.sort(key=lambda p: (order[p["sev"]], rank.get(p["kind"], 9), p["e"], p["n"]))
     counts = defaultdict(lambda: [0, 0])
     for p in probs:
         counts[p["kind"]][order[p["sev"]]] += 1
     print("  checks: " + (", ".join(f"{k} {v[0]} errors / {v[1]} warnings" for k, v in sorted(counts.items()))
                           or "no problems"), flush=True)
+    print("  rule tests (data/road_rules.json):", flush=True)
+    for name, (n_, bad, worst) in sorted(tests.items()):
+        print(f"    {name:32s} {n_:7d} checked, {bad:5d} fail" + (f" (worst {worst:.2f})" if bad else ""), flush=True)
+    for line in rules.summary():
+        print("    rulebook " + line, flush=True)
     if out_path:
         with open(out_path, "w") as f:
             json.dump({"version": 1, "counts": {k: {"error": v[0], "warn": v[1]} for k, v in counts.items()},
+                       "rule_tests": {k: {"checked": v[0], "failed": v[1], "worst": round(v[2], 2)} for k, v in tests.items()},
                        "problems": probs}, f, indent=0)
     return probs

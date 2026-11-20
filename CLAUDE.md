@@ -157,6 +157,17 @@ When the user reports a bug:
   way patches need a fresh prep (not --cache), ignore works with --cache too. --patches <file> overrides the
   path. Every problem carries "ways" (OSM ids). In-game Ctrl+M on the current problem appends it to "ignore"
   (only when res:// is writable, i.e. editor runs; Ctrl+I would also toggle the engine via polling).
+- Road rulebook (2026-11-20, step 0b): data/road_rules.json = Dutch design values per OSM class as {normal, min,
+  max}: lanes, lane_width, shoulder_right/left, max_grade (normal = ramp design grade via grade_of, max = test
+  limit), speed (road_graph defaults); free_height per lower class (+ "rail"), deck_thickness per deck kind
+  (class "deck": viaduct | light), min_curve_radius by speed. tools/map/rules.py: rule(), normal(), resolve()
+  (OSM inside range used, outside clamped + logged with place, missing = normal), clearance(upper, lower,
+  maxheight) -> (normal, min) = free height + deck thickness. ROAD lane counts/widths are rewritten from the
+  rulebook at import. Clearance rule: measured (DSM) decks need the min, estimated decks the normal value;
+  crossings tuples are (iu, jl, pt, su, sl, need_min, need_norm). checks.py prints a rule-test table (clearance,
+  max grade, road width, min curve radius - radius only checked, warn < 50 % on main roads) and writes
+  "rule_tests" + kind "rule" problems (width clamps, tight bends). Not yet: junction templates, curve smoothing
+  into bends, override log for every rule (only lane_width so far), official data in the order of trust.
 - Road profiles use the DSM where it is smooth along the road (|2nd difference| filtered < 0.25, so trees,
   vehicles and lamp posts don't count) and no ground was measured or it is > 2 m above the DTM
   (structures, sand bodies AHN didn't classify as ground) - not under a higher, unconnected bridge.

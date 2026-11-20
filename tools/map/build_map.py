@@ -59,6 +59,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from terrain import GRID_CRS  # noqa: E402
 from yards import yard_heights  # noqa: E402
 import patches  # noqa: E402
+import rules  # noqa: E402
 _tr = Transformer.from_crs(4326, GRID_CRS, always_xy=True)
 
 # ---------------------------------------------------------------- palette (sRGB)
@@ -180,6 +181,10 @@ ROAD = {
     "bridleway":      (1, 2.0, "path", C_TRACK, None),
     "steps":          (1, 2.0, "path", C_FOOT, None),
 }
+# lane counts and widths come from the road rulebook (data/road_rules.json)
+for _cls, _v in list(ROAD.items()):
+    if rules.rule(_cls, "lane_width"):
+        ROAD[_cls] = (int(rules.normal(_cls, "lanes", _v[0])), rules.normal(_cls, "lane_width"), *_v[2:])
 GROUP_Y = {"path": -0.020, "minor": -0.008, "major": 0.0}
 GROUP_PRIO = {"path": 0, "minor": 1, "major": 2}
 MARK_Y = 0.012
@@ -208,6 +213,10 @@ GRADE = {"motorway": 0.04, "trunk": 0.04, "motorway_link": 0.05, "trunk_link": 0
 
 
 def grade_of(cls):
+    """Design grade for ramps of this class (rulebook max_grade.normal)."""
+    r = rules.rule(cls, "max_grade")
+    if r:
+        return r[0]
     if cls in GRADE:
         return GRADE[cls]
     return 0.08 if ROAD[cls][2] == "path" else 0.07
@@ -231,8 +240,8 @@ def parse_float(s, default=None):
     except (ValueError, IndexError):
         return default
 
-def road_geometry(t):
-    """Return (paved_width, lanes, oneway) for a highway way."""
+def road_geometry(t, where=None):
+    """Return (paved_width, lanes, oneway) for a highway way (widths by the road rulebook)."""
     cls = t["highway"]
     lanes_def, lane_w, *_ = ROAD[cls]
     oneway = t.get("oneway") in ("yes", "1", "true", "-1") or cls in ("motorway", "motorway_link") \
@@ -247,13 +256,18 @@ def road_geometry(t):
     if oneway and lanes == 1 and cls in ("primary", "secondary", "tertiary", "unclassified", "residential",
                                           "primary_link", "secondary_link", "tertiary_link", "trunk_link"):
         w += 0.8                # a one-lane one-way road (roundabout legs, slip roads) gets edges
-    if cls == "motorway":
-        w += 3.5 + 0.8          # hard shoulder + left verge strip
-    elif cls in ("motorway_link", "trunk"):
-        w += 1.5
+    if cls in ("motorway", "motorway_link", "trunk"):
+        # hard shoulder + left verge strip (motorway), shoulder (slip roads, autowegen)
+        w += rules.normal(cls, "shoulder_right") + rules.normal(cls, "shoulder_left")
+    lw = rules.rule(cls, "lane_width")
     explicit = parse_float(t.get("width"))
-    if explicit and 1.0 < explicit < 40.0 and cls not in ("motorway", "motorway_link"):
-        w = explicit
+    if lw and explicit is not None:
+        # a mapped width counts when it fits the rulebook for this many lanes, else it is clamped
+        sh_lo = (rules.rule(cls, "shoulder_right") or (0, 0, 0))[1] + (rules.rule(cls, "shoulder_left") or (0, 0, 0))[1]
+        sh_hi = (rules.rule(cls, "shoulder_right") or (0, 0, 0))[2] + (rules.rule(cls, "shoulder_left") or (0, 0, 0))[2] + 1.0
+        w = rules.resolve(cls, "lane_width", explicit, where, lo=lanes * lw[1] + sh_lo, hi=lanes * lw[2] + sh_hi)
+    elif lw:
+        rules.log_counts[(cls, "lane_width", "defaulted")] += 1
     return w, lanes, oneway
 
 # ---------------------------------------------------------------- buildings
@@ -713,7 +727,7 @@ def _load_way(R, o, t):
         line = LineString(proj(o["c"]))
         if line.length < 0.5:
             return
-        w, lanes, oneway = road_geometry(t)
+        w, lanes, oneway = road_geometry(t, tuple(line.interpolate(0.5, normalized=True).coords[0]))
         R.roads.append({"line": line, "width": w, "lanes": lanes, "oneway": oneway, "cls": hw, "tags": t, "id": o["id"]})
         return
     rw = t.get("railway")
@@ -1480,7 +1494,7 @@ class Builder:
     def _level_crossings(self, line_tree, rail_tree):
         """Every point where two roads at different layers cross, or a road on a bridge crosses a
         railway: (upper road, lower road or -1 for rail, (e, n), s on upper, s on lower,
-        clearance needed between the two surfaces in metres)."""
+        minimum and normal clearance between the two surfaces in metres, by the road rulebook)."""
         roads = self.R.roads
         out = []
         cls_ = [LineString(r["c"]) if len(r["c"]) >= 2 else r["line"] for r in roads]
@@ -1496,17 +1510,17 @@ class Builder:
                 for pt in getattr(x, "geoms", [x]):
                     if pt.geom_type != "Point":
                         continue
-                    need = 3.0 if roads[jl]["tags"].get("highway") in self.SLOW else 5.0
+                    # free height for the road below (a signed maxheight wins) + deck thickness
                     mh = _metres(roads[jl]["tags"].get("maxheight"))
-                    if mh:                     # signed height limit: a low underpass is real
-                        need = min(need, mh + 0.6)
-                    out.append((iu, jl, (pt.x, pt.y), cls_[iu].project(pt), cls_[jl].project(pt), need))
+                    nn, nm = rules.clearance(roads[iu]["cls"], roads[jl]["cls"], mh)
+                    out.append((iu, jl, (pt.x, pt.y), cls_[iu].project(pt), cls_[jl].project(pt), nm, nn))
             if rail_tree is not None and layer[i] > 0:
                 for k in rail_tree.query(r["line"], predicate="crosses"):
                     x = r["line"].intersection(self.R.rails[k])
                     for pt in getattr(x, "geoms", [x]):
                         if pt.geom_type == "Point":
-                            out.append((i, -1, (pt.x, pt.y), cls_[i].project(pt), 0.0, 6.0))
+                            nn, nm = rules.clearance(r["cls"], "rail")
+                            out.append((i, -1, (pt.x, pt.y), cls_[i].project(pt), 0.0, nm, nn))
         return out
 
     def _compute_heights(self):
@@ -1706,9 +1720,10 @@ class Builder:
             # used to run straight into the deck of the next one above them.
             direct = defaultdict(list)
             csrc = {}
-            for (iu, jl, pt, su, sl, need) in crossings:
+            for (iu, jl, pt, su, sl, need_min, need_norm) in crossings:
                 if jl < 0 or H[jl] != 0 or H[iu] <= 0:
                     continue
+                need = need_min if iu in measured else need_norm
                 ru, rl = roads[iu], roads[jl]
                 hu = float(np.interp(su, ru["s"], deck[iu])) if iu in deck else absval[iu]
                 ceil_ = hu - need
@@ -1801,10 +1816,11 @@ class Builder:
             return elevated
 
         # Rule: wherever two roads (or a road and a railway) cross at different levels, the upper
-        # one keeps a clearance over the lower one (5 m over roads, 3 m over cycle/foot paths, 6 m
-        # over rails). Decks that come out lower are raised (with a 4 % ramp either side; the ramps
+        # one keeps a clearance over the lower one (road rulebook: free height for the road below,
+        # or its signed maxheight, + deck thickness of the bridge). Decks that come out lower are raised (with a 4 % ramp either side; the ramps
         # onto them then follow), tunnels below at-grade roads go deeper. Repeated until it holds,
         # because raising a deck can lift ramps that cross something else.
+        measured = set(deck) - locked            # decks seen by the surface model
         crossings = self._level_crossings(line_tree, rail_tree)
         self._crossings = crossings
         if os.environ.get("NLMAP_NO_CLEARANCE"):          # debug: compare without the rule
@@ -1815,7 +1831,10 @@ class Builder:
         for it in range(5):
             elevated = finish()
             n_fix = 0
-            for (iu, jl, pt, su, sl, need) in crossings:
+            for (iu, jl, pt, su, sl, need_min, need_norm) in crossings:
+                # measured decks are trusted down to the rulebook minimum; estimated ones get the
+                # normal clearance
+                need = need_min if iu in measured else need_norm
                 ru = roads[iu]
                 hu = float(np.interp(su, ru["s"], ru["h"]))
                 if jl >= 0:
