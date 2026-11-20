@@ -459,6 +459,22 @@ When the user reports a bug:
   NLMAP_DUMP_ROADS=<file> pickles roads + road_polys for offline probing. Trees were already cleared in 2D.
   Lane sweep leftovers on the test tiles are lane-drop tapers (graph lanes run on where the surface tapers) and
   roads overlapping at different heights (clearance), not placements.
+- Detect checks + placement report (2026-11-20, checks.py overlaps/markings/placement, tools/map/report.py). "overlap":
+  driving lanes (centreline +- lanes' half width, so shoulders/corners/swept paving/paved medians don't count) of two
+  drivable roads overlapping > 1 m2 at |dz| < 1 m, not pred/succ/nbrs, outside 30 m of a node both share (also via a
+  < 60 m connector), slip roads / same-direction pieces exempt when they or their neighbours share a node within 150 m.
+  "marking": B.marks_meta (parallel to marks_by_tile: ("line", road, is_edge) / ("junction", jq idx) / ("gore", gq idx,
+  n_gore)); spot["q0"] = first junction-mark quad of each sign spot. Tests: on the pavement (0.3 m; reported > 0.6),
+  height vs the visible surface (draped highest-priority at-grade road, or any built road; reported > 1 m, or > 0.25 m
+  away from junctions), lines across another road > 30 m from junctions, give-way apex towards the traffic. Problems
+  carry "at" = the quad. Placement: B.placement = report.reset() in Builder.__init__; placers call report.skip(src,
+  reason, p) (junction_signs, linear, port cranes, marks, gores), report.found/placed (linear metres), report.seg
+  (guardrail segments), report.structures (_build_elevated phase 2); checks.placement derives the rest (sign spots vs
+  legs, signal nodes vs junctions, official rails per road/side, piers, hectopunten vs props) -> build-log table,
+  problems.json "placement", kind "missing" (warn) for skips within 15 m of motorway..secondary. Gore/splitter hatching
+  now follows the road height (junctions._z_along; was flat at the mean). In the 7 GB cloud box a full --cache pickle
+  OOMs (pickling needs ~1 GB extra over the ~5 GB builder): set elev_by_tile/kit_by_tile/bld_by_tile/lu_trees to None
+  first (checks don't use them), then pickle (~0.9 GB).
 - Known limits: open North Sea missing (extractor skips natural=coastline), rail bridges are not raised
   (rails follow the AHN ground). AHN only covers the Rotterdam blocks above.
 

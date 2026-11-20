@@ -7,6 +7,12 @@ problems with coordinates, so they can be visited in-game (Ctrl+N) instead of fo
   bump        a sudden kink in a road's own height profile
   slope       steeper than the road rulebook allows for that class (over 20 m)
   building    a building standing on an at-grade drivable road
+  overlap     two drivable road surfaces overlap at one height (|dz| < 1 m) without being connected
+              there (no shared node within 30 m / 150 m for slip roads, not pred/succ/neighbours)
+  marking     a marking quad off the pavement, off the surface height there (> 0.25 m; > 4 m = on a
+              bridge above / road below), a lane/edge line across another road outside junctions,
+              give-way teeth pointing away from the approaching traffic
+  missing     a placer skipped something beside a main road (placement report, tools/map/report.py)
   rule        the rulebook overrode the map data: a mapped width outside the allowed range (clamped),
               a bend still tighter than the minimum radius after smoothing, a bridge raised / tunnel
               lowered by more than a metre for clearance
@@ -15,13 +21,14 @@ Every rule in data/road_rules.json has a test here; the build prints a table wit
 crossings each test checked and how many failed.
 
 Written as <name>.problems.json next to the pack:
-  {"version": 1, "counts": {kind: n}, "problems": [{kind, sev, e, n, h, heading, msg}, ...]}
+  {"version": 1, "counts": {kind: n}, "placement": [{source, found, placed, unit, skipped: {reason: n}}],
+   "problems": [{kind, sev, e, n, h, heading, msg}, ...]}
 sev is "error" (you will notice it / it can catch the truck) or "warn". Errors first, then by kind in
 the order above. Not checked yet: flickering coplanar surfaces, yards unreachable from each other.
 """
 import json
 import math
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 import numpy as np
 import shapely
@@ -69,6 +76,7 @@ def run(B, out_path=None):
     def add(kind, sev, e, n, h, hd, msg, ways=()):
         probs.append({"kind": kind, "sev": sev, "e": round(e, 2), "n": round(n, 2), "h": round(h, 2),
                       "heading": hd, "msg": msg, "ways": [int(roads[w]["id"]) for w in ways]})
+        return probs[-1]
 
     # -- clearance at level crossings (the rule in _compute_heights should have fixed these)
     tests = defaultdict(lambda: [0, 0, 0.0])      # rule -> [checked, failed, worst]
@@ -273,6 +281,23 @@ def run(B, out_path=None):
                 add("building", "error" if a > 20 else "warn", e, n, h, hd,
                     f"building on {_name(r)} ({a:.0f} m2)", (i,))
 
+    def tested_many(name, n, bad, worst=0.0):
+        t = tests[name]
+        t[0] += n
+        t[1] += bad
+        t[2] = max(t[2], worst)
+
+    # -- overlapping roads, road markings, placement report (detect step)
+    import time
+    t0 = time.time()
+    n_ov = overlaps(B, add, tested_many)
+    print(f"  checks: {n_ov} overlapping road pairs ({time.time() - t0:.0f}s)", flush=True)
+    t0 = time.time()
+    markings(B, add, tested, tested_many)
+    print(f"  checks: markings ({time.time() - t0:.0f}s)", flush=True)
+    place_rows = placement(B, add)
+    print_placement(place_rows)
+
     P = getattr(B, "P", None)
     if P and P.get("ignore"):
         import patches
@@ -280,7 +305,8 @@ def run(B, out_path=None):
         probs[:] = [p for p in probs if not patches.ignored(P, p)]
         print(f"  checks: {n0 - len(probs)} problems ignored (data/map_patches.json)", flush=True)
     order = {"error": 0, "warn": 1}
-    rank = {"clearance": 0, "joint": 1, "bump": 2, "slope": 3, "building": 4, "swept": 5, "rule": 6, "official": 7}
+    rank = {"clearance": 0, "joint": 1, "bump": 2, "slope": 3, "building": 4, "swept": 5, "overlap": 6, "marking": 7, "rule": 8,
+            "official": 9, "missing": 10}
     probs.sort(key=lambda p: (order[p["sev"]], rank.get(p["kind"], 9), p["e"], p["n"]))
     counts = defaultdict(lambda: [0, 0])
     for p in probs:
@@ -295,6 +321,601 @@ def run(B, out_path=None):
     if out_path:
         with open(out_path, "w") as f:
             json.dump({"version": 1, "counts": {k: {"error": v[0], "warn": v[1]} for k, v in counts.items()},
+                       "placement": place_rows,
                        "rule_tests": {k: {"checked": v[0], "failed": v[1], "worst": round(v[2], 2)} for k, v in tests.items()},
                        "problems": probs}, f, indent=0)
     return probs
+
+
+# ---------------------------------------------------------------- overlapping roads
+MAIN_CLS = ("motorway", "trunk", "primary", "secondary",
+            "motorway_link", "trunk_link", "primary_link", "secondary_link")
+JUNCTION_R = 30.0            # overlap this close to a node both roads share belongs to that junction
+MERGE_R = 150.0              # slip road + main road sharing a node: the merge taper / gore
+
+
+def _nkey(p):
+    return (round(p[0], 1), round(p[1], 1))
+
+
+def _road_h(B, idx, pts):
+    """Surface height of road idx[k] at point pts[k] (vectorised; centreline profile)."""
+    roads = B.R.roads
+    idx = np.asarray(idx)
+    s = shapely.line_locate_point(B.road_lines[idx], shapely.points(pts))
+    out = np.zeros(len(idx))
+    order = np.argsort(idx, kind="stable")
+    js, starts = np.unique(idx[order], return_index=True)
+    for j, a, b in zip(js.tolist(), starts.tolist(), list(starts[1:]) + [len(order)]):
+        m = order[a:b]
+        out[m] = np.interp(s[m], roads[j]["s"], roads[j]["h"])
+    return out
+
+
+def overlaps(B, add, tested_many):
+    """Two drivable roads whose driving lanes (centreline +- the lanes' half width, so shoulders,
+    rounded junction corners, swept-path paving and paved medians don't count) overlap at one
+    height without being connected there: no node both share within 30 m (a junction, also via a
+    short connector piece), not pred/succ/neighbours, and for slip roads / same-direction
+    parallel pieces no node of theirs or their neighbours shared within 150 m (merge tapers)."""
+    roads = B.R.roads
+    drv = [i for i, r in enumerate(roads) if r["tags"].get("highway") not in SLOW and len(r["c"]) >= 2
+           and not B.road_polys[i].is_empty]
+    if not drv:
+        return 0
+
+    def core_hw(r):
+        if "half" in r and r["oneway"] and np.ndim(r["half"]):
+            hw = float(np.mean(r["half"]))
+        else:
+            hw = r["width"] / 2
+        return max(0.5, min(hw, r["width"] / 2) - 0.2)
+    polys = shapely.buffer(np.array([LineString(roads[i]["c"]) for i in drv], dtype=object),
+                           np.array([core_hw(roads[i]) for i in drv]), cap_style="flat", quad_segs=2)
+    polys = shapely.make_valid(polys)
+    tree = shapely.STRtree(polys)
+    qa, qb = tree.query(polys, predicate="intersects")
+    keep = qa < qb
+    qa, qb = qa[keep], qb[keep]
+    nodes = {}
+    for i in drv:
+        nodes[i] = {_nkey(p) for p in roads[i]["line"].coords}
+    by_node = defaultdict(set)
+    for i in drv:
+        for k in nodes[i]:
+            by_node[k].add(i)
+
+    def nbr_nodes(i):
+        """Nodes of road i and of every road sharing a node with it."""
+        out = set(nodes[i])
+        for k in nodes[i]:
+            for c in by_node[k]:
+                out |= nodes[c]
+        return out
+    ramp_pairs = {frozenset((f[0], f[1])) for f in getattr(B, "ramps", [])}
+    n_found = 0
+    sel = []
+    for x, (a_, b_) in enumerate(zip(qa.tolist(), qb.tolist())):
+        a, b = drv[a_], drv[b_]
+        ra, rb = roads[a], roads[b]
+        if b in (ra["pred"], ra["succ"]) or b in ra.get("nbrs", ()) or ra["id"] == rb["id"]:
+            continue
+        sel.append(x)
+    sel = np.array(sel, dtype=np.int64)
+    qa, qb = qa[sel], qb[sel]
+    ovs = shapely.intersection(polys[qa], polys[qb])
+    big = shapely.area(ovs) >= 1.0
+    for a_, b_, ov in zip(qa[big].tolist(), qb[big].tolist(), ovs[big]):
+        a, b = drv[a_], drv[b_]
+        ra, rb = roads[a], roads[b]
+        # sample the overlap on a grid: only the part where both surfaces are within 1 m in height
+        x0, y0, x1, y1 = ov.bounds
+        st = max(0.7, math.sqrt(ov.area / 150.0))
+        gx, gy = np.meshgrid(np.arange(x0 + st / 2, x1, st), np.arange(y0 + st / 2, y1, st))
+        gx, gy = gx.ravel(), gy.ravel()
+        inside = shapely.contains_xy(ov, gx, gy)
+        P = np.column_stack([gx[inside], gy[inside]])
+        if not len(P):
+            rp = ov.representative_point()
+            P = np.array([[rp.x, rp.y]])
+        dz = np.abs(_road_h(B, np.full(len(P), a), P) - _road_h(B, np.full(len(P), b), P))
+        same = dz < 1.0
+        if ov.area * float(same.mean()) <= 1.0:
+            continue
+        P = P[same]
+        # connected at a junction: drop the overlap within 30 m of a node both share (also through
+        # a short connector piece between them)
+        shared = nodes[a] & nodes[b]
+        for k in nodes[a]:
+            for c in by_node[k]:
+                if c not in (a, b) and roads[c]["s"][-1] < 60.0 and nodes[c] & nodes[b]:
+                    shared |= {k} | (nodes[c] & nodes[b])
+        if shared:
+            S = np.array(list(shared))
+            d2 = ((P[:, None, :] - S[None, :, :]) ** 2).sum(axis=2).min(axis=1)
+            P = P[d2 > JUNCTION_R ** 2]
+        if len(P) * st * st <= 1.0:
+            continue
+        # slip roads and same-direction pieces merging / splitting: connected within 150 m
+        c = P.mean(axis=0)
+        ta = _tangent(ra, B.road_lines[a], c)
+        tb = _tangent(rb, B.road_lines[b], c)
+        if (ra["cls"].endswith("_link") or rb["cls"].endswith("_link") or frozenset((a, b)) in ramp_pairs
+                or (ra["oneway"] and rb["oneway"] and float(ta @ tb) > 0.8)):
+            S = nbr_nodes(a) & nbr_nodes(b)
+            if S:
+                S = np.array(list(S))
+                if (((S - c) ** 2).sum(axis=1) < MERGE_R ** 2).any():
+                    continue
+        area = len(P) * st * st
+        n_found += 1
+        main = ra["cls"] in MAIN_CLS or rb["cls"] in MAIN_CLS
+        lo, hi = (a, b) if RANK_OF(ra) <= RANK_OF(rb) else (b, a)
+        e, n, h, hd = _at(roads[lo], B.road_lines[lo].project(Point(c)))
+        cross = abs(float(ta @ tb)) < 0.5
+        add("overlap", "error" if main and area > 5.0 else "warn", float(c[0]), float(c[1]), h, hd,
+            f"{_name(roads[lo])} ({roads[lo]['cls']}) and {_name(roads[hi])} ({roads[hi]['cls']}): lanes overlap "
+            f"{area:.0f} m2 at one height, {'crossing' if cross else 'side by side'} without a shared node", (lo, hi))
+    tested_many("overlap: unconnected roads at one height (pairs)", len(qa), n_found)
+    return n_found
+
+
+def _tangent(r, line, p):
+    sk = line.project(Point(p))
+    k = int(np.clip(np.searchsorted(r["s"], sk), 1, len(r["c"]) - 1))
+    t = r["c"][k] - r["c"][k - 1]
+    return t / max(float(np.hypot(*t)), 1e-6)
+
+
+def RANK_OF(r):
+    return MAIN_CLS.index(r["cls"]) if r["cls"] in MAIN_CLS else 99
+
+
+# ---------------------------------------------------------------- road markings
+MARK_GROUND = 0.03          # build_map.GROUND_MARK
+TOL_Z = 0.25
+
+
+def markings(B, add, tested, tested_many):
+    """Marking quads (B.marks_by_tile + B.marks_meta): on the pavement, at the height of the surface
+    there, lane/edge lines not running across another road outside junctions, give-way teeth
+    pointing at the approaching traffic."""
+    meta_by = getattr(B, "marks_meta", None)
+    if meta_by is None:
+        print("  checks: markings not checked (builder without marks_meta)", flush=True)
+        return
+    roads = B.R.roads
+    import build_map as bm
+    Q, ROADI, SRC, EDGE = [], [], [], []       # SRC 0 line, 1 junction, 2 gore, 3 splitter, EDGE 1 = edge line
+    JIDX = []
+    for k, chunks in B.marks_by_tile.items():
+        metas = meta_by.get(k, [])
+        for q, m in zip(chunks, metas):
+            if not len(q):
+                continue
+            Q.append(q)
+            if m[0] == "line":
+                ROADI.append(np.full(len(q), m[1]))
+                SRC.append(np.zeros(len(q), np.int8))
+                EDGE.append(np.asarray(m[2], np.int8))
+                JIDX.append(np.full(len(q), -1))
+            elif m[0] == "junction":
+                ROADI.append(np.full(len(q), -1))
+                SRC.append(np.ones(len(q), np.int8))
+                EDGE.append(np.zeros(len(q), np.int8))
+                JIDX.append(m[1])
+            else:
+                ROADI.append(np.full(len(q), -1))
+                SRC.append(np.where(m[1] < m[2], 2, 3).astype(np.int8))
+                EDGE.append(np.zeros(len(q), np.int8))
+                JIDX.append(np.full(len(q), -1))
+    if not Q:
+        return
+    Q = np.concatenate(Q)
+    ROADI, SRC, EDGE, JIDX = (np.concatenate(x) for x in (ROADI, SRC, EDGE, JIDX))
+    # junction marks: their road from the sign spots (q0 = first quad of each approach)
+    spots = getattr(B, "sign_spots", [])
+    q0 = np.array([sp.get("q0", -1) for sp in spots])
+    if len(q0) and (q0 >= 0).all():
+        jm = JIDX >= 0
+        sk = np.searchsorted(q0, JIDX[jm], side="right") - 1
+        ROADI[jm] = np.array([spots[x]["road"] for x in sk])
+    cen = Q[:, :, :2].mean(axis=1)
+    zq = Q[:, :, 2].mean(axis=1)
+    N = len(Q)
+    print(f"  checks: {N:,} marking quads", flush=True)
+    srcname = ("line", "junction mark", "gore hatching", "splitter island")
+    pts = shapely.points(cen)
+    drv = [i for i, r in enumerate(roads) if len(r["c"]) >= 2 and not B.road_polys[i].is_empty]
+    drv = np.array(drv)
+    surf = list(B.road_polys[i] for i in drv)
+    apr = [g for g in B.R.landuse.get("apron", [])]
+    tree = shapely.STRtree(np.array(surf + apr, dtype=object))
+    pi, gi = tree.query(pts, predicate="dwithin", distance=0.3)
+    on = np.zeros(N, bool)
+    on[pi] = True
+    # candidate (quad, road) pairs, roads only
+    rm = gi < len(surf)
+    pi, ri = pi[rm], drv[gi[rm]]
+    # (a) off the pavement
+    reported = defaultdict(int)
+
+    def where_road(k):
+        if ROADI[k] >= 0:
+            return int(ROADI[k])
+        j = B.road_tree.query_nearest(pts[k])
+        return int(j[0]) if len(j) else -1
+
+    def put(k, kind_msg, main_force=None, extra_ways=()):
+        j = where_road(k)
+        key = (kind_msg, j, int(cen[k, 0] // 50), int(cen[k, 1] // 50))
+        reported[key] += 1
+        if reported[key] > 1:
+            return
+        main = (roads[j]["cls"] in MAIN_CLS) if j >= 0 else False
+        if main_force is not None:
+            main = main_force
+        if j >= 0:
+            e, n, h, hd = _at(roads[j], B.road_lines[j].project(pts[k]))
+        else:
+            e, n, h, hd = float(cen[k, 0]), float(cen[k, 1]), float(zq[k]), 0.0
+        nm = _name(roads[j]) if j >= 0 else "?"
+        what = ("edge line" if EDGE[k] else "lane line") if SRC[k] == 0 else srcname[SRC[k]]
+        q = add("marking", "error" if main else "warn", e, n, h, hd,
+                f"{nm}: {what} {kind_msg}", ((j,) if j >= 0 else ()) + tuple(extra_ways))
+        q["at"] = [round(float(cen[k, 0]), 2), round(float(cen[k, 1]), 2), round(float(zq[k]), 2)]
+
+    off = np.nonzero(~on)[0]
+    # only report quads clearly beside the asphalt: in hairpin bends (R < ~15 m) the road outline
+    # and the edge-line offsets differ by 0.3-0.6 m (stats keep the 0.3 m test)
+    far = shapely.distance(tree.geometries.take(tree.query_nearest(pts[off], return_distance=False, all_matches=False)[1]),
+                           pts[off]) > 0.6 if len(off) else np.zeros(0, bool)
+    for k in off[far]:
+        put(k, "off the pavement")
+    tested_many("marking on the pavement (0.3 m)", N, len(off))
+    # (b) height of the visible surface there: the draped at-grade cover (highest priority, then
+    # nearest centreline) or any built (elevated / sunken) road surface
+    r_elev = np.array([bool(r["elev"]) for r in roads])
+    r_yoff = np.array([B._yoff(r) if r["elev"] else MARK_GROUND for r in roads])
+    r_prio = np.array([bm.GROUP_PRIO[bm.ROAD[r["cls"]][2]] * 10 + bm.RANK.get(r["cls"], 0) for r in roads])
+    elev = r_elev[ri]
+    hs = _road_h(B, ri, cen[pi])
+    # own markings on a built road sit at its render offset; junction marks / gores at GROUND_MARK
+    zoff = np.where(SRC[pi] == 0, r_yoff[np.maximum(ROADI[pi], 0)], MARK_GROUND)
+    # draped candidate: lexsort by -prio then distance, first per quad
+    prio = r_prio[ri]
+    dist = shapely.distance(B.road_lines[ri], pts[pi])
+    g = ~elev
+    best_dz = np.full(N, np.inf)
+    dz = np.abs(zq[pi] - zoff - hs)
+    if g.any():
+        gp, gd, gpr, gdz = pi[g], dist[g], prio[g], dz[g]
+        order = np.lexsort((gd, -gpr, gp))
+        gp, gdz = gp[order], gdz[order]
+        first = np.r_[True, gp[1:] != gp[:-1]]
+        np.minimum.at(best_dz, gp[first], gdz[first])
+    if elev.any():
+        np.minimum.at(best_dz, pi[elev], dz[elev])
+    ok = best_dz <= TOL_Z
+    has = np.isfinite(best_dz)
+    jn = [J["p"] for J in getattr(B, "junctions", [])]
+    jtree = shapely.STRtree([Point(p) for p in jn]) if jn else None
+    near_j = np.zeros(N, bool)
+    if jtree is not None:
+        a_, _ = jtree.query(pts, predicate="dwithin", distance=30.0)
+        near_j[a_] = True
+    bad = np.nonzero(has & ~ok)[0]
+    bins = Counter()
+    for k in bad:
+        d = best_dz[k]
+        bins[("> 4 m" if d > 4 else "1-4 m" if d > 1 else "0.25-1 m", "near a junction" if near_j[k] else "elsewhere",
+              ("edge" if EDGE[k] else "lane") if SRC[k] == 0 else srcname[SRC[k]])] += 1
+        if d > 1.0 or not near_j[k]:      # near junctions a few dm under a crossing road's edge is common
+            # under 1 m: mostly a slip road's edge line on the main road's shoulder before the gore,
+            # where the two profiles differ (the terrain takes the main road's height): warn only
+            put(k, f"{d:.1f} m off the road surface there" + (" (on a bridge above / road below)" if d > 4.0 else ""),
+                main_force=None if d > 1.0 else False)
+    print("  checks: markings off the surface height: " + ", ".join(f"{'/'.join(k)} {v}" for k, v in sorted(bins.items())), flush=True)
+    n_b = len(bad)
+    tested_many("marking at the surface height (0.25 m)", int(has.sum()), n_b)
+    # (c) lane/edge lines across another road's surface outside junctions
+    lm = np.nonzero(SRC == 0)[0]
+    inner = shapely.buffer(np.array([B.road_polys[i] for i in drv], dtype=object), -0.6)
+    itree = shapely.STRtree(inner)
+    cand = lm[~near_j[lm]]
+    ci, cj = itree.query(pts[cand], predicate="within")
+    pairs = defaultdict(list)
+    for x, y in zip(ci.tolist(), cj.tolist()):
+        k = cand[x]
+        i = int(ROADI[k])
+        j = int(drv[y])
+        r = roads[i]
+        if j == i or j in (r["pred"], r["succ"]) or j in r.get("nbrs", ()) or roads[j]["id"] == r["id"]:
+            continue
+        if roads[j]["tags"].get("highway") in SLOW:
+            continue
+        pairs[(i, j)].append(k)
+    n_c = 0
+    for (i, j), ks in pairs.items():
+        if len(ks) < 3:
+            continue
+        ks = np.array(ks)
+        hj = _road_h(B, np.full(len(ks), j), cen[ks])
+        hi = _road_h(B, np.full(len(ks), i), cen[ks])
+        same = np.abs(hj - hi) < 1.5
+        if same.sum() < 3:
+            continue
+        n_c += 1
+        k = ks[same][len(ks[same]) // 2]
+        put(k, f"runs across {_name(roads[j])} ({int(same.sum())} quads, not at a junction)", extra_ways=(j,))
+    # (d) give-way teeth: apex towards the approaching traffic (away from the junction node)
+    n_d = 0
+    nd_checked = 0
+    if len(q0):
+        # teeth are triangles (last corner doubled) among the junction quads
+        jm = np.nonzero((SRC == 1) & np.all(Q[:, 2] == Q[:, 3], axis=1))[0]
+        sk = np.searchsorted(q0, JIDX[jm], side="right") - 1
+        for k, x in zip(jm.tolist(), sk.tolist()):
+            sp = spots[x]
+            node = np.asarray(sp["node"], float)
+            base = (Q[k, 0, :2] + Q[k, 1, :2]) / 2
+            ap = Q[k, 2, :2] - base
+            out = base - node
+            nd_checked += 1
+            r = roads[sp["road"]]
+            # driving direction of a one-way road near the mark (independent of the leg geometry)
+            wrong = float(ap @ out) <= 0
+            if r["oneway"]:
+                sl = B.road_lines[sp["road"]].project(Point(base))
+                kk = int(np.clip(np.searchsorted(r["s"], sl), 1, len(r["c"]) - 1))
+                t = r["c"][kk] - r["c"][kk - 1]
+                if r["tags"].get("oneway") == "-1":
+                    t = -t
+                wrong |= float(ap @ t) >= 0              # apex must face against the traffic
+            tested("give-way teeth face the approaching traffic", wrong)
+            if wrong:
+                n_d += 1
+                put(k, "give-way teeth point away from the approaching traffic")
+    print(f"  checks: markings: {len(off)} off the pavement, {n_b} at the wrong height, {n_c} lines across "
+          f"other roads, {n_d} of {nd_checked} give-way teeth the wrong way", flush=True)
+
+
+# ---------------------------------------------------------------- placement report
+def placement(B, add):
+    """Rows (source, found, placed, unit, {reason: n}) from the report.py hooks + the data; kind
+    "missing" problems for skips beside main roads. Returns the rows."""
+    import report
+    import junctions as jmod
+    rep = getattr(B, "placement", None) or report.Report()
+    roads = B.R.roads
+    rows = []
+    spots_missing = []                         # (src, reason, e, n, road)
+
+    def row(src, found, placed, reasons, unit=""):
+        rows.append({"source": src, "found": round(float(found), 1), "placed": round(float(placed), 1),
+                     "unit": unit, "skipped": {k: round(float(v), 1) for k, v in reasons.items() if v}})
+
+    def hooked(src):
+        return {r_: v for (s_, r_), v in rep.skipped.items() if s_ == src}
+
+    def spots_of(src):
+        for (s_, r_), lst in rep.spots.items():
+            if s_ == src:
+                for e, n, j, amt in lst:
+                    spots_missing.append((src, r_, e, n, j, amt))
+
+    # -- junction approaches: give-way signs (minor legs, roundabout entries) and traffic lights
+    found = Counter()
+    for J in getattr(B, "junctions", []):
+        for g in J["legs"]:
+            r = roads[g["road"]]
+            if J["type"] == "roundabout" and r["tags"].get("junction") in ("roundabout", "circular"):
+                continue
+            if J["type"] == "priority" and g["major"]:
+                continue
+            if not jmod._inbound(r, g) or (r["cls"] == "service" and J["type"] != "roundabout"):
+                continue
+            found["signals" if J["type"] == "signals" else "give-way"] += 1
+    sp = getattr(B, "sign_spots", [])
+    n_sig = sum(1 for s in sp if s["kind"] == "signals")
+    n_gw = len(sp) - n_sig
+    # the marks() hook doesn't say which kind: split by what is unmarked
+    gw_r = hooked("give-way signs")
+    gw_unmarked = found["give-way"] - n_gw
+    gw_r["no give-way mark (leg never leaves the junction surfaces within 40 m)"] = max(0, gw_unmarked)
+    row("minor legs -> give-way signs", found["give-way"], found["give-way"] - sum(gw_r.values()), gw_r)
+    tl_r = hooked("traffic lights")
+    tl_r["no stop line (leg never leaves the junction surfaces within 40 m)"] = max(0, found["signals"] - n_sig)
+    row("signal approaches -> traffic lights", found["signals"], found["signals"] - sum(tl_r.values()), tl_r)
+    spots_of("give-way signs")
+    spots_of("traffic lights")
+    for (s_, r_), lst in rep.spots.items():
+        if s_ == "give-way / stop line":
+            for e, n, j, amt in lst:
+                spots_missing.append(("junction marks", r_, e, n, j, amt))
+    # signal nodes in OSM: at a junction the generator found?
+    sig = getattr(B.R, "signals", [])
+    if sig:
+        jp = [J["p"] for J in B.junctions if J["type"] == "signals"]
+        jt = shapely.STRtree([Point(p) for p in jp]) if jp else None
+        hit = np.zeros(len(sig), bool)
+        if jt is not None:
+            a_, _ = jt.query(shapely.points(np.asarray(sig)[:, :2]), predicate="dwithin", distance=30.0)
+            hit[a_] = True
+        bad = np.nonzero(~hit)[0]
+        row("OSM traffic_signals nodes -> signal junctions", len(sig), int(hit.sum()),
+            {"not within 30 m of an at-grade junction of drivable roads": len(bad)})
+        for k in bad:
+            spots_missing.append(("traffic_signals node", "not at an at-grade junction", float(sig[k][0]), float(sig[k][1]), -1, 1.0))
+    # -- gores
+    gr = hooked("gore")
+    nr = len(getattr(B, "ramps", []))
+    row("slip road merges / diverges -> hatched gores", nr, nr - sum(gr.values()), gr)
+    spots_of("gore")
+    # -- linear features (metres)
+    for part in ("noise_barrier", "fence_mesh", "fence_wood", "fence_farm", "hedge"):
+        src = part + " m"
+        if rep.found.get(src):
+            rs = hooked(src)
+            row(src.replace("_", " "), rep.found[src], rep.placed.get(src, 0.0), rs, "m")
+    spots_of("noise_barrier m")
+    # -- official guardrails (WKD geleiderails) -> metres placed
+    placed_k = defaultdict(set)
+    seg_len = {}
+    for i, side, k, L in rep.segs.get("guardrail", []):
+        placed_k[(i, side)].add(k)
+        seg_len[(i, side, k)] = L
+    import build_map as bm
+    want_m = got_m = 0.0
+    gr_r = Counter()
+    for i, r in enumerate(roads):
+        orl = r.get("official_rails")
+        if not orl or len(r["c"]) < 3:
+            continue
+        why = None
+        if r["cls"] not in bm.RANK:
+            why = "road class gets no guardrails (not a main road class)"
+        elif r["H"] != 0:
+            why = "bridge / tunnel piece (has parapets / walls)"
+        elif r["tags"].get("junction") in ("roundabout", "circular"):
+            why = "roundabout"
+        left, right, z = B._edges(r)
+        for side, P in ((1, left), (-1, right)):
+            ors = [(f0, f1) for f0, f1, sd in orl if sd == side]
+            if not ors:
+                continue
+            seg = np.hypot(*np.diff(P, axis=0).T)
+            tot = float(seg.sum())
+            frac = np.concatenate([[0.0], np.cumsum(seg)]) / max(tot, 1e-6)
+            fm = (frac[:-1] + frac[1:]) / 2
+            inrun = np.zeros(len(seg), bool)
+            for f0, f1 in ors:
+                inrun |= (fm >= f0) & (fm <= f1)
+            w = float(seg[inrun].sum())
+            want_m += w
+            pk = placed_k.get((i, side), set())
+            got = np.array([k in pk for k in range(len(seg))])
+            g_ = float(seg[inrun & got].sum())
+            got_m += g_
+            miss = inrun & ~got
+            if not miss.any():
+                continue
+            if why:
+                gr_r[why] += float(seg[miss].sum())
+            else:
+                built = (np.abs(B._pad_ends(r, r["rel"])) >= bm.LOW_RAMP) if r["elev"] else np.zeros(len(P), bool)
+                bm_ = built[:-1] | built[1:]
+                gr_r["built part (ramp / trough walls)"] += float(seg[miss & bm_].sum())
+                gr_r["another road begins there / run under 12 m"] += float(seg[miss & ~bm_].sum())
+            # one spot per missing run of >= 30 m
+            k = 0
+            while k < len(miss):
+                if not miss[k]:
+                    k += 1
+                    continue
+                k1 = k
+                while k1 + 1 < len(miss) and miss[k1 + 1]:
+                    k1 += 1
+                L = float(seg[k:k1 + 1].sum())
+                if L >= 30.0:
+                    m = (P[k] + P[k1 + 1]) / 2
+                    spots_missing.append(("official guardrail m", why or "another road begins there / built part / run under 12 m", float(m[0]), float(m[1]), i, L))
+                k = k1 + 1
+    row("official guardrails (WKD) m", want_m, got_m, gr_r, "m")
+    # -- structures: piers under deep spans
+    pr = rep.piers or {}
+    if pr:
+        n_roads = len(pr)
+        allb = [j for j, v in pr.items() if v[1] == v[0]]
+        ncand = sum(v[0] for v in pr.values())
+        nblk = sum(v[1] for v in pr.values())
+        row("deep spans (roads) -> at least one pier", n_roads, n_roads - len(allb),
+            {"every pier would stand in a road below": len(allb)})
+        row("pier positions -> piers", ncand, ncand - nblk,
+            {"stands in another road at that height (left out)": nblk})
+        nbox = sum(v[0] - v[2] for v in pr.values())
+        if nbox:
+            rows[-1]["skipped"]["(info) placed as the old box: no kit pier fits"] = nbox
+        for j in allb:
+            p = pr[j][3]
+            if p is not None:
+                spots_missing.append(("piers", "every pier would stand in a road below", p[0], p[1], j, 1.0))
+    nb = [i for i, r in enumerate(roads) if r["H"] > 0 and len(r["c"]) >= 2 and r["s"][-1] >= 2 * bm.PILLAR_SPACING
+          and r["tags"].get("highway") not in SLOW]
+    if pr or nb:
+        without = [i for i in nb if i not in pr]
+        row("bridges >= 70 m -> piers", len(nb), len(nb) - len(without),
+            {"no deep span (deck under 2 m above the ground: walls)": len(without)})
+        for i in without:
+            e, n, h, hd = _at(roads[i], roads[i]["s"][-1] / 2)
+            spots_missing.append(("bridge piers", "bridge without piers (no deep span)", e, n, i, 1.0))
+    # -- hectometre posts (NWB hectopunten)
+    hecto = getattr(B.R, "hectopunten", None) or []
+    if hecto:
+        placed = defaultdict(list)
+        for lst in B.props_by_tile.values():
+            for e, n, y, yaw, kind, v in lst:
+                if kind == 1:
+                    placed[round(float(v), 1)].append((e, n))
+        hr = Counter()
+        ok = 0
+        for e, n, v, side, ri in hecto:
+            cand = placed.get(round(float(v), 1), ())
+            if any((e - a) ** 2 + (n - b) ** 2 < 30.0 ** 2 for a, b in cand):
+                ok += 1
+                continue
+            if ri < 0:
+                why = "not matched to an OSM road"
+            elif roads[ri]["H"] != 0:
+                why = "road there is a bridge / tunnel piece"
+            elif len(roads[ri]["c"]) < 2:
+                why = "road too short"
+            else:
+                why = "on a ramp / structure part, inside another road or at a building"
+            hr[why] += 1
+            if ri >= 0:
+                spots_missing.append(("hm post", why, e, n, ri, 1.0))
+        row("NWB hectopunten -> hm posts", len(hecto), ok, hr)
+    # -- port cranes
+    feats = getattr(B.R, "features", [])
+    nc = sum(1 for f in feats if f["kind"] == "crane")
+    if nc:
+        cr = hooked("port cranes")
+        row("OSM cranes -> port cranes", nc, nc - sum(cr.values()), cr)
+    # -- "missing" problems: skips beside main roads (motorway .. secondary)
+    main_idx = [i for i, r in enumerate(roads) if r["cls"] in MAIN_CLS and len(r["c"]) >= 2]
+    n_miss = 0
+    if main_idx and spots_missing:
+        mtree = shapely.STRtree([B.road_polys[i] for i in main_idx])
+        P = shapely.points(np.array([(s[2], s[3]) for s in spots_missing]))
+        near = mtree.query_nearest(P, max_distance=15.0, return_distance=False, all_matches=False)
+        hit = dict(zip(near[0].tolist(), near[1].tolist()))
+        seen = set()
+        for k, s in enumerate(spots_missing):
+            if k not in hit:
+                continue
+            src, why, e, n, j, amt = s
+            key = (src, why, int(e // 100), int(n // 100))
+            if key in seen:
+                continue
+            seen.add(key)
+            m = main_idx[hit[k]]
+            rr = j if j >= 0 else m
+            sl = B.road_lines[rr].project(Point(e, n))
+            _, _, h, hd = _at(roads[rr], sl)
+            amount = f" ({amt:.0f} m)" if src.endswith(" m") else ""
+            add("missing", "warn", e, n, h, hd, f"{_name(roads[m])}: {src[:-2] if src.endswith(' m') else src} not placed{amount}: {why}",
+                tuple(sorted({rr, m})))
+            n_miss += 1
+    return rows
+
+
+def print_placement(rows):
+    print("  placement report (found / placed, skipped with reasons):", flush=True)
+    for r in rows:
+        u = " m" if r["unit"] == "m" else ""
+        f, p = r["found"], r["placed"]
+        pct = f" {100 * p / f:5.1f} %" if f else ""
+        print(f"    {r['source']:46s} {f:12,.0f}{u} found {p:12,.0f}{u} placed{pct}", flush=True)
+        for why, v in sorted(r["skipped"].items(), key=lambda kv: -kv[1]):
+            print(f"        - {why}: {v:,.0f}{u}", flush=True)

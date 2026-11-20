@@ -24,6 +24,7 @@ import numpy as np
 import shapely
 from shapely import LineString, Point, Polygon
 
+import report
 import rules
 
 SLOW = ("cycleway", "footway", "path", "steps", "pedestrian", "bridleway", "track")
@@ -318,6 +319,7 @@ def marks(junctions, roads, road_polys, mark_z, spots=None):
                     break
                 d += 1.0
             if d >= 40.0:
+                report.skip("give-way / stop line", "leg never leaves the junction surfaces within 40 m", J["p"], road=g["road"])
                 continue
             d += back if J["type"] != "signals" else sback
             p, t, sp = _leg_point(r, g, d)
@@ -337,7 +339,7 @@ def marks(junctions, roads, road_polys, mark_z, spots=None):
             if spots is not None:
                 spots.append({"kind": J["type"], "p": np.array(p, float), "t": np.array(t, float),
                               "lo": lo - 0.3, "hi": hi + 0.3, "z": z - mark_z, "road": g["road"],
-                              "node": np.asarray(J["p"], float)[:2]})
+                              "node": np.asarray(J["p"], float)[:2], "q0": len(quads)})
             if J["type"] == "signals":
                 a, b = p + nrm * lo, p + nrm * hi
                 quads.append([[*(a - t * sw / 2), z], [*(b - t * sw / 2), z], [*(b + t * sw / 2), z], [*(a + t * sw / 2), z]])
@@ -612,20 +614,32 @@ def gores(found, roads, mark_z, shoulders=None):
                 zs.append(float(np.interp(sm_k, m["s"], m["h"])) + mark_z)
             d += step
         if len(pts_l) < 4:
+            report.skip("gore", "gore strip under 8 m (slip road apart, on the left or at another height)", (np.interp(sl_node, lk["s"], lk["c"][:, 0]), np.interp(sl_node, lk["s"], lk["c"][:, 1])), road=mi)
             continue
         poly = Polygon(np.vstack([pts_m, pts_l[::-1]]))
         if not poly.is_valid or poly.area < 2.0:
+            report.skip("gore", "gore outline invalid / under 2 m2", pts_m[0], road=mi)
             continue
-        z = float(np.mean(zs))
-        if _hatch(poly, pts_m[-1] - pts_m[0], z, quads):
+        if _hatch(poly, pts_m[-1] - pts_m[0], _z_along(pts_m, zs), quads):
             n += 1
     rules.log_counts[("junction", "gores", "hatched")] += n
     return np.asarray(quads, dtype=np.float64).reshape(-1, 4, 3) if quads else np.zeros((0, 4, 3))
 
 
+def _z_along(pts, zs):
+    """Height function for a hatched area: zs at pts (a line along the area), interpolated by the
+    position along it (a gore 100 m long on a 3 % grade must follow the road, not sit at its mean)."""
+    line = LineString(pts)
+    s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(np.asarray(pts), axis=0).T))])
+    zs = np.asarray(zs, float)
+    return lambda p: float(np.interp(line.project(Point(p[0], p[1])), s, zs))
+
+
 def _hatch(poly, axis, z, quads, every=4.0, width=0.3, edge=0.1):
     """Hatched area marking: diagonal stripes (`width` wide every `every` m along `axis`) clipped
-    to poly, plus a solid outline; appended to quads as triangles (last corner doubled)."""
+    to poly, plus a solid outline; appended to quads as triangles (last corner doubled). z = height
+    or a function of (e, n)."""
+    zf = z if callable(z) else (lambda p: z)
     L = float(np.hypot(*axis))
     if L < 2.0:
         return False
@@ -651,7 +665,7 @@ def _hatch(poly, axis, z, quads, every=4.0, width=0.3, edge=0.1):
                 a, b, c = np.asarray(tri.exterior.coords)[:3]
                 if (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) < 0:
                     b, c = c, b                  # counter-clockwise (e, n) like every other marking
-                quads.append([[*a, z], [*b, z], [*c, z], [*c, z]])
+                quads.append([[*a, zf(a)], [*b, zf(b)], [*c, zf(c)], [*c, zf(c)]])
     return True
 
 
@@ -713,7 +727,7 @@ def splitters(junctions, roads, road_polys, mark_z):
             if not isl.is_valid or isl.area < 3.0:
                 continue
             road_polys[i] = shapely.make_valid(road_polys[i].union(wide))
-            _hatch(isl, pts[-1] - pts[0], float(np.mean(zs)) + mark_z, quads, every=2.5, width=0.25, edge=0.12)
+            _hatch(isl, pts[-1] - pts[0], _z_along(pts, np.asarray(zs) + mark_z), quads, every=2.5, width=0.25, edge=0.12)
             g["split"] = (d0, length, W0, W1)
             n += 1
     rules.log_counts[("junction", "splitter_island", "added")] += n
