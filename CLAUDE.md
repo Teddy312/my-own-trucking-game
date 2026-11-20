@@ -381,6 +381,26 @@ When the user reports a bug:
   harbour basins). Preview: tests/port_shot.tscn -- /tmp/port [overview terminal crane yard ship quay refinery
   refinery_high tanker kit flare] (terminal + refinery assembled from the json: sts(), stacking(), ship(), column(),
   chimney(), vessel(), rack(), MultiMesh containers with per-instance colours).
+- Road furniture kit (2026-11-20, not yet used by the generator): tools/models/build_roadkit.py (reuses build_infra's
+  palette + helpers) writes assets/models/roadkit/*.glb + data/road_kit.json (same format as infra_kit.json; "use" =
+  which data places each part: WKD speeds/komgrenzen/height+weight limits/lit, NWB hectopunten, OSM traffic_signals,
+  give_way/stop, noise_barrier, power=tower/line (design=donau|wintrack), fence/hedge/gate/cattle_grid, windmill,
+  church, bus_stop, bicycle_parking, fuel, wind generators, trees). Parts: RVV signs sign_speed (A1) / _speed_end (A2) /
+  _height (C19) / _weight (C21) / _stop (B7) / _give_way (B6) / _priority (B1) / _place (H1 front, H2 back) / _exit,
+  each Pole (unit 1 m, stretch y) + Sign at Y (default 2.6); numbers via sign_digits (7-segment glyph nodes K*/W*/G*
+  0-9, T, C = comma) on attach.number_face. Sign faces look -Z, so the reader's right is -X (faces_xy mirrors
+  reader-drawn 2D shapes; text() in the preview lays glyphs out towards -X). direction_panel (unit Panel = infra
+  gantry Panel + Arrow/Shield/EShield), traffic_light (+ _arm mast with per-lane heads), signal_cycle/_ped (Lamp*
+  nodes modelled dark = off, json "emissive" = lit colour), noise_barrier (5 m bay, Panel/Glass, stretch y),
+  crash_cushion, reflector_post, bollard, hm_post (replaces Props.hm_post), lamp_urban/lamp_motorway (edge frame,
+  Base/Pole/Arm/Head/Light; replace Props.lamp), wind_turbine (Hub/Blade pivot at the origin; replaces
+  Props.turbine), pylon_donau / pylon_wintrack / mv_pole (attach.conductors + earth_wire for catenaries), fence_farm/
+  _mesh/_wood, hedge, farm_gate, cattle_grid, windmill (Sails pivot), church_tower, bus_stop, bike_rack, fuel_station
+  (fictional brand), tree_oak/lime/poplar/conifer/willow/birch (Trunk + faceted Crown; replace Props.tree). json
+  "materials": Glass* nodes transparent, Light/Lamp* emissive. 38-1470 tris (signs/posts/lamps/fences < 150).
+  Preview: tests/roadkit_shot.tscn -- /tmp/roadkit [signs small small2 big trees street street_top polder
+  polder_wide motorway gore] (assembles everything from the json: put_sign(), sig(), signal_arm(), street_lamp(),
+  run()/noise_run()/fence(), pylon() + wires(), turbine(), windmill(), text()).
 - Known limits: open North Sea missing (extractor skips natural=coastline), rail bridges are not raised
   (rails follow the AHN ground). AHN only covers the Rotterdam blocks above.
 

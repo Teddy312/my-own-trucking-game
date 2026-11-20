@@ -1,0 +1,5572 @@
+{
+ "about": "Written by tools/models/build_roadkit.py: Dutch road furniture + countryside kit for the map generator (same format as data/infra_kit.json). parts = glb models (nodes with identity transforms; 'assembly' says where each node goes and how it scales; expressions use the variables named in the part's assembly); 'use' says which map data places the part. Do not hand-edit: change the script and re-run it.",
+ "frames": {
+  "point": "signs, signals, posts, pylons, buildings: +Y up, +Z along the road (traffic drives along +Z), +X across (= the traffic's left). Sign faces look -Z, at the approaching traffic.",
+  "edge": "fences, hedges, noise barrier, street lamps: X = out (away from the traffic), Y = up, Z = X x Y; Godot: Basis(out, Vector3.UP, out.cross(Vector3.UP)). Same model on both road sides.",
+  "pivot": "rotating nodes (Sails, Hub, Blade, Gate) are modelled around their pivot at the node origin; assembly gives the pivot position and the rotation axis",
+  "units": "metres; 'unit' on a node = the modelled length along its stretch axis"
+ },
+ "palette": {
+  "sign_red": [
+   0.78,
+   0.07,
+   0.09
+  ],
+  "sign_white": [
+   0.95,
+   0.95,
+   0.94
+  ],
+  "sign_blue": [
+   0.04,
+   0.25,
+   0.58
+  ],
+  "sign_yellow": [
+   0.98,
+   0.74,
+   0.05
+  ],
+  "sign_black": [
+   0.06,
+   0.06,
+   0.07
+  ],
+  "sign_green": [
+   0.05,
+   0.42,
+   0.25
+  ],
+  "sign_back": [
+   0.6,
+   0.62,
+   0.63
+  ],
+  "galv": [
+   0.706,
+   0.725,
+   0.741
+  ],
+  "galv_dk": [
+   0.424,
+   0.447,
+   0.463
+  ],
+  "concrete": [
+   0.655,
+   0.647,
+   0.624
+  ],
+  "wood": [
+   0.47,
+   0.36,
+   0.25
+  ],
+  "moss_green": [
+   0.1,
+   0.24,
+   0.17
+  ],
+  "brick": [
+   0.6,
+   0.35,
+   0.27
+  ],
+  "thatch": [
+   0.42,
+   0.36,
+   0.24
+  ],
+  "slate": [
+   0.24,
+   0.26,
+   0.29
+  ],
+  "bark": [
+   0.33,
+   0.26,
+   0.2
+  ],
+  "brand_a": [
+   0.0,
+   0.52,
+   0.55
+  ],
+  "brand_b": [
+   0.96,
+   0.46,
+   0.1
+  ]
+ },
+ "materials": {
+  "default": "LowPoly.material() (vertex colours) for every node not listed here",
+  "glass": {
+   "nodes": "any node named Glass*",
+   "albedo": [
+    0.3,
+    0.4,
+    0.46,
+    0.32
+   ],
+   "note": "transparent, no shadow (as the truck's Glass material)"
+  },
+  "emissive": {
+   "nodes": "Light (street lamps, canopy, ad panels), Lamp* (signals)",
+   "note": "vertex colour = the unlit look; the part's attach.emissive / node 'emissive' gives the lit colour for a night system"
+  }
+ },
+ "parts": {
+  "sign_digits": {
+   "file": "res://assets/models/roadkit/sign_digits.glb",
+   "kind": "glyphs",
+   "tris": 561,
+   "nodes": {
+    "K0": {
+     "tris": 20,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       0.28,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "K1": {
+     "tris": 4,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       -0.13,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "K2": {
+     "tris": 18,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       0.28,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "K3": {
+     "tris": 17,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       0.28,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "K4": {
+     "tris": 13,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       0.28,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "K5": {
+     "tris": 18,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       0.28,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "K6": {
+     "tris": 23,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       0.28,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "K7": {
+     "tris": 8,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       0.28,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "K8": {
+     "tris": 28,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       0.28,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "K9": {
+     "tris": 23,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       0.28,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "KT": {
+     "tris": 13,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       0.28,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "KC": {
+     "tris": 2,
+     "bounds": [
+      [
+       -0.07,
+       -0.16,
+       0.0
+      ],
+      [
+       0.07,
+       0.15,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "W0": {
+     "tris": 20,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       0.28,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "W1": {
+     "tris": 4,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       -0.13,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "W2": {
+     "tris": 18,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       0.28,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "W3": {
+     "tris": 17,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       0.28,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "W4": {
+     "tris": 13,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       0.28,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "W5": {
+     "tris": 18,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       0.28,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "W6": {
+     "tris": 23,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       0.28,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "W7": {
+     "tris": 8,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       0.28,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "W8": {
+     "tris": 28,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       0.28,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "W9": {
+     "tris": 23,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       0.28,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "WT": {
+     "tris": 13,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       0.28,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "WC": {
+     "tris": 2,
+     "bounds": [
+      [
+       -0.07,
+       -0.16,
+       0.0
+      ],
+      [
+       0.07,
+       0.15,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "G0": {
+     "tris": 20,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       0.28,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "G1": {
+     "tris": 4,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       -0.13,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "G2": {
+     "tris": 18,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       0.28,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "G3": {
+     "tris": 17,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       0.28,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "G4": {
+     "tris": 13,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       0.28,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "G5": {
+     "tris": 18,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       0.28,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "G6": {
+     "tris": 23,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       0.28,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "G7": {
+     "tris": 8,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       0.28,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "G8": {
+     "tris": 28,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       0.28,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "G9": {
+     "tris": 23,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       0.28,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "GT": {
+     "tris": 13,
+     "bounds": [
+      [
+       -0.28,
+       0.0,
+       0.0
+      ],
+      [
+       0.28,
+       1.0,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    },
+    "GC": {
+     "tris": 2,
+     "bounds": [
+      [
+       -0.07,
+       -0.16,
+       0.0
+      ],
+      [
+       0.07,
+       0.15,
+       0.0
+      ]
+     ],
+     "stretch": "uniform",
+     "unit": 1.0
+    }
+   },
+   "about": "7-segment style glyphs for the numbers on signs (speed, height, weight, hectometre, exit numbers): K0-K9 / KT / KC black, W* white, G* grey (A2 end-of-limit). Place one node per character.",
+   "frame": "glyph plane x/y, face at z 0 looking -Z (like the sign faces); origin at the glyph's bottom centre",
+   "dims": {
+    "height": 1.0,
+    "width": 0.56,
+    "advance": 0.72,
+    "comma_advance": 0.3
+   },
+   "assembly": {
+    "text": "for each character c of the string (advance a = 0.72 h, comma 0.3 h, total = sum): node <colour><c> at number_face.centre + (-(u_i + a_i/2), -h/2, -0.001) with scale h, where u_i runs from -total/2 in reading order: the faces look -Z, so the reader's right is -X; h = number_face.glyph_height",
+    "colours": {
+     "K": "black (RVV signs)",
+     "W": "white (blue / green plates)",
+     "G": "grey (A2)"
+    }
+   },
+   "use": {
+    "for": "every sign's attach.number_face (see each sign part)"
+   }
+  },
+  "sign_speed": {
+   "file": "res://assets/models/roadkit/sign_speed.glb",
+   "kind": "sign",
+   "tris": 126,
+   "nodes": {
+    "Pole": {
+     "tris": 24,
+     "bounds": [
+      [
+       -0.035,
+       0.0,
+       -0.035
+      ],
+      [
+       0.035,
+       1.0,
+       0.035
+      ]
+     ],
+     "stretch": "y",
+     "unit": 1.0,
+     "place": "position (0, 0, 0), scale y = Y + s h/2 - 0.05"
+    },
+    "Sign": {
+     "tris": 102,
+     "bounds": [
+      [
+       -0.29,
+       -0.29,
+       -0.052
+      ],
+      [
+       0.29,
+       0.29,
+       0.05
+      ]
+     ],
+     "stretch": "uniform (sign size)",
+     "place": "position (0, Y, 0), scale s"
+    }
+   },
+   "about": "A1 maximum speed (maximumsnelheid): white disc with a red rim. The number goes on attach.number_face with the sign_digits K glyphs (e.g. 50, 80, 100).",
+   "frame": "point frame: origin on the ground at the pole; traffic approaches along +Z and sees the face (looking -Z); stand it ~0.6-1.5 m beside the paved edge on the traffic's right (x < 0 of the road)",
+   "dims": {
+    "sign_width": 0.6,
+    "sign_height": 0.6,
+    "default_centre_y": 2.6,
+    "pole_diameter": 0.076,
+    "sizes": "RVV 'middel' size; scale the Sign node by 1.5 on motorways / fast N-roads (groot) and 0.67 in 30 km/h zones (klein)"
+   },
+   "assembly": {
+    "Y": "sign centre height (default_centre_y; under a second sign: Y - (h + 0.1))",
+    "s": "size factor (1 = middel)",
+    "Pole": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      1,
+      "Y + s * 0.300 - 0.05",
+      1
+     ]
+    },
+    "Sign": {
+     "position": [
+      0,
+      "Y",
+      0
+     ],
+     "scale": [
+      "s",
+      "s",
+      "s"
+     ]
+    }
+   },
+   "attach": {
+    "number_face": {
+     "centre": [
+      0.0,
+      0.0,
+      -0.054
+     ],
+     "size": [
+      0.42,
+      0.26
+     ],
+     "facing": "-Z",
+     "glyph_height": 0.24,
+     "glyphs": "K"
+    },
+    "default_text": "50"
+   },
+   "use": {
+    "data": "official WKD 'Maximum snelheden' (r maxspeed, osm:maxspeed) at every change of the limit along a road, facing the traffic entering the new limit, both sides of one-way roads with >= 2 lanes; repeat after junctions (at the start of each road piece) on roads whose limit differs from the default for its kind (no sign needed for 50 inside / 80 outside built-up areas, so skip those); OSM maxspeed where no WKD; maxspeed:conditional -> add a sub-plate later",
+    "scale": "1.5 on motorways (900 mm), 0.67 in 30 zones"
+   }
+  },
+  "sign_speed_end": {
+   "file": "res://assets/models/roadkit/sign_speed_end.glb",
+   "kind": "sign",
+   "tris": 144,
+   "nodes": {
+    "Pole": {
+     "tris": 24,
+     "bounds": [
+      [
+       -0.035,
+       0.0,
+       -0.035
+      ],
+      [
+       0.035,
+       1.0,
+       0.035
+      ]
+     ],
+     "stretch": "y",
+     "unit": 1.0,
+     "place": "position (0, 0, 0), scale y = Y + s h/2 - 0.05"
+    },
+    "Sign": {
+     "tris": 120,
+     "bounds": [
+      [
+       -0.29,
+       -0.29,
+       -0.052
+      ],
+      [
+       0.29,
+       0.29,
+       0.05
+      ]
+     ],
+     "stretch": "uniform (sign size)",
+     "place": "position (0, Y, 0), scale s"
+    }
+   },
+   "about": "A2 end of maximum speed (einde maximumsnelheid): white disc, thin black rim, grey number (sign_digits G glyphs, drawn over the stripes) crossed by black diagonal stripes.",
+   "frame": "point frame: origin on the ground at the pole; traffic approaches along +Z and sees the face (looking -Z); stand it ~0.6-1.5 m beside the paved edge on the traffic's right (x < 0 of the road)",
+   "dims": {
+    "sign_width": 0.6,
+    "sign_height": 0.6,
+    "default_centre_y": 2.6,
+    "pole_diameter": 0.076,
+    "sizes": "RVV 'middel' size; scale the Sign node by 1.5 on motorways / fast N-roads (groot) and 0.67 in 30 km/h zones (klein)"
+   },
+   "assembly": {
+    "Y": "sign centre height (default_centre_y; under a second sign: Y - (h + 0.1))",
+    "s": "size factor (1 = middel)",
+    "Pole": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      1,
+      "Y + s * 0.300 - 0.05",
+      1
+     ]
+    },
+    "Sign": {
+     "position": [
+      0,
+      "Y",
+      0
+     ],
+     "scale": [
+      "s",
+      "s",
+      "s"
+     ]
+    }
+   },
+   "attach": {
+    "number_face": {
+     "centre": [
+      0.0,
+      0.0,
+      -0.054
+     ],
+     "size": [
+      0.42,
+      0.26
+     ],
+     "facing": "-Z",
+     "glyph_height": 0.24,
+     "glyphs": "G"
+    },
+    "default_text": "30"
+   },
+   "use": {
+    "data": "end of a zone limit: WKD speed change from a zone (30 km/h zone, maxspeed:type / zone:maxspeed) back to the default; rare in NL (zone boards are used more)"
+   }
+  },
+  "sign_height": {
+   "file": "res://assets/models/roadkit/sign_height.glb",
+   "kind": "sign",
+   "tris": 138,
+   "nodes": {
+    "Pole": {
+     "tris": 24,
+     "bounds": [
+      [
+       -0.035,
+       0.0,
+       -0.035
+      ],
+      [
+       0.035,
+       1.0,
+       0.035
+      ]
+     ],
+     "stretch": "y",
+     "unit": 1.0,
+     "place": "position (0, 0, 0), scale y = Y + s h/2 - 0.05"
+    },
+    "Sign": {
+     "tris": 114,
+     "bounds": [
+      [
+       -0.29,
+       -0.29,
+       -0.052
+      ],
+      [
+       0.29,
+       0.29,
+       0.05
+      ]
+     ],
+     "stretch": "uniform (sign size)",
+     "place": "position (0, Y, 0), scale s"
+    }
+   },
+   "about": "C19 maximum height (maximum hoogte): red rim, black triangles above and below the height (e.g. 3,8 m: glyphs K3 KC K8) on attach.number_face.",
+   "frame": "point frame: origin on the ground at the pole; traffic approaches along +Z and sees the face (looking -Z); stand it ~0.6-1.5 m beside the paved edge on the traffic's right (x < 0 of the road)",
+   "dims": {
+    "sign_width": 0.6,
+    "sign_height": 0.6,
+    "default_centre_y": 2.6,
+    "pole_diameter": 0.076,
+    "sizes": "RVV 'middel' size; scale the Sign node by 1.5 on motorways / fast N-roads (groot) and 0.67 in 30 km/h zones (klein)"
+   },
+   "assembly": {
+    "Y": "sign centre height (default_centre_y; under a second sign: Y - (h + 0.1))",
+    "s": "size factor (1 = middel)",
+    "Pole": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      1,
+      "Y + s * 0.300 - 0.05",
+      1
+     ]
+    },
+    "Sign": {
+     "position": [
+      0,
+      "Y",
+      0
+     ],
+     "scale": [
+      "s",
+      "s",
+      "s"
+     ]
+    }
+   },
+   "attach": {
+    "number_face": {
+     "centre": [
+      0.0,
+      0.0,
+      -0.054
+     ],
+     "size": [
+      0.36,
+      0.2
+     ],
+     "facing": "-Z",
+     "glyph_height": 0.17,
+     "glyphs": "K"
+    },
+    "default_text": "3,8"
+   },
+   "use": {
+    "data": "official WKD 'Hoogtebeperkingen' / OSM maxheight on the road below a structure: one at the structure face (on its edge beam or a pole) and one at the last junction before it (vooraankondiging); generator clearance list gives the spot"
+   }
+  },
+  "sign_weight": {
+   "file": "res://assets/models/roadkit/sign_weight.glb",
+   "kind": "sign",
+   "tris": 126,
+   "nodes": {
+    "Pole": {
+     "tris": 24,
+     "bounds": [
+      [
+       -0.035,
+       0.0,
+       -0.035
+      ],
+      [
+       0.035,
+       1.0,
+       0.035
+      ]
+     ],
+     "stretch": "y",
+     "unit": 1.0,
+     "place": "position (0, 0, 0), scale y = Y + s h/2 - 0.05"
+    },
+    "Sign": {
+     "tris": 102,
+     "bounds": [
+      [
+       -0.29,
+       -0.29,
+       -0.052
+      ],
+      [
+       0.29,
+       0.29,
+       0.05
+      ]
+     ],
+     "stretch": "uniform (sign size)",
+     "place": "position (0, Y, 0), scale s"
+    }
+   },
+   "about": "C21 maximum total weight (maximum massa): white disc, red rim, the weight + t (e.g. K1 K5 KT = 15 t) on attach.number_face.",
+   "frame": "point frame: origin on the ground at the pole; traffic approaches along +Z and sees the face (looking -Z); stand it ~0.6-1.5 m beside the paved edge on the traffic's right (x < 0 of the road)",
+   "dims": {
+    "sign_width": 0.6,
+    "sign_height": 0.6,
+    "default_centre_y": 2.6,
+    "pole_diameter": 0.076,
+    "sizes": "RVV 'middel' size; scale the Sign node by 1.5 on motorways / fast N-roads (groot) and 0.67 in 30 km/h zones (klein)"
+   },
+   "assembly": {
+    "Y": "sign centre height (default_centre_y; under a second sign: Y - (h + 0.1))",
+    "s": "size factor (1 = middel)",
+    "Pole": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      1,
+      "Y + s * 0.300 - 0.05",
+      1
+     ]
+    },
+    "Sign": {
+     "position": [
+      0,
+      "Y",
+      0
+     ],
+     "scale": [
+      "s",
+      "s",
+      "s"
+     ]
+    }
+   },
+   "attach": {
+    "number_face": {
+     "centre": [
+      0.0,
+      0.0,
+      -0.054
+     ],
+     "size": [
+      0.42,
+      0.24
+     ],
+     "facing": "-Z",
+     "glyph_height": 0.2,
+     "glyphs": "K"
+    },
+    "default_text": "15T"
+   },
+   "use": {
+    "data": "official WKD 'Lastbeperkingen' / OSM maxweight: both ends of the restricted piece (bridges, rural roads); trucks route around these"
+   }
+  },
+  "sign_stop": {
+   "file": "res://assets/models/roadkit/sign_stop.glb",
+   "kind": "sign",
+   "tris": 147,
+   "nodes": {
+    "Pole": {
+     "tris": 24,
+     "bounds": [
+      [
+       -0.035,
+       0.0,
+       -0.035
+      ],
+      [
+       0.035,
+       1.0,
+       0.035
+      ]
+     ],
+     "stretch": "y",
+     "unit": 1.0,
+     "place": "position (0, 0, 0), scale y = Y + s h/2 - 0.05"
+    },
+    "Sign": {
+     "tris": 123,
+     "bounds": [
+      [
+       -0.35,
+       -0.35,
+       -0.054
+      ],
+      [
+       0.35,
+       0.35,
+       0.05
+      ]
+     ],
+     "stretch": "uniform (sign size)",
+     "place": "position (0, Y, 0), scale s"
+    }
+   },
+   "about": "B7 stop (stop): red octagon with a white border and STOP in block letters.",
+   "frame": "point frame: origin on the ground at the pole; traffic approaches along +Z and sees the face (looking -Z); stand it ~0.6-1.5 m beside the paved edge on the traffic's right (x < 0 of the road)",
+   "dims": {
+    "sign_width": 0.7,
+    "sign_height": 0.7,
+    "default_centre_y": 2.6,
+    "pole_diameter": 0.076,
+    "sizes": "RVV 'middel' size; scale the Sign node by 1.5 on motorways / fast N-roads (groot) and 0.67 in 30 km/h zones (klein)"
+   },
+   "assembly": {
+    "Y": "sign centre height (default_centre_y; under a second sign: Y - (h + 0.1))",
+    "s": "size factor (1 = middel)",
+    "Pole": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      1,
+      "Y + s * 0.350 - 0.05",
+      1
+     ]
+    },
+    "Sign": {
+     "position": [
+      0,
+      "Y",
+      0
+     ],
+     "scale": [
+      "s",
+      "s",
+      "s"
+     ]
+    }
+   },
+   "attach": {},
+   "use": {
+    "data": "OSM highway=stop nodes (direction tag) on the minor approach, at the stop line from junctions.marks; rare in NL - most minor legs get B6"
+   }
+  },
+  "sign_give_way": {
+   "file": "res://assets/models/roadkit/sign_give_way.glb",
+   "kind": "sign",
+   "tris": 69,
+   "nodes": {
+    "Pole": {
+     "tris": 24,
+     "bounds": [
+      [
+       -0.035,
+       0.0,
+       -0.035
+      ],
+      [
+       0.035,
+       1.0,
+       0.035
+      ]
+     ],
+     "stretch": "y",
+     "unit": 1.0,
+     "place": "position (0, 0, 0), scale y = Y + s h/2 - 0.05"
+    },
+    "Sign": {
+     "tris": 45,
+     "bounds": [
+      [
+       -0.45,
+       -0.26,
+       -0.052
+      ],
+      [
+       0.45,
+       0.52,
+       0.05
+      ]
+     ],
+     "stretch": "uniform (sign size)",
+     "place": "position (0, Y, 0), scale s"
+    }
+   },
+   "about": "B6 give way (voorrang verlenen): inverted triangle with a red border; the Dutch sign also stands at every roundabout entry (with 'shark teeth' painted on the road).",
+   "frame": "point frame: origin on the ground at the pole; traffic approaches along +Z and sees the face (looking -Z); stand it ~0.6-1.5 m beside the paved edge on the traffic's right (x < 0 of the road)",
+   "dims": {
+    "sign_width": 0.9,
+    "sign_height": 0.779,
+    "default_centre_y": 2.6,
+    "pole_diameter": 0.076,
+    "sizes": "RVV 'middel' size; scale the Sign node by 1.5 on motorways / fast N-roads (groot) and 0.67 in 30 km/h zones (klein)"
+   },
+   "assembly": {
+    "Y": "sign centre height (default_centre_y; under a second sign: Y - (h + 0.1))",
+    "s": "size factor (1 = middel)",
+    "Pole": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      1,
+      "Y + s * 0.390 - 0.05",
+      1
+     ]
+    },
+    "Sign": {
+     "position": [
+      0,
+      "Y",
+      0
+     ],
+     "scale": [
+      "s",
+      "s",
+      "s"
+     ]
+    }
+   },
+   "attach": {
+    "hang_point": "the triangle's centroid is the sign origin"
+   },
+   "use": {
+    "data": "junctions.find(): minor legs of priority junctions and roundabout entries (the same legs that get give-way teeth in junctions.marks); OSM highway=give_way nodes; cycle paths crossing a main road"
+   }
+  },
+  "sign_priority": {
+   "file": "res://assets/models/roadkit/sign_priority.glb",
+   "kind": "sign",
+   "tris": 78,
+   "nodes": {
+    "Pole": {
+     "tris": 24,
+     "bounds": [
+      [
+       -0.035,
+       0.0,
+       -0.035
+      ],
+      [
+       0.035,
+       1.0,
+       0.035
+      ]
+     ],
+     "stretch": "y",
+     "unit": 1.0,
+     "place": "position (0, 0, 0), scale y = Y + s h/2 - 0.05"
+    },
+    "Sign": {
+     "tris": 54,
+     "bounds": [
+      [
+       -0.354,
+       -0.354,
+       -0.052
+      ],
+      [
+       0.354,
+       0.354,
+       0.05
+      ]
+     ],
+     "stretch": "uniform (sign size)",
+     "place": "position (0, Y, 0), scale s"
+    }
+   },
+   "about": "B1 priority road (voorrangsweg): orange-yellow square on its point with a white border and thin black edge.",
+   "frame": "point frame: origin on the ground at the pole; traffic approaches along +Z and sees the face (looking -Z); stand it ~0.6-1.5 m beside the paved edge on the traffic's right (x < 0 of the road)",
+   "dims": {
+    "sign_width": 0.707,
+    "sign_height": 0.707,
+    "default_centre_y": 2.6,
+    "pole_diameter": 0.076,
+    "sizes": "RVV 'middel' size; scale the Sign node by 1.5 on motorways / fast N-roads (groot) and 0.67 in 30 km/h zones (klein)"
+   },
+   "assembly": {
+    "Y": "sign centre height (default_centre_y; under a second sign: Y - (h + 0.1))",
+    "s": "size factor (1 = middel)",
+    "Pole": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      1,
+      "Y + s * 0.354 - 0.05",
+      1
+     ]
+    },
+    "Sign": {
+     "position": [
+      0,
+      "Y",
+      0
+     ],
+     "scale": [
+      "s",
+      "s",
+      "s"
+     ]
+    }
+   },
+   "attach": {},
+   "use": {
+    "data": "major legs of priority junctions outside built-up areas (junctions.find type 'priority', major = highest RANK), just after the junction; OSM priority_road=designated"
+   }
+  },
+  "sign_place": {
+   "file": "res://assets/models/roadkit/sign_place.glb",
+   "kind": "sign",
+   "tris": 148,
+   "nodes": {
+    "Poles": {
+     "tris": 48,
+     "bounds": [
+      [
+       -0.535,
+       0.0,
+       -0.027
+      ],
+      [
+       0.535,
+       1.0,
+       0.043
+      ]
+     ],
+     "stretch": "y",
+     "unit": 1.0,
+     "place": "scale y = Y + 0.325 - 0.05"
+    },
+    "Sign": {
+     "tris": 100,
+     "bounds": [
+      [
+       -0.7,
+       -0.325,
+       -0.06
+      ],
+      [
+       0.7,
+       0.325,
+       0.02
+      ]
+     ],
+     "stretch": null,
+     "place": "position (0, Y, 0)"
+    }
+   },
+   "about": "H1 / H2 place-name sign at a built-up area boundary (komgrens): blue plate with a white border; the front (looking -Z) is H1 'begin built-up area', the back is H2 'end' with a red diagonal bar. Two posts. The place name goes on attach.name_face (white, front and back).",
+   "frame": "point frame: origin on the ground between the two posts; traffic entering the built-up area drives along +Z and sees H1; traffic leaving sees the back (H2)",
+   "dims": {
+    "sign_width": 1.4,
+    "sign_height": 0.65,
+    "default_centre_y": 2.0,
+    "post_x": [
+     -0.5,
+     0.5
+    ]
+   },
+   "assembly": {
+    "Y": "sign centre height, default 2.0",
+    "Poles": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      1,
+      "Y + 0.275",
+      1
+     ]
+    },
+    "Sign": {
+     "position": [
+      0,
+      "Y",
+      0
+     ]
+    }
+   },
+   "attach": {
+    "name_face": {
+     "centre": [
+      0.0,
+      0.03,
+      -0.053
+     ],
+     "size": [
+      1.2599999999999998,
+      0.3
+     ],
+     "facing": "-Z",
+     "colour": "white"
+    },
+    "name_face_back": {
+     "centre": [
+      0.0,
+      0.03,
+      -0.027
+     ],
+     "size": [
+      1.2599999999999998,
+      0.3
+     ],
+     "facing": "+Z",
+     "colour": "white"
+    }
+   },
+   "use": {
+    "data": "official WKD 'Komgrenzen' (nl:kom changes along a road, r['official']): one sign per boundary crossing of each road, on the right for traffic entering; the name from the WKD record / OSM place polygon (municipality / woonplaats)"
+   }
+  },
+  "direction_panel": {
+   "file": "res://assets/models/roadkit/direction_panel.glb",
+   "kind": "sign",
+   "tris": 105,
+   "nodes": {
+    "Panel": {
+     "tris": 72,
+     "bounds": [
+      [
+       -0.5,
+       0.0,
+       -0.035
+      ],
+      [
+       0.5,
+       1.0,
+       0.05
+      ]
+     ],
+     "stretch": "x, y",
+     "unit": 1.0,
+     "place": "as infra gantry assembly.Panel: position (x, truss_bottom + 0.2, -sign_front_z) scale (w, h, 1)"
+    },
+    "Arrow": {
+     "tris": 5,
+     "bounds": [
+      [
+       -0.12,
+       -0.25,
+       -0.04
+      ],
+      [
+       0.12,
+       0.25,
+       -0.04
+      ]
+     ],
+     "stretch": "uniform",
+     "place": "one per lane under the destinations: position (lane_x, panel_y + 0.35 s, panel_z) scale s (s = 1..1.4)"
+    },
+    "Shield": {
+     "tris": 14,
+     "bounds": [
+      [
+       -0.22,
+       -0.13,
+       -0.045
+      ],
+      [
+       0.22,
+       0.13,
+       -0.035
+      ]
+     ],
+     "stretch": "uniform",
+     "place": "top left (as read; the reader's left is +X) of a destination block: position (panel_x + w/2 - 0.45, panel_y + h - 0.4, panel_z)"
+    },
+    "EShield": {
+     "tris": 14,
+     "bounds": [
+      [
+       -0.22,
+       -0.13,
+       -0.045
+      ],
+      [
+       0.22,
+       0.13,
+       -0.035
+      ]
+     ],
+     "stretch": "uniform",
+     "place": "right of the A shield as read: x - 0.5"
+    }
+   },
+   "about": "Dutch motorway direction sign (blauw bord) for the infra gantry / cantilever: Panel = the same unit board as infra gantry Panel (1 x 1 m blue with a white border, scaled to w x h), plus white lane arrows (pointing down at the lanes) and route shields: red A-road (Shield) and green E-route (EShield) with white edges; their numbers use sign_digits W glyphs, destinations a Label3D.",
+   "frame": "as infra gantry Panel: origin at the bottom centre of the board, face looking -Z (traffic along +Z)",
+   "dims": {
+    "unit": 1.0,
+    "arrow_height": 0.5,
+    "shield": [
+     0.44,
+     0.26
+    ]
+   },
+   "assembly": {
+    "Panel": {
+     "position": [
+      "x",
+      "truss_bottom + 0.2",
+      "sign_front_z"
+     ],
+     "scale": [
+      "w",
+      "h",
+      1
+     ]
+    },
+    "Arrow": {
+     "position": [
+      "lane_x",
+      "panel_y + 0.35",
+      "sign_front_z"
+     ],
+     "per": "lane"
+    },
+    "Shield": {
+     "position": [
+      "x + w/2 - 0.45",
+      "panel_y + h - 0.4",
+      "sign_front_z"
+     ]
+    },
+    "EShield": {
+     "position": [
+      "x + w/2 - 0.95",
+      "panel_y + h - 0.4",
+      "sign_front_z"
+     ]
+    }
+   },
+   "attach": {
+    "destination_face": "the board's blue area: x -w/2+0.1 .. w/2-0.1, y 0.1 .. h-0.1 (scaled), white text; reading direction is -X (face looks -Z)",
+    "shield_number_face": {
+     "centre": [
+      0.0,
+      0.0,
+      -0.047
+     ],
+     "size": [
+      0.36,
+      0.18
+     ],
+     "glyph_height": 0.15,
+     "glyphs": "W"
+    }
+   },
+   "use": {
+    "data": "infra gantry / gantry_cantilever before motorway exits (junctions.ramps; 600 m, 300 m and at the gore), text from OSM destination / destination:ref (NWB has no destinations); route shields from ref (A15) and int_ref (E31)"
+   }
+  },
+  "sign_exit": {
+   "file": "res://assets/models/roadkit/sign_exit.glb",
+   "kind": "sign",
+   "tris": 148,
+   "nodes": {
+    "Poles": {
+     "tris": 48,
+     "bounds": [
+      [
+       -0.335,
+       0.0,
+       -0.035
+      ],
+      [
+       0.335,
+       1.0,
+       0.035
+      ]
+     ],
+     "stretch": "y",
+     "unit": 1.0,
+     "place": "scale y = Y + 0.20"
+    },
+    "Sign": {
+     "tris": 100,
+     "bounds": [
+      [
+       -0.45,
+       -0.25,
+       -0.052
+      ],
+      [
+       0.45,
+       0.25,
+       0.05
+      ]
+     ],
+     "stretch": "uniform",
+     "place": "position (0, Y, 0)"
+    }
+   },
+   "about": "Exit number sign at the gore (uitrit / afritnummer): blue plate with a white border, a white number field (sign_digits K glyphs) and an arrow up-right towards the slip road.",
+   "frame": "point frame: origin on the ground between the posts in the gore (verdrijvingsvlak nose); faces the traffic on the main carriageway (looking -Z)",
+   "dims": {
+    "sign_width": 0.9,
+    "sign_height": 0.5,
+    "default_centre_y": 1.6
+   },
+   "assembly": {
+    "Y": "1.6",
+    "Poles": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      1,
+      "Y + 0.20",
+      1
+     ]
+    },
+    "Sign": {
+     "position": [
+      0,
+      "Y",
+      0
+     ]
+    }
+   },
+   "attach": {
+    "number_face": {
+     "centre": [
+      0.0,
+      0.0,
+      -0.054
+     ],
+     "size": [
+      0.5,
+      0.3
+     ],
+     "facing": "-Z",
+     "glyph_height": 0.24,
+     "glyphs": "K"
+    }
+   },
+   "use": {
+    "data": "OSM highway=motorway_junction nodes (ref = exit number) at the gore of each exit (junctions.gores start point), behind the crash cushion if there is one"
+   }
+  },
+  "traffic_light": {
+   "file": "res://assets/models/roadkit/traffic_light.glb",
+   "kind": "signal",
+   "tris": 196,
+   "nodes": {
+    "Base": {
+     "tris": 24,
+     "bounds": [
+      [
+       -0.083,
+       0.0,
+       -0.083
+      ],
+      [
+       0.083,
+       0.35,
+       0.083
+      ]
+     ],
+     "stretch": null,
+     "place": "position (0, 0, 0)"
+    },
+    "Pole": {
+     "tris": 24,
+     "bounds": [
+      [
+       -0.051,
+       0.0,
+       -0.051
+      ],
+      [
+       0.051,
+       1.0,
+       0.051
+      ]
+     ],
+     "stretch": "y",
+     "unit": 1.0,
+     "place": "scale y = Y + 0.90"
+    },
+    "Housing": {
+     "tris": 124,
+     "bounds": [
+      [
+       -0.27,
+       -0.1,
+       -0.47
+      ],
+      [
+       0.27,
+       1.05,
+       0.068
+      ]
+     ],
+     "stretch": null,
+     "place": "position (0, Y, 0)"
+    },
+    "LampRed": {
+     "tris": 8,
+     "bounds": [
+      [
+       -0.1,
+       0.68,
+       -0.312
+      ],
+      [
+       0.1,
+       0.87,
+       -0.312
+      ]
+     ],
+     "stretch": null,
+     "place": "same transform as Housing; light it with the json emissive colour",
+     "emissive": [
+      1.0,
+      0.12,
+      0.06
+     ]
+    },
+    "LampAmber": {
+     "tris": 8,
+     "bounds": [
+      [
+       -0.1,
+       0.38,
+       -0.312
+      ],
+      [
+       0.1,
+       0.57,
+       -0.312
+      ]
+     ],
+     "stretch": null,
+     "place": "same transform as Housing; light it with the json emissive colour",
+     "emissive": [
+      1.0,
+      0.62,
+      0.08
+     ]
+    },
+    "LampGreen": {
+     "tris": 8,
+     "bounds": [
+      [
+       -0.1,
+       0.08,
+       -0.312
+      ],
+      [
+       0.1,
+       0.27,
+       -0.312
+      ]
+     ],
+     "stretch": null,
+     "place": "same transform as Housing; light it with the json emissive colour",
+     "emissive": [
+      0.1,
+      0.88,
+      0.48
+     ]
+    }
+   },
+   "about": "Dutch traffic light (verkeerslicht) on a 114 mm pole: black housing with three 200 mm lamps under visors and a black backplate with a white edge. The lenses are separate nodes (modelled dark = off); light the active one with its 'emissive' colour (red / amber / bluish green).",
+   "frame": "point frame: origin on the ground at the pole, lamps face -Z (traffic along +Z); stand it 0.5-1 m beyond the stop line on the traffic's right, a second one (repeater) on the far side / median",
+   "dims": {
+    "housing_height": 0.95,
+    "default_housing_y": 2.3,
+    "lamp_diameter": 0.2
+   },
+   "assembly": {
+    "Y": "housing bottom, default 2.3",
+    "Base": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Pole": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      1,
+      "Y + 0.90",
+      1
+     ]
+    },
+    "Housing": {
+     "position": [
+      0,
+      "Y",
+      0
+     ]
+    },
+    "LampRed": {
+     "position": [
+      0,
+      "Y",
+      0
+     ]
+    },
+    "LampAmber": {
+     "position": [
+      0,
+      "Y",
+      0
+     ]
+    },
+    "LampGreen": {
+     "position": [
+      0,
+      "Y",
+      0
+     ]
+    }
+   },
+   "attach": {
+    "emissive": {
+     "LampRed": [
+      1.0,
+      0.12,
+      0.06
+     ],
+     "LampAmber": [
+      1.0,
+      0.62,
+      0.08
+     ],
+     "LampGreen": [
+      0.1,
+      0.88,
+      0.48
+     ]
+    },
+    "cycle": "red -> green -> amber (3 s) -> red; flashing amber at night"
+   },
+   "use": {
+    "data": "OSM highway=traffic_signals (R.signals, junctions.find type 'signals'): one per approach at the stop line from junctions.marks (right side), plus a far-side repeater; use traffic_light_arm instead on approaches with >= 2 lanes"
+   }
+  },
+  "traffic_light_arm": {
+   "file": "res://assets/models/roadkit/traffic_light_arm.glb",
+   "kind": "signal",
+   "tris": 248,
+   "nodes": {
+    "Base": {
+     "tris": 30,
+     "bounds": [
+      [
+       -0.19,
+       0.0,
+       -0.2
+      ],
+      [
+       0.19,
+       0.4,
+       0.2
+      ]
+     ],
+     "stretch": null
+    },
+    "Mast": {
+     "tris": 30,
+     "bounds": [
+      [
+       -0.124,
+       0.0,
+       -0.13
+      ],
+      [
+       0.124,
+       6.4,
+       0.13
+      ]
+     ],
+     "stretch": null,
+     "place": "position (0, 0, 0)"
+    },
+    "Arm": {
+     "tris": 16,
+     "bounds": [
+      [
+       0.0,
+       5.935,
+       -0.065
+      ],
+      [
+       1.0,
+       6.065,
+       0.065
+      ]
+     ],
+     "stretch": "x",
+     "unit": 1.0,
+     "place": "position (0, 0, 0), scale x = R (reach, 4-12 m)"
+    },
+    "Housing": {
+     "tris": 148,
+     "bounds": [
+      [
+       -0.27,
+       -0.1,
+       -0.47
+      ],
+      [
+       0.27,
+       1.45,
+       0.1
+      ]
+     ],
+     "stretch": null,
+     "place": "one per lane under the arm: position (lane_x, 4.53, 0)"
+    },
+    "LampRed": {
+     "tris": 8,
+     "bounds": [
+      [
+       -0.1,
+       0.68,
+       -0.312
+      ],
+      [
+       0.1,
+       0.87,
+       -0.312
+      ]
+     ],
+     "stretch": null,
+     "place": "same transform as each Housing",
+     "emissive": [
+      1.0,
+      0.12,
+      0.06
+     ]
+    },
+    "LampAmber": {
+     "tris": 8,
+     "bounds": [
+      [
+       -0.1,
+       0.38,
+       -0.312
+      ],
+      [
+       0.1,
+       0.57,
+       -0.312
+      ]
+     ],
+     "stretch": null,
+     "place": "same transform as each Housing",
+     "emissive": [
+      1.0,
+      0.62,
+      0.08
+     ]
+    },
+    "LampGreen": {
+     "tris": 8,
+     "bounds": [
+      [
+       -0.1,
+       0.08,
+       -0.312
+      ],
+      [
+       0.1,
+       0.27,
+       -0.312
+      ]
+     ],
+     "stretch": null,
+     "place": "same transform as each Housing",
+     "emissive": [
+      0.1,
+      0.88,
+      0.48
+     ]
+    }
+   },
+   "about": "Mast-arm traffic light (galg): 6.4 m tapered mast on the traffic's right, a horizontal arm over the lanes and heads hanging under it above each lane (same head + lamp nodes as traffic_light). A normal traffic_light on the mast (housing at 2.3 m) is usual as well.",
+   "frame": "point frame: origin on the ground at the mast; the arm reaches along +X (the traffic's left) over the road, heads face -Z (traffic along +Z) - like infra gantry_cantilever",
+   "dims": {
+    "arm_y": 6.0,
+    "head_hang_y": 4.53,
+    "mast_height": 6.4,
+    "reach": [
+     3.0,
+     12.0
+    ]
+   },
+   "assembly": {
+    "R": "reach = distance from the mast to the far edge of the last lane",
+    "Base": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Mast": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Arm": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      "R",
+      1,
+      1
+     ]
+    },
+    "Housing": {
+     "position": [
+      "lane_x",
+      4.53,
+      0
+     ],
+     "per": "lane"
+    },
+    "Lamp*": {
+     "position": [
+      "lane_x",
+      4.53,
+      0
+     ],
+     "per": "lane"
+    }
+   },
+   "attach": {
+    "emissive": {
+     "LampRed": [
+      1.0,
+      0.12,
+      0.06
+     ],
+     "LampAmber": [
+      1.0,
+      0.62,
+      0.08
+     ],
+     "LampGreen": [
+      0.1,
+      0.88,
+      0.48
+     ]
+    },
+    "pole_head": "add traffic_light Housing + lamps at (0, 2.3, 0) on the mast"
+   },
+   "use": {
+    "data": "OSM highway=traffic_signals approaches with >= 2 lanes (r lanes per direction) or a speed >= 70 km/h"
+   }
+  },
+  "signal_cycle": {
+   "file": "res://assets/models/roadkit/signal_cycle.glb",
+   "kind": "signal",
+   "tris": 210,
+   "nodes": {
+    "Pole": {
+     "tris": 24,
+     "bounds": [
+      [
+       -0.042,
+       0.0,
+       -0.042
+      ],
+      [
+       0.042,
+       1.0,
+       0.042
+      ]
+     ],
+     "stretch": "y",
+     "unit": 1.0,
+     "place": "scale y = Y + 0.56"
+    },
+    "Housing": {
+     "tris": 104,
+     "bounds": [
+      [
+       -0.1,
+       0.0,
+       -0.316
+      ],
+      [
+       0.1,
+       0.56,
+       0.068
+      ]
+     ],
+     "stretch": null,
+     "place": "position (0, Y, 0)"
+    },
+    "Button": {
+     "tris": 58,
+     "bounds": [
+      [
+       -0.07,
+       0.95,
+       -0.19
+      ],
+      [
+       0.07,
+       1.2,
+       -0.06
+      ]
+     ],
+     "stretch": null,
+     "place": "position (0, 0, 0) (modelled at 1.0 m); rotate the pole so it faces the waiting cyclist / pedestrian"
+    },
+    "LampRed": {
+     "tris": 8,
+     "bounds": [
+      [
+       -0.06,
+       0.393,
+       -0.222
+      ],
+      [
+       0.06,
+       0.507,
+       -0.222
+      ]
+     ],
+     "stretch": null,
+     "place": "same transform as Housing",
+     "emissive": [
+      1.0,
+      0.12,
+      0.06
+     ]
+    },
+    "LampAmber": {
+     "tris": 8,
+     "bounds": [
+      [
+       -0.06,
+       0.223,
+       -0.222
+      ],
+      [
+       0.06,
+       0.337,
+       -0.222
+      ]
+     ],
+     "stretch": null,
+     "place": "same transform as Housing",
+     "emissive": [
+      1.0,
+      0.62,
+      0.08
+     ]
+    },
+    "LampGreen": {
+     "tris": 8,
+     "bounds": [
+      [
+       -0.06,
+       0.053,
+       -0.222
+      ],
+      [
+       0.06,
+       0.167,
+       -0.222
+      ]
+     ],
+     "stretch": null,
+     "place": "same transform as Housing",
+     "emissive": [
+      0.1,
+      0.88,
+      0.48
+     ]
+    }
+   },
+   "about": "Cycle signal (fietslicht): small 3-lamp head (100 mm lamps, bicycle symbols left to the lens material) at 2.0 m and a push-button box (drukknop) at 1.0 m facing the cycle path.",
+   "frame": "point frame: origin on the ground at the pole, head and button face -Z (towards the waiting user)",
+   "dims": {
+    "housing_height": 0.56,
+    "default_housing_y": 2.0
+   },
+   "assembly": {
+    "Y": "2.0",
+    "Pole": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      1,
+      "Y + 0.56",
+      1
+     ]
+    },
+    "Housing": {
+     "position": [
+      0,
+      "Y",
+      0
+     ]
+    },
+    "Button": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "attach": {
+    "emissive": {
+     "LampRed": [
+      1.0,
+      0.12,
+      0.06
+     ],
+     "LampAmber": [
+      1.0,
+      0.62,
+      0.08
+     ],
+     "LampGreen": [
+      0.1,
+      0.88,
+      0.48
+     ]
+    }
+   },
+   "use": {
+    "data": "cycleway / cycle lanes at signal junctions (junctions.find 'signals' with a cycleway leg); OSM crossing=traffic_signals on highway=cycleway"
+   }
+  },
+  "signal_ped": {
+   "file": "res://assets/models/roadkit/signal_ped.glb",
+   "kind": "signal",
+   "tris": 190,
+   "nodes": {
+    "Pole": {
+     "tris": 24,
+     "bounds": [
+      [
+       -0.042,
+       0.0,
+       -0.042
+      ],
+      [
+       0.042,
+       1.0,
+       0.042
+      ]
+     ],
+     "stretch": "y",
+     "unit": 1.0,
+     "place": "scale y = Y + 0.39"
+    },
+    "Housing": {
+     "tris": 92,
+     "bounds": [
+      [
+       -0.1,
+       0.0,
+       -0.316
+      ],
+      [
+       0.1,
+       0.39,
+       0.068
+      ]
+     ],
+     "stretch": null,
+     "place": "position (0, Y, 0)"
+    },
+    "Button": {
+     "tris": 58,
+     "bounds": [
+      [
+       -0.07,
+       0.95,
+       -0.19
+      ],
+      [
+       0.07,
+       1.2,
+       -0.06
+      ]
+     ],
+     "stretch": null,
+     "place": "position (0, 0, 0) (modelled at 1.0 m); rotate the pole so it faces the waiting cyclist / pedestrian"
+    },
+    "LampRed": {
+     "tris": 8,
+     "bounds": [
+      [
+       -0.06,
+       0.223,
+       -0.222
+      ],
+      [
+       0.06,
+       0.337,
+       -0.222
+      ]
+     ],
+     "stretch": null,
+     "place": "same transform as Housing",
+     "emissive": [
+      1.0,
+      0.12,
+      0.06
+     ]
+    },
+    "LampGreen": {
+     "tris": 8,
+     "bounds": [
+      [
+       -0.06,
+       0.053,
+       -0.222
+      ],
+      [
+       0.06,
+       0.167,
+       -0.222
+      ]
+     ],
+     "stretch": null,
+     "place": "same transform as Housing",
+     "emissive": [
+      0.1,
+      0.88,
+      0.48
+     ]
+    }
+   },
+   "about": "Pedestrian signal (voetgangerslicht): 2-lamp head (red standing, green walking) at 2.1 m and a push-button box with a tactile cone (rateltikker) at 1.0 m.",
+   "frame": "point frame: origin on the ground at the pole, head and button face -Z (towards the waiting user)",
+   "dims": {
+    "housing_height": 0.39,
+    "default_housing_y": 2.1
+   },
+   "assembly": {
+    "Y": "2.1",
+    "Pole": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      1,
+      "Y + 0.39",
+      1
+     ]
+    },
+    "Housing": {
+     "position": [
+      0,
+      "Y",
+      0
+     ]
+    },
+    "Button": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "attach": {
+    "emissive": {
+     "LampRed": [
+      1.0,
+      0.12,
+      0.06
+     ],
+     "LampGreen": [
+      0.1,
+      0.88,
+      0.48
+     ]
+    }
+   },
+   "use": {
+    "data": "OSM crossing=traffic_signals on footway crossings / highway=crossing with crossing=traffic_signals; both kerbs of each crossing"
+   }
+  },
+  "noise_barrier": {
+   "file": "res://assets/models/roadkit/noise_barrier.glb",
+   "kind": "linear",
+   "tris": 132,
+   "nodes": {
+    "Plinth": {
+     "tris": 12,
+     "bounds": [
+      [
+       0.0,
+       -0.3,
+       0.0
+      ],
+      [
+       0.22,
+       0.5,
+       5.0
+      ]
+     ],
+     "stretch": "z",
+     "unit": 5.0,
+     "place": "position (0, 0, 0)"
+    },
+    "Post": {
+     "tris": 24,
+     "bounds": [
+      [
+       0.02,
+       0.0,
+       -0.1
+      ],
+      [
+       0.2,
+       1.0,
+       0.1
+      ]
+     ],
+     "stretch": "y",
+     "unit": 1.0,
+     "place": "position (0, 0, 0), scale y = H"
+    },
+    "Panel": {
+     "tris": 48,
+     "bounds": [
+      [
+       0.035,
+       0.0,
+       0.09
+      ],
+      [
+       0.18,
+       1.0,
+       4.91
+      ]
+     ],
+     "stretch": "y",
+     "unit": 1.0,
+     "place": "position (0, 0.5, 0), scale y = H - 0.5 - 0.08"
+    },
+    "Glass": {
+     "tris": 12,
+     "bounds": [
+      [
+       0.09,
+       0.0,
+       0.09
+      ],
+      [
+       0.11,
+       1.0,
+       4.91
+      ]
+     ],
+     "stretch": "y",
+     "unit": 1.0,
+     "material": "glass",
+     "place": "instead of Panel, same transform"
+    },
+    "GlassFrame": {
+     "tris": 24,
+     "bounds": [
+      [
+       0.07,
+       0.0,
+       0.09
+      ],
+      [
+       0.13,
+       1.0,
+       4.91
+      ]
+     ],
+     "stretch": "y",
+     "unit": 1.0,
+     "place": "with Glass, same transform"
+    },
+    "Cap": {
+     "tris": 12,
+     "bounds": [
+      [
+       0.0,
+       0.0,
+       -0.1
+      ],
+      [
+       0.22,
+       0.08,
+       5.1
+      ]
+     ],
+     "stretch": "z",
+     "unit": 5.0,
+     "place": "position (0, H - 0.08, 0)"
+    }
+   },
+   "about": "Noise barrier (geluidsscherm) bay of 5 m: concrete plinth 0.5 m, HE steel posts, grey-green absorbing aluminium cassettes with grooves (Panel) or a transparent bay (Glass + GlassFrame, used on viaducts and near houses), top cap rail. Height H = 2-6 m (stretch).",
+   "frame": "edge frame (X out, Y up, Z along); origin at the plinth foot on the traffic face at the bay start; the bay fills z 0..5, its post at z 0 (add one post at the end of a run)",
+   "dims": {
+    "bay": 5.0,
+    "plinth": 0.5,
+    "thickness": 0.22,
+    "height": [
+     2.0,
+     6.0
+    ]
+   },
+   "assembly": {
+    "H": "barrier height above the plinth foot (OSM height, else 4 m)",
+    "Plinth": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Post": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      1,
+      "H",
+      1
+     ]
+    },
+    "Panel": {
+     "position": [
+      0,
+      0.5,
+      0
+     ],
+     "scale": [
+      1,
+      "H - 0.58",
+      1
+     ]
+    },
+    "Glass": {
+     "position": [
+      0,
+      0.5,
+      0
+     ],
+     "scale": [
+      1,
+      "H - 0.58",
+      1
+     ]
+    },
+    "Cap": {
+     "position": [
+      0,
+      "H - 0.08",
+      0
+     ]
+    },
+    "run": "bays every 5 m along the barrier line (straight chords; scale z 0.8-1.2 to fit a run)"
+   },
+   "use": {
+    "data": "OSM barrier=noise_barrier (+ wall=noise_barrier, height=*, material=glass -> Glass bays) ways; place on the side of the way facing the nearest road (traffic face = out of the road)",
+    "classes": [
+     "motorway",
+     "trunk",
+     "primary"
+    ]
+   }
+  },
+  "crash_cushion": {
+   "file": "res://assets/models/roadkit/crash_cushion.glb",
+   "kind": "point",
+   "tris": 366,
+   "nodes": {
+    "Nose": {
+     "tris": 50,
+     "bounds": [
+      [
+       -0.45,
+       0.1,
+       -0.002
+      ],
+      [
+       0.45,
+       0.9,
+       0.45
+      ]
+     ],
+     "stretch": null
+    },
+    "Body": {
+     "tris": 272,
+     "bounds": [
+      [
+       -0.56,
+       0.0,
+       0.3
+      ],
+      [
+       0.56,
+       0.9,
+       6.08
+      ]
+     ],
+     "stretch": "z (0.7..1.3)",
+     "unit": 6.0
+    },
+    "Backstop": {
+     "tris": 44,
+     "bounds": [
+      [
+       -0.6,
+       0.0,
+       6.0
+      ],
+      [
+       0.6,
+       0.8,
+       6.5
+      ]
+     ],
+     "stretch": null,
+     "place": "position (0, 0, 0) (modelled at z 6.0)"
+    }
+   },
+   "about": "Crash cushion (obstakelbeveiliger, telescoping type) at a gore nose: yellow nose with black chevrons, five overlapping galvanised bays on a ground rail, concrete backstop where the barrier / guardrail pair starts.",
+   "frame": "point frame: origin on the ground at the nose, the nose looks -Z at the approaching traffic (traffic along +Z), the body runs back along +Z into the gore",
+   "dims": {
+    "length": 6.5,
+    "width": 0.9,
+    "height": 0.9
+   },
+   "assembly": {
+    "Nose": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Body": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Backstop": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "attach": {
+    "barrier_start_z": 6.5,
+    "note": "guardrail (infra) / concrete_barrier runs start at the backstop, one each side of the gore"
+   },
+   "use": {
+    "data": "generator gores (junctions.gores): the nose point where the main road and slip road edges are ~1.2 m apart, at exits with a barrier in the gore (motorway, trunk); also tunnel / pier fronts next to the carriageway"
+   }
+  },
+  "reflector_post": {
+   "file": "res://assets/models/roadkit/reflector_post.glb",
+   "kind": "post",
+   "tris": 38,
+   "nodes": {
+    "Post": {
+     "tris": 32,
+     "bounds": [
+      [
+       -0.061,
+       -0.3,
+       -0.051
+      ],
+      [
+       0.061,
+       1.02,
+       0.035
+      ]
+     ],
+     "stretch": null
+    },
+    "Reflector": {
+     "tris": 6,
+     "bounds": [
+      [
+       -0.035,
+       0.83,
+       -0.051
+      ],
+      [
+       0.035,
+       0.92,
+       0.037
+      ]
+     ],
+     "stretch": null,
+     "emissive_when_lit": [
+      1.0,
+      0.25,
+      0.1
+     ]
+    }
+   },
+   "about": "Dutch reflector post (bermpaal / reflectorpaaltje), 1.0 m: white, trapezoid section, black band at the top with a red reflector facing the approaching traffic (right-hand side of the road) and a white one on the back (seen by oncoming traffic, for whom the post is on the left).",
+   "frame": "point frame: origin on the ground, red reflector looks -Z (towards traffic along +Z)",
+   "dims": {
+    "height": 1.02
+   },
+   "assembly": {
+    "Post": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Reflector": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "use": {
+    "data": "rural roads without lighting (WKD Verlichting lit=no / OSM lit=no, outside nl:kom): every 50 m on both sides, 0.5-1 m outside the paved edge (more in bends, R < 300 m: every 25 m); not on motorways (guardrails + hm posts) and not where a guardrail runs",
+    "classes": [
+     "trunk",
+     "primary",
+     "secondary",
+     "tertiary",
+     "unclassified"
+    ]
+   }
+  },
+  "bollard": {
+   "file": "res://assets/models/roadkit/bollard.glb",
+   "kind": "post",
+   "tris": 72,
+   "nodes": {
+    "Bollard": {
+     "tris": 40,
+     "bounds": [
+      [
+       -0.065,
+       0.0,
+       -0.065
+      ],
+      [
+       0.065,
+       0.9,
+       0.065
+      ]
+     ],
+     "stretch": null
+    },
+    "Band": {
+     "tris": 32,
+     "bounds": [
+      [
+       -0.067,
+       0.62,
+       -0.067
+      ],
+      [
+       0.067,
+       0.76,
+       0.067
+      ]
+     ],
+     "stretch": null
+    }
+   },
+   "about": "Steel bollard (paaltje / afzetpaal), 0.9 m anthracite with a white + red reflective band: closes cycle paths and bus lanes to cars, protects footways.",
+   "frame": "point frame: origin on the ground",
+   "dims": {
+    "height": 0.9,
+    "diameter": 0.14
+   },
+   "assembly": {
+    "Bollard": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Band": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "use": {
+    "data": "OSM barrier=bollard nodes (on cycleways one in the centre line; on wider ways every 1.6 m across the way, leaving 1.5 m gaps)"
+   }
+  },
+  "hm_post": {
+   "file": "res://assets/models/roadkit/hm_post.glb",
+   "kind": "post",
+   "tris": 46,
+   "nodes": {
+    "Post": {
+     "tris": 12,
+     "bounds": [
+      [
+       -0.03,
+       -0.3,
+       -0.03
+      ],
+      [
+       0.03,
+       1.05,
+       0.03
+      ]
+     ],
+     "stretch": null
+    },
+    "Plate": {
+     "tris": 34,
+     "bounds": [
+      [
+       -0.21,
+       0.98,
+       -0.053
+      ],
+      [
+       0.21,
+       1.28,
+       0.03
+      ]
+     ],
+     "stretch": null
+    }
+   },
+   "about": "Hectometre post (hectometerpaaltje), kit version of props.gd hm_post(): galvanised post with a green plate (white edge) carrying the kilometre value (e.g. 42,3) in sign_digits W glyphs.",
+   "frame": "point frame: origin on the ground, the plate looks -Z (approaching traffic); stand it ~1 m outside the paved edge / behind the guardrail",
+   "dims": {
+    "height": 1.28,
+    "plate": [
+     0.42,
+     0.3
+    ]
+   },
+   "assembly": {
+    "Post": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Plate": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "attach": {
+    "number_face": {
+     "centre": [
+      0.0,
+      1.13,
+      -0.054
+     ],
+     "size": [
+      0.36,
+      0.2
+     ],
+     "facing": "-Z",
+     "glyph_height": 0.14,
+     "glyphs": "W"
+    }
+   },
+   "use": {
+    "data": "official NWB hectopunten (R.hectopunten: e, n, hm, side, road) -> real number (hm / 10 with one decimal); replaces props P_HM / Props.hm_post()",
+    "classes": [
+     "motorway",
+     "trunk",
+     "primary"
+    ]
+   }
+  },
+  "lamp_urban": {
+   "file": "res://assets/models/roadkit/lamp_urban.glb",
+   "kind": "lamp",
+   "tris": 118,
+   "nodes": {
+    "Base": {
+     "tris": 36,
+     "bounds": [
+      [
+       -0.102,
+       0.0,
+       -0.102
+      ],
+      [
+       0.102,
+       0.6,
+       0.102
+      ]
+     ],
+     "stretch": null,
+     "place": "position (0, 0, 0)"
+    },
+    "Pole": {
+     "tris": 24,
+     "bounds": [
+      [
+       -0.079,
+       0.0,
+       -0.079
+      ],
+      [
+       0.079,
+       1.0,
+       0.079
+      ]
+     ],
+     "stretch": "y",
+     "unit": 1.0,
+     "place": "position (0, 0, 0), scale y = H"
+    },
+    "Arm": {
+     "tris": 36,
+     "bounds": [
+      [
+       -1.204,
+       -0.279,
+       -0.035
+      ],
+      [
+       0.028,
+       0.385,
+       0.035
+      ]
+     ],
+     "stretch": null,
+     "place": "position (0, H, 0)"
+    },
+    "Head": {
+     "tris": 20,
+     "bounds": [
+      [
+       -1.84,
+       0.3,
+       -0.17
+      ],
+      [
+       -1.25,
+       0.47,
+       0.17
+      ]
+     ],
+     "stretch": null,
+     "place": "position (0, H, 0)"
+    },
+    "Light": {
+     "tris": 2,
+     "bounds": [
+      [
+       -1.78,
+       0.298,
+       -0.13
+      ],
+      [
+       -1.32,
+       0.298,
+       0.13
+      ]
+     ],
+     "stretch": null,
+     "place": "position (0, H, 0); lens facing down",
+     "emissive": [
+      1.0,
+      0.97,
+      0.88
+     ]
+    }
+   },
+   "about": "Urban street lamp (kit version of props.gd lamp()): 8 m galvanised pole on a dark base with a cable door, a short rising arm and a flat LED luminaire. Nodes Base / Pole (stretch) / Arm / Head / Light (the lens, emissive at night).",
+   "frame": "edge frame (X out, Y up, Z along) as infra lamp_bracket: origin at the pole foot; the arm reaches towards -X over the road",
+   "dims": {
+    "default_height": 8.0,
+    "outreach": 1.8399999999999999,
+    "light_drop": 0.05
+   },
+   "assembly": {
+    "H": "pole height (default 8 m)",
+    "Base": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Pole": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      1,
+      "H",
+      1
+     ]
+    },
+    "Arm": {
+     "position": [
+      0,
+      "H",
+      0
+     ]
+    },
+    "Head": {
+     "position": [
+      0,
+      "H",
+      0
+     ]
+    },
+    "Light": {
+     "position": [
+      0,
+      "H",
+      0
+     ]
+    }
+   },
+   "attach": {
+    "light_at": [
+     -1.52,
+     "H + 0.29",
+     0.0
+    ],
+    "spot": {
+     "angle_deg": 70,
+     "range": 20.0,
+     "energy_hint": 1.0
+    },
+    "emissive": [
+     1.0,
+     0.97,
+     0.88
+    ]
+   },
+   "use": {
+    "data": "generator _build_props urban lamps (every 32-36 m on the right of urban tertiary-and-up / residential roads), WKD Verlichting lit=yes / OSM lit=yes, highway=street_lamp nodes; H 6 m on residential streets, 8 m on through roads",
+    "classes": [
+     "primary",
+     "secondary",
+     "tertiary",
+     "unclassified",
+     "residential",
+     "living_street"
+    ]
+   }
+  },
+  "lamp_motorway": {
+   "file": "res://assets/models/roadkit/lamp_motorway.glb",
+   "kind": "lamp",
+   "tris": 118,
+   "nodes": {
+    "Base": {
+     "tris": 36,
+     "bounds": [
+      [
+       -0.102,
+       0.0,
+       -0.102
+      ],
+      [
+       0.102,
+       0.6,
+       0.102
+      ]
+     ],
+     "stretch": null,
+     "place": "position (0, 0, 0)"
+    },
+    "Pole": {
+     "tris": 24,
+     "bounds": [
+      [
+       -0.079,
+       0.0,
+       -0.079
+      ],
+      [
+       0.079,
+       1.0,
+       0.079
+      ]
+     ],
+     "stretch": "y",
+     "unit": 1.0,
+     "place": "position (0, 0, 0), scale y = H"
+    },
+    "Arm": {
+     "tris": 36,
+     "bounds": [
+      [
+       -2.203,
+       -0.283,
+       -0.035
+      ],
+      [
+       0.022,
+       0.535,
+       0.035
+      ]
+     ],
+     "stretch": null,
+     "place": "position (0, H, 0)"
+    },
+    "Head": {
+     "tris": 20,
+     "bounds": [
+      [
+       -3.0,
+       0.45,
+       -0.17
+      ],
+      [
+       -2.25,
+       0.62,
+       0.17
+      ]
+     ],
+     "stretch": null,
+     "place": "position (0, H, 0)"
+    },
+    "Light": {
+     "tris": 2,
+     "bounds": [
+      [
+       -2.94,
+       0.448,
+       -0.13
+      ],
+      [
+       -2.32,
+       0.448,
+       0.13
+      ]
+     ],
+     "stretch": null,
+     "place": "position (0, H, 0); lens facing down",
+     "emissive": [
+      1.0,
+      0.97,
+      0.88
+     ]
+    }
+   },
+   "about": "Motorway / N-road lamp: 12 m mast with a 2.2 m outreach arm and a longer LED luminaire (same nodes as lamp_urban). For lamps on viaduct edge beams use infra lamp_bracket.",
+   "frame": "edge frame (X out, Y up, Z along) as infra lamp_bracket: origin at the pole foot; the arm reaches towards -X over the road",
+   "dims": {
+    "default_height": 12.0,
+    "outreach": 3.0,
+    "light_drop": 0.05
+   },
+   "assembly": {
+    "H": "pole height (default 12 m)",
+    "Base": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Pole": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      1,
+      "H",
+      1
+     ]
+    },
+    "Arm": {
+     "position": [
+      0,
+      "H",
+      0
+     ]
+    },
+    "Head": {
+     "position": [
+      0,
+      "H",
+      0
+     ]
+    },
+    "Light": {
+     "position": [
+      0,
+      "H",
+      0
+     ]
+    }
+   },
+   "attach": {
+    "light_at": [
+     -2.6,
+     "H + 0.44",
+     0.0
+    ],
+    "spot": {
+     "angle_deg": 70,
+     "range": 30.0,
+     "energy_hint": 1.0
+    },
+    "emissive": [
+     1.0,
+     0.97,
+     0.88
+    ]
+   },
+   "use": {
+    "data": "WKD Verlichting lit=yes on motorway / trunk / slip roads (mostly near junctions, tunnel approaches and urban stretches; Dutch motorways are largely unlit): every 40-50 m on the right edge (or on the median barrier, twin-arm), H 12-15 m",
+    "classes": [
+     "motorway",
+     "trunk",
+     "motorway_link",
+     "trunk_link",
+     "primary"
+    ]
+   }
+  },
+  "wind_turbine": {
+   "file": "res://assets/models/roadkit/wind_turbine.glb",
+   "kind": "turbine",
+   "tris": 340,
+   "nodes": {
+    "Foundation": {
+     "tris": 36,
+     "bounds": [
+      [
+       -3.091,
+       -0.5,
+       -3.091
+      ],
+      [
+       3.091,
+       0.6,
+       3.091
+      ]
+     ],
+     "stretch": null
+    },
+    "Tower": {
+     "tris": 108,
+     "bounds": [
+      [
+       -2.241,
+       0.6,
+       -2.241
+      ],
+      [
+       2.241,
+       93.8,
+       3.0
+      ]
+     ],
+     "stretch": "uniform s"
+    },
+    "Nacelle": {
+     "tris": 68,
+     "bounds": [
+      [
+       -1.8,
+       93.4,
+       -4.2
+      ],
+      [
+       1.8,
+       97.8,
+       5.4
+      ]
+     ],
+     "stretch": "uniform s",
+     "place": "rotate around Y to face the wind"
+    },
+    "Hub": {
+     "tris": 80,
+     "bounds": [
+      [
+       -1.45,
+       -1.379,
+       -0.5
+      ],
+      [
+       1.45,
+       1.379,
+       3.0
+      ]
+     ],
+     "stretch": "uniform s",
+     "place": "pivot: position (0, 95.0 s, 5.6 s), rotation x = -tilt; spins around its local Z"
+    },
+    "Blade": {
+     "tris": 48,
+     "bounds": [
+      [
+       -1.95,
+       1.2,
+       -0.45
+      ],
+      [
+       1.05,
+       44.0,
+       0.45
+      ]
+     ],
+     "stretch": "uniform s",
+     "place": "3 copies at the hub pivot with rotation z = spin + k * 120 deg (blade along local +Y)"
+    }
+   },
+   "about": "3 MW class wind turbine (kit version of props.gd turbine()), 95 m hub height, 88 m rotor: tapered white tower with a green base band and door, chamfered nacelle with cooler, spinner hub, three twisted blades with red tip marks. Hub and Blade rotate around the rotor axis (+Z).",
+   "frame": "point frame: origin on the ground at the tower axis; the nacelle points along +Z (into the wind), the rotor is in front (z 5.6). Uniform scale s = hub_height / 95 for other sizes.",
+   "dims": {
+    "hub_height": 95.0,
+    "rotor_diameter": 88.0,
+    "rotor_z": 5.6,
+    "blade_length": 44.0,
+    "tilt_deg": 5.0,
+    "rpm": [
+     10,
+     16
+    ]
+   },
+   "assembly": {
+    "s": "hub_height / 95",
+    "Tower": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      "s",
+      "s",
+      "s"
+     ]
+    },
+    "Nacelle": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      "s",
+      "s",
+      "s"
+     ]
+    },
+    "Hub": {
+     "position": [
+      0,
+      "95.0 s",
+      "5.6 s"
+     ],
+     "rotation_deg": [
+      -5.0,
+      0,
+      "spin"
+     ]
+    },
+    "Blade": {
+     "position": [
+      0,
+      "95.0 s",
+      "5.6 s"
+     ],
+     "rotation_deg": [
+      -5.0,
+      0,
+      "spin + k * 120"
+     ],
+     "per": "k in 0..2"
+    }
+   },
+   "attach": {
+    "rotor_pivot": [
+     0.0,
+     95.0,
+     5.6
+    ],
+    "rotor_axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "aviation_light": [
+     0.0,
+     97.8,
+     -3.2
+    ],
+    "emissive": {
+     "aviation_light": [
+      1.0,
+      0.1,
+      0.05
+     ]
+    }
+   },
+   "use": {
+    "data": "OSM power=generator + generator:source=wind (height / rotor:diameter tags -> s); replaces Props.turbine(); face all turbines of a park the same way (prevailing SW wind: yaw 225 deg)"
+   }
+  },
+  "pylon_donau": {
+   "file": "res://assets/models/roadkit/pylon_donau.glb",
+   "kind": "pylon",
+   "tris": 1468,
+   "nodes": {
+    "Footings": {
+     "tris": 176,
+     "bounds": [
+      [
+       -4.8,
+       -0.3,
+       -4.8
+      ],
+      [
+       4.8,
+       0.4,
+       4.8
+      ]
+     ],
+     "stretch": null
+    },
+    "Tower": {
+     "tris": 640,
+     "bounds": [
+      [
+       -4.32,
+       -0.039,
+       -4.321
+      ],
+      [
+       4.32,
+       47.018,
+       4.321
+      ]
+     ],
+     "stretch": "y (0.8..1.3: body height)"
+    },
+    "Arms": {
+     "tris": 652,
+     "bounds": [
+      [
+       -9.519,
+       24.8,
+       -1.363
+      ],
+      [
+       9.519,
+       38.247,
+       1.363
+      ]
+     ],
+     "stretch": null
+    }
+   },
+   "about": "Classic lattice transmission tower, 'Donau' design (150 / 380 kV, two circuits): square tapered lattice body (44 m), two cross-arms (lower carries two conductors per side, upper one), earth-wire peak, porcelain insulator strings. Wires are drawn by the generator as catenaries between attach.conductors of neighbouring towers.",
+   "frame": "point frame: origin on the ground at the tower centre; +Z along the line, arms along X",
+   "dims": {
+    "height": 47.0,
+    "base": 8.4,
+    "lower_arm_reach": 9.5,
+    "upper_arm_reach": 6.5,
+    "span": [
+     250,
+     400
+    ]
+   },
+   "assembly": {
+    "Footings": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Tower": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Arms": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "yaw": "+Z along the bisector of the line directions at an angle tower"
+   },
+   "attach": {
+    "conductors": [
+     [
+      9.1,
+      24.7,
+      0.0
+     ],
+     [
+      2.5,
+      24.7,
+      0.0
+     ],
+     [
+      -9.1,
+      24.7,
+      0.0
+     ],
+     [
+      -2.5,
+      24.7,
+      0.0
+     ],
+     [
+      6.1,
+      32.7,
+      0.0
+     ],
+     [
+      -6.1,
+      32.7,
+      0.0
+     ]
+    ],
+    "earth_wire": [
+     [
+      0.0,
+      47.0,
+      0.0
+     ]
+    ],
+    "wire": {
+     "conductor_radius": 0.03,
+     "colour": [
+      0.3,
+      0.31,
+      0.32
+     ],
+     "sag": "catenary, sag ~ span^2 / 1600 m (e.g. 6 m on 300 m)",
+     "bundles": "380 kV: 4 conductors per phase 0.4 m apart (optional)"
+    }
+   },
+   "use": {
+    "data": "OSM power=tower nodes with design=donau or design unknown and voltage <= 380000 on lines (power=line) not tagged wintrack; neighbours from the power=line way order"
+   }
+  },
+  "pylon_wintrack": {
+   "file": "res://assets/models/roadkit/pylon_wintrack.glb",
+   "kind": "pylon",
+   "tris": 600,
+   "nodes": {
+    "Foundations": {
+     "tris": 72,
+     "bounds": [
+      [
+       -5.532,
+       -0.5,
+       -1.932
+      ],
+      [
+       5.532,
+       0.35,
+       1.932
+      ]
+     ],
+     "stretch": null
+    },
+    "Poles": {
+     "tris": 120,
+     "bounds": [
+      [
+       -4.807,
+       0.0,
+       -1.207
+      ],
+      [
+       4.807,
+       58.0,
+       1.207
+      ]
+     ],
+     "stretch": "y (0.85..1.15)"
+    },
+    "Insulators": {
+     "tris": 408,
+     "bounds": [
+      [
+       -9.062,
+       27.25,
+       -0.8
+      ],
+      [
+       9.062,
+       60.5,
+       0.8
+      ]
+     ],
+     "stretch": null
+    }
+   },
+   "about": "Wintrack bipole (Dutch 380 kV design of the 2010s, e.g. Randstad 380 Zuidring near Rotterdam): two slender tapered light-grey tubular poles 7.2 m apart, one circuit each: three phases above each other on the outer side, hung from composite V insulators; earth wire spikes on top.",
+   "frame": "point frame: origin on the ground between the poles; +Z along the line, the poles stand at x = +-3.6",
+   "dims": {
+    "height": 60.5,
+    "pole_spacing": 7.2,
+    "span": [
+     250,
+     350
+    ]
+   },
+   "assembly": {
+    "Foundations": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Poles": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Insulators": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "attach": {
+    "conductors": [
+     [
+      8.66,
+      27.2,
+      0.0
+     ],
+     [
+      8.55,
+      36.2,
+      0.0
+     ],
+     [
+      8.43,
+      45.2,
+      0.0
+     ],
+     [
+      -8.66,
+      27.2,
+      0.0
+     ],
+     [
+      -8.55,
+      36.2,
+      0.0
+     ],
+     [
+      -8.43,
+      45.2,
+      0.0
+     ]
+    ],
+    "earth_wire": [
+     [
+      3.6,
+      60.5,
+      0.0
+     ],
+     [
+      -3.6,
+      60.5,
+      0.0
+     ]
+    ],
+    "wire": {
+     "conductor_radius": 0.035,
+     "colour": [
+      0.3,
+      0.31,
+      0.32
+     ],
+     "sag": "catenary, sag ~ span^2 / 1600 m"
+    }
+   },
+   "use": {
+    "data": "OSM power=tower with design=wintrack (or line_management / operator TenneT 380 kV lines built after 2012: Zuidring Maasvlakte-Bleiswijk)"
+   }
+  },
+  "mv_pole": {
+   "file": "res://assets/models/roadkit/mv_pole.glb",
+   "kind": "pylon",
+   "tris": 160,
+   "nodes": {
+    "Pole": {
+     "tris": 24,
+     "bounds": [
+      [
+       -0.129,
+       -1.5,
+       -0.129
+      ],
+      [
+       0.129,
+       10.0,
+       0.129
+      ]
+     ],
+     "stretch": "y (0.8..1.2)"
+    },
+    "Crossarm": {
+     "tris": 28,
+     "bounds": [
+      [
+       -1.1,
+       8.385,
+       -0.07
+      ],
+      [
+       1.1,
+       9.32,
+       0.101
+      ]
+     ],
+     "stretch": null
+    },
+    "Insulators": {
+     "tris": 108,
+     "bounds": [
+      [
+       -1.006,
+       9.32,
+       -0.065
+      ],
+      [
+       1.006,
+       10.28,
+       0.065
+      ]
+     ],
+     "stretch": null
+    }
+   },
+   "about": "Medium-voltage pole (10 kV, wooden, crossarm with three pin insulators). Rare in the Netherlands (the MV grid is almost entirely underground): use only where OSM maps power=pole with a line.",
+   "frame": "point frame: origin on the ground at the pole; +Z along the line, crossarm along X",
+   "dims": {
+    "height": 10.3,
+    "span": [
+     40,
+     80
+    ]
+   },
+   "assembly": {
+    "Pole": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Crossarm": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Insulators": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "attach": {
+    "conductors": [
+     [
+      -0.95,
+      9.62,
+      0.0
+     ],
+     [
+      0.0,
+      10.3,
+      0.0
+     ],
+     [
+      0.95,
+      9.62,
+      0.0
+     ]
+    ],
+    "wire": {
+     "conductor_radius": 0.008,
+     "colour": [
+      0.35,
+      0.35,
+      0.36
+     ],
+     "sag": "span^2 / 2000 m"
+    }
+   },
+   "use": {
+    "data": "OSM power=pole on power=minor_line ways"
+   }
+  },
+  "fence_farm": {
+   "file": "res://assets/models/roadkit/fence_farm.glb",
+   "kind": "linear",
+   "tris": 36,
+   "nodes": {
+    "Post": {
+     "tris": 18,
+     "bounds": [
+      [
+       -0.052,
+       -0.4,
+       -0.06
+      ],
+      [
+       0.052,
+       1.15,
+       0.06
+      ]
+     ],
+     "stretch": null,
+     "place": "one per segment at z 0 (+ one at the end)"
+    },
+    "Wire": {
+     "tris": 18,
+     "bounds": [
+      [
+       -0.003,
+       0.445,
+       0.0
+      ],
+      [
+       0.006,
+       1.055,
+       4.0
+      ]
+     ],
+     "stretch": "z",
+     "unit": 4.0,
+     "place": "same transform, scale z = segment length / 4"
+    }
+   },
+   "about": "Farm fence (weide-afrastering): weathered round wooden posts every 4 m with three wires.",
+   "frame": "edge frame (X out, Y up, Z along): origin on the ground at the first post; the segment fills z 0..4",
+   "dims": {
+    "length": 4.0,
+    "height": 1.15
+   },
+   "assembly": {
+    "segment": "every 4 m along the fence line (chords)",
+    "Post": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Wire": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      1,
+      1,
+      "L/4"
+     ]
+    }
+   },
+   "use": {
+    "data": "OSM barrier=fence with fence_type=wire / barbed_wire / electric / pole or missing outside built-up areas; generator option: field edges (landuse=meadow/farmland) along roads without a ditch"
+   }
+  },
+  "fence_mesh": {
+   "file": "res://assets/models/roadkit/fence_mesh.glb",
+   "kind": "linear",
+   "tris": 90,
+   "nodes": {
+    "Post": {
+     "tris": 12,
+     "bounds": [
+      [
+       -0.03,
+       -0.3,
+       -0.03
+      ],
+      [
+       0.03,
+       2.05,
+       0.03
+      ]
+     ],
+     "stretch": "y (0.6..1.5)",
+     "unit": 2.0
+    },
+    "Panel": {
+     "tris": 78,
+     "bounds": [
+      [
+       -0.008,
+       0.042,
+       0.05
+      ],
+      [
+       0.017,
+       1.98,
+       2.45
+      ]
+     ],
+     "stretch": "y, z",
+     "unit": [
+      2.0,
+      2.5
+     ]
+    }
+   },
+   "about": "Welded mesh panel fence (dubbelstaafmat / Heras-style), 2.0 m, RAL 6005 moss green: industrial sites, yards, motorway right-of-way. Thin bars are modelled sparsely (every 0.25 m) so they read at a distance without a texture.",
+   "frame": "edge frame; origin on the ground at the first post; panel z 0..2.5",
+   "dims": {
+    "length": 2.5,
+    "height": 2.0
+   },
+   "assembly": {
+    "segment": "every 2.5 m",
+    "Post": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Panel": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      1,
+      "H/2",
+      "L/2.5"
+     ]
+    }
+   },
+   "use": {
+    "data": "OSM barrier=fence with fence_type=metal / chain_link / mesh / metal_bars, or around landuse=industrial / port yards; company yards (yards.py) outline"
+   }
+  },
+  "fence_wood": {
+   "file": "res://assets/models/roadkit/fence_wood.glb",
+   "kind": "linear",
+   "tris": 56,
+   "nodes": {
+    "Post": {
+     "tris": 20,
+     "bounds": [
+      [
+       -0.06,
+       -0.4,
+       -0.06
+      ],
+      [
+       0.06,
+       1.27,
+       0.06
+      ]
+     ],
+     "stretch": null
+    },
+    "Rails": {
+     "tris": 36,
+     "bounds": [
+      [
+       -0.075,
+       0.39,
+       -0.02
+      ],
+      [
+       -0.035,
+       1.18,
+       3.02
+      ]
+     ],
+     "stretch": "z",
+     "unit": 3.0
+    }
+   },
+   "about": "Wooden post-and-rail fence (paardenhek / houten hek) with three rails: farmyards, horse paddocks, gardens of farms along polder roads.",
+   "frame": "edge frame; origin on the ground at the first post; rails on the traffic side (x < 0), z 0..3",
+   "dims": {
+    "length": 3.0,
+    "height": 1.27
+   },
+   "assembly": {
+    "segment": "every 3 m",
+    "Post": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Rails": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      1,
+      1,
+      "L/3"
+     ]
+    }
+   },
+   "use": {
+    "data": "OSM barrier=fence with fence_type=wood / split_rail / railing, landuse=farmyard edges"
+   }
+  },
+  "hedge": {
+   "file": "res://assets/models/roadkit/hedge.glb",
+   "kind": "linear",
+   "tris": 82,
+   "nodes": {
+    "Hedge": {
+     "tris": 70,
+     "bounds": [
+      [
+       -0.606,
+       0.0,
+       0.0
+      ],
+      [
+       0.619,
+       1.55,
+       4.0
+      ]
+     ],
+     "stretch": "x, y, z",
+     "unit": [
+      1.0,
+      1.5,
+      4.0
+     ],
+     "place": "scale (depth, height / 1.5, length / 4)"
+    },
+    "EndCap": {
+     "tris": 12,
+     "bounds": [
+      [
+       -0.54,
+       0.0,
+       0.0
+      ],
+      [
+       0.54,
+       1.5,
+       4.0
+      ]
+     ],
+     "stretch": "x, y",
+     "place": "both caps are in the node (z 0 and z 4); show the node on the first / last segment only"
+    }
+   },
+   "about": "Clipped hedge segment (haag, beech / hawthorn / privet): faceted, 4 m long, 1.5 m high, 1 m deep; ends straight so segments join; EndCap closes a run.",
+   "frame": "edge frame (X out, Y up, Z along); origin on the ground at the hedge centre line, segment z 0..4",
+   "dims": {
+    "length": 4.0,
+    "height": 1.5,
+    "depth": 1.0
+   },
+   "assembly": {
+    "segment": "every 4 m (chords)",
+    "Hedge": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      "D",
+      "H/1.5",
+      "L/4"
+     ]
+    }
+   },
+   "use": {
+    "data": "OSM barrier=hedge (height tag -> H, default 1.5 m; field hedges 2-3 m), natural=hedge"
+   }
+  },
+  "farm_gate": {
+   "file": "res://assets/models/roadkit/farm_gate.glb",
+   "kind": "point",
+   "tris": 204,
+   "nodes": {
+    "Posts": {
+     "tris": 48,
+     "bounds": [
+      [
+       -0.092,
+       -0.5,
+       -0.092
+      ],
+      [
+       4.212,
+       1.3,
+       0.092
+      ]
+     ],
+     "stretch": null
+    },
+    "Gate": {
+     "tris": 156,
+     "bounds": [
+      [
+       0.0,
+       0.2,
+       -0.03
+      ],
+      [
+       4.01,
+       1.18,
+       0.03
+      ]
+     ],
+     "stretch": "x (0.75..1.25)",
+     "unit": 4.0,
+     "place": "pivot at the origin, rotate around Y to open (0..100 deg)"
+    }
+   },
+   "about": "Dutch farm gate (boerenhek / Hollands hek) 4 m: galvanised five-bar tube gate with a half diagonal, between two weathered wooden posts. Gate swings around the hinge post.",
+   "frame": "point frame: origin on the ground at the hinge post; the gate spans +X (closed), the field entrance is crossed along Z",
+   "dims": {
+    "width": 4.0,
+    "height": 1.3
+   },
+   "assembly": {
+    "Posts": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Gate": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "rotation_deg": [
+      0,
+      "open",
+      0
+     ]
+    }
+   },
+   "use": {
+    "data": "OSM barrier=gate nodes on highway=track / service ways into fields (access=private / agricultural)"
+   }
+  },
+  "cattle_grid": {
+   "file": "res://assets/models/roadkit/cattle_grid.glb",
+   "kind": "point",
+   "tris": 168,
+   "nodes": {
+    "Frame": {
+     "tris": 36,
+     "bounds": [
+      [
+       -0.5,
+       -0.45,
+       -0.15
+      ],
+      [
+       0.5,
+       0.0,
+       2.15
+      ]
+     ],
+     "stretch": "x",
+     "unit": 1.0
+    },
+    "Bars": {
+     "tris": 108,
+     "bounds": [
+      [
+       -0.5,
+       -0.12,
+       0.085
+      ],
+      [
+       0.5,
+       -0.005,
+       1.915
+      ]
+     ],
+     "stretch": "x",
+     "unit": 1.0
+    },
+    "SideL": {
+     "tris": 12,
+     "bounds": [
+      [
+       0.5,
+       -0.4,
+       -0.15
+      ],
+      [
+       0.75,
+       0.05,
+       2.15
+      ]
+     ],
+     "stretch": null,
+     "place": "position (W/2 - 0.5, 0, 0)"
+    },
+    "SideR": {
+     "tris": 12,
+     "bounds": [
+      [
+       -0.75,
+       -0.4,
+       -0.15
+      ],
+      [
+       -0.5,
+       0.05,
+       2.15
+      ]
+     ],
+     "stretch": null,
+     "place": "position (-W/2 + 0.5, 0, 0)"
+    }
+   },
+   "about": "Cattle grid (wildrooster / veerooster) set into the road: steel bars over a dark pit in a concrete frame; unit width, stretch across the road.",
+   "frame": "point frame: origin at road height on the road centre line at the grid's start; +Z along the road (grid z 0..2), +X across",
+   "dims": {
+    "length": 2.0,
+    "unit_width": 1.0,
+    "road_cut": "the generator lowers nothing: the bars sit 5 mm below the road surface, the pit is under the road (draw it over the asphalt; no collision change)"
+   },
+   "assembly": {
+    "W": "road width",
+    "Frame": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      "W",
+      1,
+      1
+     ]
+    },
+    "Bars": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      "W",
+      1,
+      1
+     ]
+    },
+    "SideL": {
+     "position": [
+      "W/2 - 0.5",
+      0,
+      0
+     ]
+    },
+    "SideR": {
+     "position": [
+      "-W/2 + 0.5",
+      0,
+      0
+     ]
+    }
+   },
+   "use": {
+    "data": "OSM barrier=cattle_grid nodes on roads / tracks (dyke roads with grazing sheep, nature areas)"
+   }
+  },
+  "windmill": {
+   "file": "res://assets/models/roadkit/windmill.glb",
+   "kind": "building",
+   "tris": 864,
+   "nodes": {
+    "Body": {
+     "tris": 124,
+     "bounds": [
+      [
+       -4.527,
+       -0.3,
+       -4.95
+      ],
+      [
+       4.527,
+       12.6,
+       6.5
+      ]
+     ],
+     "stretch": null
+    },
+    "Cap": {
+     "tris": 140,
+     "bounds": [
+      [
+       -2.541,
+       0.6,
+       -4.324
+      ],
+      [
+       2.541,
+       15.3,
+       10.339
+      ]
+     ],
+     "stretch": null
+    },
+    "Sails": {
+     "tris": 600,
+     "bounds": [
+      [
+       -9.815,
+       -9.815,
+       -0.416
+      ],
+      [
+       9.815,
+       9.815,
+       0.416
+      ]
+     ],
+     "stretch": null,
+     "place": "position (0, 13.6, -4.3), rotation x = +10 deg (shaft tilt), spin around local Z (10-20 rpm when working)"
+    }
+   },
+   "about": "Dutch octagonal ground-sail drainage mill (achtkante grondzeiler, Kinderdijk type): brick base, white sill, thatched tapering octagon, green boat-shaped cap with the windshaft head, tail pole with struts and winch wheel, 24 m sails (white lattice, red furled cloth, green leading boards) that nearly reach the ground. Sails is modelled around the hub at its origin and turns around its local Z.",
+   "frame": "point frame: origin on the ground at the mill axis; the sails are at the front (-Z), the tail at the back (+Z); turn the whole mill (Cap + Sails) to the wind",
+   "dims": {
+    "height": 15.3,
+    "base_diameter": 9.8,
+    "sail_span": 24.0,
+    "hub": [
+     0.0,
+     13.6,
+     -4.3
+    ],
+    "sail_tilt_deg": 10.0
+   },
+   "assembly": {
+    "Body": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Cap": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Sails": {
+     "position": [
+      0.0,
+      13.6,
+      -4.3
+     ],
+     "rotation_deg": [
+      10.0,
+      0,
+      "spin"
+     ]
+    }
+   },
+   "attach": {
+    "sail_pivot": [
+     0.0,
+     13.6,
+     -4.3
+    ],
+    "sail_axis": [
+     0.0,
+     0.17,
+     -0.98
+    ]
+   },
+   "use": {
+    "data": "OSM man_made=windmill nodes / ways (mill_type / windmill:type; replace the building footprint there); Kinderdijk, Alblasserwaard, polder edges"
+   }
+  },
+  "church_tower": {
+   "file": "res://assets/models/roadkit/church_tower.glb",
+   "kind": "building",
+   "tris": 676,
+   "nodes": {
+    "Tower": {
+     "tris": 556,
+     "bounds": [
+      [
+       -3.12,
+       -0.3,
+       -3.12
+      ],
+      [
+       3.12,
+       30.0,
+       3.12
+      ]
+     ],
+     "stretch": "y (0.7..1.3)"
+    },
+    "Spire": {
+     "tris": 120,
+     "bounds": [
+      [
+       -2.512,
+       30.0,
+       -2.512
+      ],
+      [
+       2.512,
+       50.9,
+       2.512
+      ]
+     ],
+     "stretch": "y (0.6..1.4)",
+     "place": "position (0, 30 (sy - 1), 0) when the Tower is scaled by sy"
+    }
+   },
+   "about": "Dutch village church tower (dorpskerk): brick tower in three set-back stages with stone bands, portal, clock faces on all sides, belfry louvres, corner pinnacles and an octagonal slate spire with a golden weathercock (50 m).",
+   "frame": "point frame: origin on the ground at the tower centre; the portal faces -Z (put it towards the street / the nave's west end)",
+   "dims": {
+    "footprint": [
+     6.0,
+     6.0
+    ],
+    "height": 50.9,
+    "tower_top": 30.0
+   },
+   "assembly": {
+    "Tower": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      1,
+      "sy",
+      1
+     ]
+    },
+    "Spire": {
+     "position": [
+      0,
+      "30 * (sy - 1)",
+      0
+     ],
+     "scale": [
+      1,
+      "sz",
+      1
+     ]
+    }
+   },
+   "use": {
+    "data": "OSM building=church / amenity=place_of_worship (religion=christian) ways: the tower stands at the end of the footprint's long axis (or OSM man_made=tower + tower:type=bell_tower / building:part=tower with height); building_gen draws the nave, this replaces the tower part. Scale to OSM height / 50.9"
+   }
+  },
+  "bus_stop": {
+   "file": "res://assets/models/roadkit/bus_stop.glb",
+   "kind": "point",
+   "tris": 276,
+   "nodes": {
+    "Frame": {
+     "tris": 84,
+     "bounds": [
+      [
+       -1.56,
+       0.0,
+       -0.04
+      ],
+      [
+       0.04,
+       2.45,
+       4.04
+      ]
+     ],
+     "stretch": null
+    },
+    "Roof": {
+     "tris": 56,
+     "bounds": [
+      [
+       -1.7,
+       2.43,
+       -0.15
+      ],
+      [
+       0.25,
+       2.59,
+       4.15
+      ]
+     ],
+     "stretch": null
+    },
+    "Glass": {
+     "tris": 24,
+     "bounds": [
+      [
+       -1.51,
+       0.12,
+       0.04
+      ],
+      [
+       -0.04,
+       2.37,
+       4.01
+      ]
+     ],
+     "stretch": null,
+     "material": "glass"
+    },
+    "Bench": {
+     "tris": 36,
+     "bounds": [
+      [
+       -1.38,
+       0.0,
+       0.6
+      ],
+      [
+       -1.0,
+       0.5,
+       3.4
+      ]
+     ],
+     "stretch": null
+    },
+    "AdPanel": {
+     "tris": 12,
+     "bounds": [
+      [
+       -0.18,
+       0.15,
+       -0.65
+      ],
+      [
+       -0.02,
+       1.95,
+       0.0
+      ]
+     ],
+     "stretch": null
+    },
+    "Light": {
+     "tris": 2,
+     "bounds": [
+      [
+       -0.015,
+       0.25,
+       0.05
+      ],
+      [
+       -0.015,
+       1.85,
+       0.6
+      ]
+     ],
+     "stretch": null,
+     "emissive": [
+      0.95,
+      0.94,
+      0.88
+     ]
+    },
+    "Sign": {
+     "tris": 62,
+     "bounds": [
+      [
+       0.05,
+       0.0,
+       4.5
+      ],
+      [
+       0.55,
+       3.0,
+       4.7
+      ]
+     ],
+     "stretch": null
+    }
+   },
+   "about": "Bus stop (bushalte): 4 m glass shelter with an anthracite frame, flat roof, back and one side glazed, bench inside, lit advertising panel at the open end (Light, emissive), and a stop pole with a blue / yellow sign (bus pictogram block, no text) and a timetable case.",
+   "frame": "point frame: origin on the ground at the shelter's road-side corner; +Z = the direction of travel of the buses stopping here; the shelter stands at x -1.5..0 (the traffic's right), its open front and the stop pole (x +0.3, downstream end) towards the road at x > 0",
+   "dims": {
+    "length": 4.0,
+    "depth": 1.5,
+    "height": 2.5900000000000003
+   },
+   "assembly": {
+    "Frame": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Roof": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Glass": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Bench": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "AdPanel": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Light": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Sign": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "attach": {
+    "stop_name_face": {
+     "centre": [
+      0.3,
+      2.85,
+      4.535
+     ],
+     "note": "the white/blue top band of the sign"
+    }
+   },
+   "use": {
+    "data": "OSM highway=bus_stop / public_transport=platform nodes (shelter=yes / bench=yes; no shelter -> only the Sign node), placed 1.5 m behind the kerb on the side of the stop, +Z along the road's direction of travel"
+   }
+  },
+  "bike_rack": {
+   "file": "res://assets/models/roadkit/bike_rack.glb",
+   "kind": "repeat",
+   "tris": 68,
+   "nodes": {
+    "Staple": {
+     "tris": 68,
+     "bounds": [
+      [
+       -0.025,
+       0.0,
+       -0.297
+      ],
+      [
+       0.025,
+       0.825,
+       0.297
+      ]
+     ],
+     "stretch": null
+    }
+   },
+   "about": "Bicycle stand (fietsnietje): galvanised inverted-U tube 0.8 m high, 0.55 m wide, with a lower cross bar; repeat in rows (two bikes per staple).",
+   "frame": "point frame: origin on the ground at the staple's centre; the staple lies in the y/z plane (bikes park along X beside it)",
+   "dims": {
+    "height": 0.8,
+    "width": 0.55,
+    "spacing": 0.9
+   },
+   "assembly": {
+    "Staple": {
+     "position": [
+      "0",
+      0,
+      "k * 0.9"
+     ],
+     "per": "k in 0..n-1 along the rack row"
+    }
+   },
+   "use": {
+    "data": "OSM amenity=bicycle_parking (capacity -> n = ceil(capacity / 2), bicycle_parking=stands); station squares, shops (along footways)"
+   }
+  },
+  "fuel_station": {
+   "file": "res://assets/models/roadkit/fuel_station.glb",
+   "kind": "building",
+   "tris": 728,
+   "nodes": {
+    "Canopy": {
+     "tris": 232,
+     "bounds": [
+      [
+       -11.0,
+       0.0,
+       -6.5
+      ],
+      [
+       11.0,
+       6.3,
+       6.5
+      ]
+     ],
+     "stretch": "x (0.7..1.4)"
+    },
+    "Fascia": {
+     "tris": 24,
+     "bounds": [
+      [
+       -11.07,
+       5.5,
+       -6.57
+      ],
+      [
+       11.07,
+       6.05,
+       6.57
+      ]
+     ],
+     "stretch": "x, tint",
+     "place": "same as Canopy; re-tint for other brands"
+    },
+    "Light": {
+     "tris": 24,
+     "bounds": [
+      [
+       -8.6,
+       5.165,
+       -4.3
+      ],
+      [
+       8.6,
+       5.165,
+       4.3
+      ]
+     ],
+     "stretch": null,
+     "emissive": [
+      1.0,
+      0.97,
+      0.88
+     ]
+    },
+    "PumpIsland": {
+     "tris": 260,
+     "bounds": [
+      [
+       -3.0,
+       0.0,
+       -0.7
+      ],
+      [
+       3.0,
+       2.0,
+       0.7
+      ]
+     ],
+     "stretch": null,
+     "place": "under the canopy at z = -3.5, 0, +3.5 (rows of islands along Z), x 0"
+    },
+    "Kiosk": {
+     "tris": 92,
+     "bounds": [
+      [
+       -8.32,
+       0.0,
+       -0.32
+      ],
+      [
+       8.32,
+       4.8,
+       10.32
+      ]
+     ],
+     "stretch": null,
+     "place": "beside the canopy, front facing the forecourt"
+    },
+    "GlassKiosk": {
+     "tris": 12,
+     "bounds": [
+      [
+       -7.5,
+       0.3,
+       -0.03
+      ],
+      [
+       7.5,
+       3.6,
+       0.0
+      ]
+     ],
+     "stretch": null,
+     "material": "glass",
+     "place": "same as Kiosk"
+    },
+    "Totem": {
+     "tris": 84,
+     "bounds": [
+      [
+       -0.92,
+       0.0,
+       -0.272
+      ],
+      [
+       0.92,
+       7.0,
+       0.272
+      ]
+     ],
+     "stretch": null,
+     "place": "at the forecourt entrance next to the road, faces along the road (rotate 90 deg)"
+    }
+   },
+   "about": "Fuel station (tankstation) of the fictional brand 'Polderpomp' (teal + orange, no text): 22 x 13 m canopy on four columns with a brand fascia and LED panels underneath (Light), a pump island (two dispensers, bollards) to repeat under the canopy, a 16 x 10 m kiosk shop with a glass front, and a 7 m price totem with three blank price fields (sign_digits W glyphs, both sides).",
+   "frame": "point frame per node, all modelled around the origin: Canopy / Fascia / Light centred on the canopy (long side along X); PumpIsland centred on one island (along X); Kiosk with its glass front on z 0 facing -Z, extending to +Z; Totem centred, faces +-Z",
+   "dims": {
+    "canopy": [
+     22.0,
+     13.0
+    ],
+    "canopy_clearance": 5.2,
+    "island": [
+     6.0,
+     1.4
+    ],
+    "kiosk": [
+     16.0,
+     10.0,
+     4.2
+    ],
+    "totem_height": 7.0
+   },
+   "assembly": {
+    "layout": "canopy at the forecourt centre (long side parallel to the road, 12 m from the kerb), PumpIsland x 3 at z -3.5 / 0 / 3.5 under it, Kiosk 6 m behind the canopy facing it, Totem at the entrance",
+    "Canopy": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Fascia": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "Light": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    },
+    "PumpIsland": {
+     "position": [
+      0,
+      0,
+      "z_i"
+     ],
+     "per": "island"
+    },
+    "Kiosk": {
+     "position": [
+      0,
+      0,
+      "12.5"
+     ]
+    },
+    "GlassKiosk": {
+     "position": [
+      0,
+      0,
+      "12.5"
+     ]
+    }
+   },
+   "attach": {
+    "price_faces": [
+     {
+      "centre": [
+       0.0,
+       4.4,
+       -0.255
+      ],
+      "size": [
+       1.5,
+       0.9
+      ],
+      "glyph_height": 0.5,
+      "glyphs": "W"
+     },
+     {
+      "centre": [
+       0.0,
+       3.3000000000000003,
+       -0.255
+      ],
+      "size": [
+       1.5,
+       0.9
+      ],
+      "glyph_height": 0.5,
+      "glyphs": "W"
+     },
+     {
+      "centre": [
+       0.0,
+       2.2,
+       -0.255
+      ],
+      "size": [
+       1.5,
+       0.9
+      ],
+      "glyph_height": 0.5,
+      "glyphs": "W"
+     }
+    ],
+    "brand": "fictional; never a real brand"
+   },
+   "use": {
+    "data": "OSM amenity=fuel (node or area; brand tags ignored): forecourt beside the road it is mapped on, truck stops (hgv=yes) get a second canopy; the generator flattens a 40 x 30 m pad like the company yards. Motorway service areas (highway=services) on A-roads"
+   }
+  },
+  "tree_oak": {
+   "file": "res://assets/models/roadkit/tree_oak.glb",
+   "kind": "tree",
+   "tris": 274,
+   "nodes": {
+    "Trunk": {
+     "tris": 34,
+     "bounds": [
+      [
+       -1.496,
+       -0.3,
+       -0.613
+      ],
+      [
+       1.403,
+       5.053,
+       0.904
+      ]
+     ],
+     "stretch": "uniform"
+    },
+    "Crown": {
+     "tris": 240,
+     "bounds": [
+      [
+       -3.553,
+       3.151,
+       -3.586
+      ],
+      [
+       3.778,
+       9.001,
+       3.874
+      ]
+     ],
+     "stretch": "uniform",
+     "tint": "multiply by a per-tree colour variation (as MapStreamer._trees does)"
+    }
+   },
+   "about": "English oak (zomereik): broad irregular crown of three lobes, ~10 m. Kit version of props.gd tree('oak'): faceted (icosphere) crown with per-face greens darkening downwards, chamfer-level detail like the infra kit.",
+   "frame": "point frame: origin on the ground at the trunk",
+   "dims": {
+    "height": 9.0,
+    "crown_width": 6.73
+   },
+   "assembly": {
+    "Trunk": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      "s",
+      "s",
+      "s"
+     ]
+    },
+    "Crown": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      "s",
+      "s",
+      "s"
+     ]
+    },
+    "s": "0.75..1.25 per tree (random from the position), yaw random"
+   },
+   "use": {
+    "data": "MapStreamer tree scatter (species picked by TREE_WEIGHTS), OSM natural=tree / tree_row (genus / leaf_type tags pick the species: Quercus oak, Tilia lime, Populus poplar, needleleaved conifer, Salix willow, Betula birch), landuse=forest / natural=wood"
+   }
+  },
+  "tree_lime": {
+   "file": "res://assets/models/roadkit/tree_lime.glb",
+   "kind": "tree",
+   "tris": 178,
+   "nodes": {
+    "Trunk": {
+     "tris": 18,
+     "bounds": [
+      [
+       -0.267,
+       -0.3,
+       -0.273
+      ],
+      [
+       0.267,
+       4.0,
+       0.273
+      ]
+     ],
+     "stretch": "uniform"
+    },
+    "Crown": {
+     "tris": 160,
+     "bounds": [
+      [
+       -3.215,
+       2.322,
+       -2.686
+      ],
+      [
+       3.002,
+       11.134,
+       3.127
+      ]
+     ],
+     "stretch": "uniform",
+     "tint": "multiply by a per-tree colour variation (as MapStreamer._trees does)"
+    }
+   },
+   "about": "Lime (linde): tall egg-shaped crown, the Dutch avenue / street tree, ~11.5 m. Kit version of props.gd tree('lime'): faceted (icosphere) crown with per-face greens darkening downwards, chamfer-level detail like the infra kit.",
+   "frame": "point frame: origin on the ground at the trunk",
+   "dims": {
+    "height": 11.13,
+    "crown_width": 6.22
+   },
+   "assembly": {
+    "Trunk": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      "s",
+      "s",
+      "s"
+     ]
+    },
+    "Crown": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      "s",
+      "s",
+      "s"
+     ]
+    },
+    "s": "0.75..1.25 per tree (random from the position), yaw random"
+   },
+   "use": {
+    "data": "MapStreamer tree scatter (species picked by TREE_WEIGHTS), OSM natural=tree / tree_row (genus / leaf_type tags pick the species: Quercus oak, Tilia lime, Populus poplar, needleleaved conifer, Salix willow, Betula birch), landuse=forest / natural=wood"
+   }
+  },
+  "tree_poplar": {
+   "file": "res://assets/models/roadkit/tree_poplar.glb",
+   "kind": "tree",
+   "tris": 178,
+   "nodes": {
+    "Trunk": {
+     "tris": 18,
+     "bounds": [
+      [
+       -0.248,
+       -0.3,
+       -0.254
+      ],
+      [
+       0.248,
+       4.0,
+       0.254
+      ]
+     ],
+     "stretch": "uniform"
+    },
+    "Crown": {
+     "tris": 160,
+     "bounds": [
+      [
+       -1.717,
+       1.683,
+       -1.68
+      ],
+      [
+       1.727,
+       16.493,
+       1.537
+      ]
+     ],
+     "stretch": "uniform",
+     "tint": "multiply by a per-tree colour variation (as MapStreamer._trees does)"
+    }
+   },
+   "about": "Lombardy / black poplar (populier): narrow column along polder roads and canals, ~16 m. Kit version of props.gd tree('poplar'): faceted (icosphere) crown with per-face greens darkening downwards, chamfer-level detail like the infra kit.",
+   "frame": "point frame: origin on the ground at the trunk",
+   "dims": {
+    "height": 16.49,
+    "crown_width": 3.44
+   },
+   "assembly": {
+    "Trunk": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      "s",
+      "s",
+      "s"
+     ]
+    },
+    "Crown": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      "s",
+      "s",
+      "s"
+     ]
+    },
+    "s": "0.75..1.25 per tree (random from the position), yaw random"
+   },
+   "use": {
+    "data": "MapStreamer tree scatter (species picked by TREE_WEIGHTS), OSM natural=tree / tree_row (genus / leaf_type tags pick the species: Quercus oak, Tilia lime, Populus poplar, needleleaved conifer, Salix willow, Betula birch), landuse=forest / natural=wood"
+   }
+  },
+  "tree_conifer": {
+   "file": "res://assets/models/roadkit/tree_conifer.glb",
+   "kind": "tree",
+   "tris": 99,
+   "nodes": {
+    "Trunk": {
+     "tris": 15,
+     "bounds": [
+      [
+       -0.208,
+       -0.3,
+       -0.18
+      ],
+      [
+       0.21,
+       1.8,
+       0.22
+      ]
+     ],
+     "stretch": "uniform"
+    },
+    "Crown": {
+     "tris": 84,
+     "bounds": [
+      [
+       -2.523,
+       1.3,
+       -2.73
+      ],
+      [
+       2.8,
+       11.1,
+       2.73
+      ]
+     ],
+     "stretch": "uniform",
+     "tint": "multiply by a per-tree colour variation (as MapStreamer._trees does)"
+    }
+   },
+   "about": "Spruce / pine (naaldboom): four stacked cones, ~10.5 m. Kit version of props.gd tree('conifer'): faceted (icosphere) crown with per-face greens darkening downwards, chamfer-level detail like the infra kit.",
+   "frame": "point frame: origin on the ground at the trunk",
+   "dims": {
+    "height": 11.1,
+    "crown_width": 5.32
+   },
+   "assembly": {
+    "Trunk": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      "s",
+      "s",
+      "s"
+     ]
+    },
+    "Crown": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      "s",
+      "s",
+      "s"
+     ]
+    },
+    "s": "0.75..1.25 per tree (random from the position), yaw random"
+   },
+   "use": {
+    "data": "MapStreamer tree scatter (species picked by TREE_WEIGHTS), OSM natural=tree / tree_row (genus / leaf_type tags pick the species: Quercus oak, Tilia lime, Populus poplar, needleleaved conifer, Salix willow, Betula birch), landuse=forest / natural=wood"
+   }
+  },
+  "tree_willow": {
+   "file": "res://assets/models/roadkit/tree_willow.glb",
+   "kind": "tree",
+   "tris": 110,
+   "nodes": {
+    "Trunk": {
+     "tris": 30,
+     "bounds": [
+      [
+       -0.55,
+       -0.3,
+       -0.476
+      ],
+      [
+       0.55,
+       2.2,
+       0.476
+      ]
+     ],
+     "stretch": "uniform"
+    },
+    "Crown": {
+     "tris": 80,
+     "bounds": [
+      [
+       -2.179,
+       1.765,
+       -2.006
+      ],
+      [
+       2.181,
+       5.172,
+       2.199
+      ]
+     ],
+     "stretch": "uniform",
+     "tint": "multiply by a per-tree colour variation (as MapStreamer._trees does)"
+    }
+   },
+   "about": "Pollard willow (knotwilg): short fat trunk with a ball of shoots, along ditches, ~5 m. Kit version of props.gd tree('willow'): faceted (icosphere) crown with per-face greens darkening downwards, chamfer-level detail like the infra kit.",
+   "frame": "point frame: origin on the ground at the trunk",
+   "dims": {
+    "height": 5.17,
+    "crown_width": 4.36
+   },
+   "assembly": {
+    "Trunk": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      "s",
+      "s",
+      "s"
+     ]
+    },
+    "Crown": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      "s",
+      "s",
+      "s"
+     ]
+    },
+    "s": "0.75..1.25 per tree (random from the position), yaw random"
+   },
+   "use": {
+    "data": "MapStreamer tree scatter (species picked by TREE_WEIGHTS), OSM natural=tree / tree_row (genus / leaf_type tags pick the species: Quercus oak, Tilia lime, Populus poplar, needleleaved conifer, Salix willow, Betula birch), landuse=forest / natural=wood"
+   }
+  },
+  "tree_birch": {
+   "file": "res://assets/models/roadkit/tree_birch.glb",
+   "kind": "tree",
+   "tris": 183,
+   "nodes": {
+    "Trunk": {
+     "tris": 23,
+     "bounds": [
+      [
+       -0.161,
+       -0.3,
+       -0.139
+      ],
+      [
+       0.162,
+       4.6,
+       0.17
+      ]
+     ],
+     "stretch": "uniform"
+    },
+    "Crown": {
+     "tris": 160,
+     "bounds": [
+      [
+       -2.076,
+       3.123,
+       -1.891
+      ],
+      [
+       2.112,
+       10.171,
+       1.774
+      ]
+     ],
+     "stretch": "uniform",
+     "tint": "multiply by a per-tree colour variation (as MapStreamer._trees does)"
+    }
+   },
+   "about": "Birch (berk): white trunk, light open crown, ~10 m. Kit version of props.gd tree('birch'): faceted (icosphere) crown with per-face greens darkening downwards, chamfer-level detail like the infra kit.",
+   "frame": "point frame: origin on the ground at the trunk",
+   "dims": {
+    "height": 10.17,
+    "crown_width": 4.19
+   },
+   "assembly": {
+    "Trunk": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      "s",
+      "s",
+      "s"
+     ]
+    },
+    "Crown": {
+     "position": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      "s",
+      "s",
+      "s"
+     ]
+    },
+    "s": "0.75..1.25 per tree (random from the position), yaw random"
+   },
+   "use": {
+    "data": "MapStreamer tree scatter (species picked by TREE_WEIGHTS), OSM natural=tree / tree_row (genus / leaf_type tags pick the species: Quercus oak, Tilia lime, Populus poplar, needleleaved conifer, Salix willow, Betula birch), landuse=forest / natural=wood"
+   }
+  }
+ }
+}
