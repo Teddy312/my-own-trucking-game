@@ -17,7 +17,7 @@ At the start of a session and before starting the next work-order item: db_list 
 updatedAt newer than the last check below, and search the project's chats (recent_chats / conversation_search
 "brainstorm") for new decisions. Fold changes into the work order in the project doc
 `claude/architecture-and-setup.md`, tell Jessie what changed, then update the date here.
-Last check: 2026-11-20 11:20 UTC (new since the previous check: work-order step 0c "Truck scale & turning" in the doc - EU turning circle test first, vehicle sizes, swept-path check per junction, rulebook lane widening; brainstorm advises running the turning circle test first).
+Last check: 2026-11-20 15:50 UTC (nothing new since 11:20; the "More low-poly detail" column - 3D BAG roofs, facades by age, recessed windows, baked AO, street furniture - guides the environment work).
 
 ## Bug reports
 The user presses B in-game (not F8: the Godot editor uses F7-F9 to pause/stop the game). Reports land in
@@ -295,6 +295,21 @@ When the user reports a bug:
   nearby yards). F6 = scripts/ui/route_tester.gd (teleport to a company, GPS to another, optional trailer).
   Maps without yards fall back to v1 beacons. Trailer kinds: BOX, TANK, CONTAINER, REEFER, CURTAIN (cargo.json).
   job_test (seed arg, default 7) covers drive, dock delivery, pickup coupling, ask->skip, hitched start.
+- Environment models (2026-11-20): build_map writes tile section 9 BSTYLE (per building: kind B_* = generic/house/
+  apartments/industrial/office/greenhouse/church/tank/shed/farm, roof R_* flat/gabled/hipped/pyramidal from roof:shape
+  or Dutch defaults, levels, seed, roof height, roof rectangle = minimum rotated rectangle + ridge angle;
+  Builder._building_roofs: pitched only when the footprint fills >= 82 % of its rectangle and hw within limits; houses
+  touching neighbours (terraces) get the ridge across the shared walls; house wall height defaults to 6 m, roof on top)
+  and section 10 PROPS (Builder._build_props: lamp posts every 32-36 m on the right of urban tertiary-and-up /
+  residential roads with >= 3 buildings within 45 m, hectometre posts every 100 m on motorway carriageways; not on
+  structures, inside roads or buildings). Game: scripts/map/building_gen.gd (BuildingGen.build: walls + plinth,
+  parapets, rooftop units, pitched roofs with overhangs + dark undersides, terraces share one roof colour per
+  ridge line, Venlo greenhouse roofs, tank cones; windows/doors/loading doors in a separate "Windows" mesh drawn
+  to MapStreamer.WINDOW_RANGE 450 m, max 300k tris per tile). Maps without section 9 still get flat roofs.
+  scripts/world/props.gd: tree species (oak, lime, poplar, conifer, pollard willow, birch; faceted crowns), lamp,
+  hm post, turbine (tapered tower, nacelle, twisted blades). MapStreamer._trees = one MultiMesh per species
+  (picked from the position, TREE_WEIGHTS) with per-tree colour variation; _props = MultiMesh per prop kind.
+  Preview without a map: tests/env_shot.tscn -- out.png [street|south|trees|top|far].
 - Known limits: open North Sea missing (extractor skips natural=coastline), rail bridges are not raised
   (rails follow the AHN ground). AHN only covers the Rotterdam blocks above.
 

@@ -16,6 +16,8 @@ static func build(blob: PackedByteArray) -> Dictionary:
 		return out
 	var count := blob.decode_u32(4)
 	var o := 8
+	var bld := PackedByteArray()
+	var bstyle := PackedByteArray()
 	for s in count:
 		var typ := blob.decode_u32(o)
 		var length := blob.decode_u32(o + 4)
@@ -25,11 +27,15 @@ static func build(blob: PackedByteArray) -> Dictionary:
 			1: out.flat = _flat(p)
 			2: out.ground_indices = p.decode_u32(0)
 			3: out.walls = _walls(p)
-			4: out.buildings = _buildings(p)
+			4: bld = p
 			5: out.trees = p.slice(4).to_float32_array()
 			6: out.turbines = p.slice(4).to_float32_array()
 			7: out.structures = _lit(p)
 			8: out.road_collision = p.slice(4).to_vector3_array()
+			9: bstyle = p
+			10: out.props = p.slice(4).to_float32_array()
+	if not bld.is_empty():
+		out.buildings = BuildingGen.build(bld, bstyle)
 	var faces := PackedVector3Array()
 	if out.has("flat") and out.has("ground_indices"):
 		faces.append_array(_ground_faces(out.flat, out.ground_indices))
@@ -105,56 +111,6 @@ static func _walls(p: PackedByteArray) -> Array:
 		var b1 := Vector3(c.x, w[i + 6], c.y)
 		b.quad(t0, t1, b1, b0, n, QUAY_COLOR if w[i + 7] < 0.5 else BANK_COLOR)
 	return b.arrays()
-
-
-## Extruded buildings: walls + flat roof, flat shaded. Also wall collision faces.
-static func _buildings(p: PackedByteArray) -> Dictionary:
-	var n := p.decode_u32(0)
-	var o := 4
-	var heights := p.slice(o, o + n * 4).to_float32_array()
-	o += n * 4
-	var bases := p.slice(o, o + n * 4).to_float32_array()
-	o += n * 4
-	var cols := p.slice(o, o + n * 16).to_color_array()
-	o += n * 16
-	var offs := p.slice(o, o + (n + 1) * 4).to_int32_array()
-	o += (n + 1) * 4
-	var pts := p.slice(o).to_vector2_array()
-	var b := _Buf.new()
-	var coll := PackedVector3Array()
-	for i in n:
-		var a := offs[i]
-		var e := offs[i + 1]
-		var h := heights[i]
-		var base := bases[i]
-		var col := cols[i]
-		var wall := col
-		var poly := pts.slice(a, e)
-		var cnt := poly.size()
-		# Walls. Footprints are CCW in E/N, i.e. outside is to the right of each edge.
-		for k in cnt:
-			var p0 := poly[k]
-			var p1 := poly[(k + 1) % cnt]
-			var d := p1 - p0
-			if d.length_squared() < 0.0001:
-				continue
-			var nrm := Vector3(-d.y, 0.0, d.x).normalized()
-			var shade := 0.82 + 0.18 * absf(nrm.dot(Vector3(0.6, 0.0, 0.8)))
-			var top0 := Vector3(p0.x, h, p0.y)
-			var top1 := Vector3(p1.x, h, p1.y)
-			var bot0 := Vector3(p0.x, base, p0.y)
-			var bot1 := Vector3(p1.x, base, p1.y)
-			b.quad(top0, top1, bot1, bot0, nrm, wall * Color(shade, shade, shade))
-			coll.append_array([top0, top1, bot1, top0, bot1, bot0])
-		# Roof
-		var tri := Geometry2D.triangulate_polygon(poly)
-		var roof := col.lerp(ROOF_TINT, 0.55)
-		for k in range(0, tri.size(), 3):
-			var r0 := poly[tri[k]]
-			var r1 := poly[tri[k + 1]]
-			var r2 := poly[tri[k + 2]]
-			b.tri(Vector3(r0.x, h, r0.y), Vector3(r1.x, h, r1.y), Vector3(r2.x, h, r2.y), Vector3.UP, roof)
-	return {"mesh": b.arrays(), "collision": coll}
 
 
 ## Non-indexed, flat-shaded triangle buffer.

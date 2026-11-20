@@ -33,6 +33,8 @@ const COLL_BUDGET_US := 3000
 var _materials := {}
 
 
+const WINDOW_RANGE := 450.0     # windows/doors on buildings are drawn up to this distance
+
 func _init(map_pack: MapPack) -> void:
 	pack = map_pack
 	name = "Map"
@@ -226,10 +228,20 @@ func _make_tile_node(t: Vector2i, data: Dictionary) -> Node3D:
 		node.add_child(_mesh_instance("Quays", data.walls, mat, true))
 	if data.has("buildings"):
 		node.add_child(_mesh_instance("Buildings", data.buildings.mesh, mat, true))
+		if (data.buildings.windows[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() > 0:
+			var wi := _mesh_instance("Windows", data.buildings.windows, mat, false)
+			wi.visibility_range_end = WINDOW_RANGE
+			wi.visibility_range_end_margin = 60.0
+			wi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+			node.add_child(wi)
+	if data.has("props") and data.props.size() > 0:
+		for mmi in _props(data.props):
+			node.add_child(mmi)
 	if data.has("structures"):
 		node.add_child(_mesh_instance("Structures", data.structures, mat, true))
 	if data.has("trees") and data.trees.size() > 0:
-		node.add_child(_trees(data.trees))
+		for mmi in _trees(data.trees):
+			node.add_child(mmi)
 	if data.has("turbines"):
 		var tb: PackedFloat32Array = data.turbines
 		for i in range(0, tb.size(), 4):
@@ -319,20 +331,75 @@ func _mesh_instance(n: String, arrays: Array, mat: Material, shadows: bool) -> M
 	return mi
 
 
-func _trees(tr: PackedFloat32Array) -> MultiMeshInstance3D:
+## Trees: one MultiMesh per species (Props.TREES, picked from the position), with a slight colour
+## variation per tree.
+func _trees(tr: PackedFloat32Array) -> Array:
 	var count := tr.size() / 4
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = Props.broadleaf()
-	mm.instance_count = count
+	var by_kind := {}
+	var cum: Array = []
+	var acc := 0.0
+	for wgt in Props.TREE_WEIGHTS:
+		acc += wgt
+		cum.append(acc)
 	for i in count:
 		var k := i * 4
-		var s := tr[k + 3]
-		var b := Basis(Vector3.UP, fmod(tr[k] * 13.37 + tr[k + 1] * 7.1, TAU)).scaled(Vector3(s, s, s))
-		mm.set_instance_transform(i, Transform3D(b, Vector3(tr[k], tr[k + 2] - 0.1, tr[k + 1])))
-	var mmi := MultiMeshInstance3D.new()
-	mmi.name = "Trees"
-	mmi.multimesh = mm
-	mmi.visibility_range_end = 1600.0
-	return mmi
+		var h := absi(hash(Vector2i(int(tr[k] * 10.0), int(tr[k + 1] * 10.0)))) % 10000
+		var r := float(h) / 10000.0 * acc
+		var kind := 0
+		while kind < cum.size() - 1 and r > cum[kind]:
+			kind += 1
+		if not by_kind.has(kind):
+			by_kind[kind] = []
+		by_kind[kind].append(i)
+	var out := []
+	for kind in by_kind:
+		var ids: Array = by_kind[kind]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.mesh = Props.tree(Props.TREES[kind])
+		mm.instance_count = ids.size()
+		for j in ids.size():
+			var k: int = ids[j] * 4
+			var s := tr[k + 3]
+			var yaw := fmod(tr[k] * 13.37 + tr[k + 1] * 7.1, TAU)
+			var b := Basis(Vector3.UP, yaw).scaled(Vector3(s, s * (0.9 + fmod(tr[k] * 3.1, 0.2)), s))
+			mm.set_instance_transform(j, Transform3D(b, Vector3(tr[k], tr[k + 2] - 0.1, tr[k + 1])))
+			var v := 0.88 + fmod(absf(tr[k + 1] * 5.3 + tr[k] * 1.7), 0.24)
+			mm.set_instance_color(j, Color(v, v * (0.97 + fmod(tr[k] * 0.7, 0.06)), v * 0.95))
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "Trees_" + Props.TREES[kind]
+		mmi.multimesh = mm
+		mmi.visibility_range_end = 1600.0
+		out.append(mmi)
+	return out
+
+
+## Street furniture (tile section 10): lamp posts, hectometre posts.
+func _props(pr: PackedFloat32Array) -> Array:
+	var meshes := [Props.lamp(), Props.hm_post()]
+	var by_kind := {}
+	for i in range(0, pr.size(), 5):
+		var kind := int(pr[i + 4])
+		if kind < 0 or kind >= meshes.size():
+			continue
+		if not by_kind.has(kind):
+			by_kind[kind] = []
+		by_kind[kind].append(i)
+	var out := []
+	for kind in by_kind:
+		var ids: Array = by_kind[kind]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = meshes[kind]
+		mm.instance_count = ids.size()
+		for j in ids.size():
+			var i: int = ids[j]
+			mm.set_instance_transform(j, Transform3D(Basis(Vector3.UP, pr[i + 3]), Vector3(pr[i], pr[i + 2], pr[i + 1])))
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = ["Lamps", "HmPosts"][kind]
+		mmi.multimesh = mm
+		mmi.visibility_range_end = 900.0 if kind == 0 else 400.0
+		out.append(mmi)
+	return out
 

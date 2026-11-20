@@ -188,7 +188,12 @@ def apply_yards(B, yards, tile_of):
     for y in yards:
         wh = shapely.orient_polygons(y["warehouse"])
         c = wh.centroid
-        B.bld_by_tile[tile_of(c.x, c.y)].append((wh, y["h"] + WAREHOUSE_H, C_WAREHOUSE, y["h"] - 0.5))
+        rect = np.asarray(wh.minimum_rotated_rectangle.exterior.coords)[:4]
+        e1, e2 = rect[1] - rect[0], rect[2] - rect[1]
+        ax = e1 if np.hypot(*e1) >= np.hypot(*e2) else e2
+        style = (3, 0, 3, 0.0, c.x, c.y, max(np.hypot(*e1), np.hypot(*e2)) / 2,
+                 min(np.hypot(*e1), np.hypot(*e2)) / 2, float(np.arctan2(ax[1], ax[0])))   # industrial, flat
+        B.bld_by_tile[tile_of(c.x, c.y)].append((wh, y["h"] + WAREHOUSE_H, C_WAREHOUSE, y["h"] - 0.5, style))
     # trees
     B.R.trees_src = [g.difference(clear) for g in B.R.trees_src]
     B.R.trees_src = [g for g in B.R.trees_src if not g.is_empty]

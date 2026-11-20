@@ -33,6 +33,10 @@ Tile blob layout (little endian), see scripts/map/tile_builder.gd:
     6 TURBINES u32 n, f32[n*4] (x, z, y, hub height)
     7 LIT      u32 nv, f32[nv*3] pos, f32[nv*3] normal, f32[nv*4] colour   (bridge/tunnel structures)
     8 COLL     u32 nv, f32[nv*3] triangle vertices                         (decks, ramps, walls, pillars)
+    9 BSTYLE   u32 n (= BUILDING n), per building: u8 kind, u8 roof, u8 levels, u8 seed,
+               f32 roof height, f32 cx, f32 cz, f32 half length, f32 half width, f32 ridge angle
+               (rad, in the x/z plane; the roof sits on that rectangle). kind: B_* below; roof: R_*
+   10 PROPS    u32 n, f32[n*5] (x, z, y, yaw, kind)   kind: P_LAMP, P_HM (hectometre post)
 """
 import argparse
 import gzip
@@ -285,6 +289,57 @@ RESIDENTIAL_TYPES = {"house", "detached", "semidetached_house", "terrace", "resi
 INDUSTRIAL_TYPES = {"industrial", "warehouse", "hangar", "manufacture", "storage_tank", "silo", "factory",
                     "transportation", "service", "barn", "farm_auxiliary", "greenhouse"}
 
+# building kinds + roof shapes (tile section 9, read by scripts/map/tile_builder.gd)
+B_GENERIC, B_HOUSE, B_APARTMENTS, B_INDUSTRIAL, B_OFFICE, B_GREENHOUSE, B_CHURCH, B_TANK, B_SHED, B_FARM = range(10)
+R_FLAT, R_GABLED, R_HIPPED, R_PYRAMIDAL = range(4)
+P_LAMP, P_HM = 0, 1
+HOUSE_TYPES = {"house", "detached", "semidetached_house", "terrace", "bungalow"}
+SHED_TYPES = {"garage", "garages", "shed", "carport", "roof", "hut", "kiosk", "toilets", "cabin"}
+OFFICE_TYPES = {"office", "commercial", "retail", "hospital", "school", "university", "hotel", "public",
+                "civic", "government", "supermarket", "kindergarten", "college", "train_station"}
+ROOF_TAGS = {"flat": R_FLAT, "gabled": R_GABLED, "hipped": R_HIPPED, "pyramidal": R_PYRAMIDAL,
+             "half-hipped": R_HIPPED, "gambrel": R_GABLED, "mansard": R_HIPPED, "saltbox": R_GABLED,
+             "skillion": R_FLAT, "dome": R_FLAT, "round": R_FLAT, "onion": R_PYRAMIDAL}
+
+
+def building_kind(t, area, h):
+    b = t.get("building", "yes")
+    if t.get("man_made") in ("storage_tank", "silo") or b in ("storage_tank", "silo"):
+        return B_TANK
+    if b == "greenhouse":
+        return B_GREENHOUSE
+    if b in ("church", "cathedral", "chapel") or t.get("amenity") == "place_of_worship":
+        return B_CHURCH
+    if b in HOUSE_TYPES or (b == "residential" and area < 250):
+        return B_HOUSE
+    if b in ("apartments", "residential", "dormitory"):
+        return B_APARTMENTS
+    if b in ("farm", "barn", "farm_auxiliary", "stable", "cowshed"):
+        return B_FARM
+    if b in SHED_TYPES:
+        return B_SHED
+    if b in INDUSTRIAL_TYPES or (area > 1500 and b == "yes"):
+        return B_INDUSTRIAL
+    if b in OFFICE_TYPES or h > 25:
+        return B_OFFICE
+    if b == "yes" and area < 60:
+        return B_SHED
+    if b == "yes" and area < 220:
+        return B_HOUSE
+    return B_GENERIC
+
+
+def building_roof(t, kind):
+    """(roof shape, roof height or None, total height tagged?) from the tags / Dutch defaults."""
+    shape = ROOF_TAGS.get(t.get("roof:shape"))
+    rh = parse_float(t.get("roof:height"))
+    if rh is None and parse_float(t.get("roof:levels")):
+        rh = parse_float(t.get("roof:levels")) * 2.6
+    if shape is None:
+        shape = R_GABLED if kind in (B_HOUSE, B_FARM, B_CHURCH) else R_FLAT
+    return shape, rh
+
+
 def building_style(t, area, oid):
     b = t.get("building", "yes")
     h = parse_float(t.get("height"))
@@ -299,7 +354,7 @@ def building_style(t, area, oid):
         return h, TANK[oid % len(TANK)]
     if h is None:
         if b in ("house", "detached", "semidetached_house", "terrace", "bungalow", "farm"):
-            h = 7.5
+            h = 6.0 if b != "bungalow" else 3.2    # walls; the pitched roof goes on top
         elif b in ("apartments", "residential", "dormitory"):
             h = 14.0
         elif b in ("garage", "garages", "shed", "carport", "roof", "hut", "kiosk", "toilets", "cabin"):
@@ -728,7 +783,16 @@ def _load_area(R, o, t):
         if p.area < 6:
             return
         h, col = building_style(t, p.area, o["oid"])
-        R.buildings.append((shapely.orient_polygons(Polygon(p.exterior)), h, col))
+        kind = building_kind(t, p.area, h)
+        roof, rh = building_roof(t, kind)
+        if rh is not None and t.get("height"):
+            h = max(2.6, h - rh)                 # tagged height includes the roof
+        lv = parse_float(t.get("building:levels"))
+        levels = int(lv) if lv else max(1, int(round(h / 3.0)))
+        if kind == B_GREENHOUSE:
+            col = (0.70, 0.78, 0.80, 1.0)
+        R.buildings.append((shapely.orient_polygons(Polygon(p.exterior)), h, col,
+                            (kind, roof, min(levels, 60), rh)))
         return
     if is_water_area(t):
         g = _poly_from_rings(o["rings"])
@@ -822,6 +886,7 @@ class Builder:
         self.lu_trees = {k: (v, shapely.STRtree(v)) for k, v in R.landuse.items()}
         self.trees_tree = shapely.STRtree(R.trees_src) if R.trees_src else None
         self._fit_buildings_under_bridges()
+        self._building_roofs()
         # bin point features by tile
         self.bld_by_tile = defaultdict(list)
         for b in R.buildings:
@@ -857,6 +922,8 @@ class Builder:
         self.low_by_tile = defaultdict(list)     # (road, quad): near-grade parts of ramps, draped
         self._build_elevated()
         self._build_guardrails()
+        self.props_by_tile = defaultdict(list)
+        self._build_props()
         print(f"  done ({time.time() - t0:.0f}s)", flush=True)
 
     # ---- terrain -------------------------------------------------------------------
@@ -1459,6 +1526,144 @@ class Builder:
         left, right, _ = self._edges(r)
         return shapely.make_valid(Polygon(np.vstack([left, right[::-1]])))
 
+    def _building_roofs(self):
+        """Roof rectangle + ridge per building: R.buildings entries become (polygon, top y, colour,
+        base y, style) with style = (kind, roof, levels, roof height, cx, cy, half length, half width,
+        ridge angle in E/N). Pitched roofs need a footprint that is nearly its minimum rectangle;
+        terraced houses (walls shared with neighbours) get the ridge across the shared walls."""
+        blds = self.R.buildings
+        if not blds:
+            return
+        polys = np.array([b[0] for b in blds], dtype=object)
+        tree = shapely.STRtree(polys)
+        shared = defaultdict(list)          # building -> unit directions of walls touching a neighbour
+        ai, bj = tree.query(polys, predicate="dwithin", distance=0.4)
+        pitched = {k for k, b in enumerate(blds) if b[4][1] != R_FLAT}
+        group = list(range(len(blds)))      # terraces: houses sharing walls share one roof colour
+
+        def find(x):
+            while group[x] != x:
+                group[x] = group[group[x]]
+                x = group[x]
+            return x
+        for a, b in zip(ai, bj):
+            if a == b or a not in pitched:
+                continue
+            x = polys[a].exterior.intersection(polys[b].buffer(0.4, quad_segs=1))
+            for ln in getattr(x, "geoms", [x]):
+                if ln.geom_type == "LineString" and ln.length > 2.0:
+                    if b in pitched and blds[a][4][0] == blds[b][4][0]:
+                        group[find(a)] = find(b)
+                    c = np.asarray(ln.coords)
+                    d = c[-1] - c[0]
+                    nd = np.hypot(*d)
+                    if nd > 1e-6:
+                        shared[a].append((d / nd, ln.length))
+        out, n_pitch = [], 0
+        for k, (poly, top, col, base, st) in enumerate(blds):
+            kind, roof, levels, rh = st
+            rect = poly.minimum_rotated_rectangle
+            rc = np.asarray(rect.exterior.coords)[:4]
+            e1, e2 = rc[1] - rc[0], rc[2] - rc[1]
+            l1, l2 = float(np.hypot(*e1)), float(np.hypot(*e2))
+            cx, cy = rc.mean(axis=0)
+            if l1 < 1e-3 or l2 < 1e-3:
+                out.append((poly, top, col, base, (kind, R_FLAT, levels, 0.0, cx, cy, 0.0, 0.0, 0.0)))
+                continue
+            # ridge along the long side, unless shared walls say otherwise (terraces)
+            ax, hl, hw = (e1 / l1, l1 / 2, l2 / 2) if l1 >= l2 else (e2 / l2, l2 / 2, l1 / 2)
+            if shared.get(k):
+                acc = np.zeros(2)
+                for d, w in shared[k]:
+                    if d @ ax < 0:
+                        d = -d
+                    acc += d * w
+                # shared walls run front to back: the ridge runs across them
+                if abs(acc @ ax) > abs(acc[0] * -ax[1] + acc[1] * ax[0]):
+                    ax, hl, hw = np.array([-ax[1], ax[0]]), hw, hl
+            fill = poly.area / max(rect.area, 1e-6)
+            limit = {B_HOUSE: 9.0, B_FARM: 16.0, B_CHURCH: 14.0}.get(kind, 9.0)
+            if roof != R_FLAT and (fill < 0.82 or hw > limit or hw < 2.0):
+                roof = R_FLAT
+            if roof == R_GABLED and hl < hw * 1.05 and not shared.get(k):
+                roof = R_PYRAMIDAL if kind != B_CHURCH else R_GABLED
+            if roof != R_FLAT:
+                if rh is None:
+                    rh = hw * (1.25 if kind == B_CHURCH else (0.6 if kind == B_FARM else 0.85))
+                rh = float(np.clip(rh, 1.2, 14.0))
+                n_pitch += 1
+            else:
+                rh = 0.0
+            ang = math.atan2(ax[1], ax[0])
+            g = blds[find(k)][0].centroid
+            gseed = (int(abs(g.x) * 7 + abs(g.y) * 13)) & 255
+            out.append((poly, top, col, base, (kind, roof, levels, rh, cx, cy, hl, hw, ang, gseed)))
+        self.R.buildings = out
+        print(f"  building roofs: {n_pitch:,} pitched of {len(out):,}", flush=True)
+
+    def _build_props(self):
+        """Street furniture (tile section 10): lamp posts every 32 m on the right of urban
+        tertiary-and-up/residential roads (3+ buildings within 45 m), hectometre posts every 100 m
+        on the right of motorway carriageways. Not on structures or inside other roads."""
+        roads = self.R.roads
+        bpolys = np.array([b[0] for b in self.R.buildings], dtype=object)
+        btree = shapely.STRtree(bpolys) if len(bpolys) else None
+        lamp_cls = {"primary", "secondary", "tertiary", "unclassified", "residential", "trunk",
+                    "primary_link", "secondary_link", "tertiary_link"}
+        n_lamp = n_hm = 0
+        for i, r in enumerate(roads):
+            cls = r["cls"]
+            hm = cls == "motorway" and r["oneway"]
+            lamp = cls in lamp_cls
+            if not (hm or lamp) or len(r["c"]) < 2 or r["H"] != 0 or r["tags"].get("junction"):
+                continue
+            left, right, z = self._edges(r)
+            e0, e1 = r.get("_ext", (False, False))
+            nrm = r["n"]
+            if e0:
+                nrm = np.vstack([nrm[:1], nrm])
+            if e1:
+                nrm = np.vstack([nrm, nrm[-1:]])
+            rel = self._pad_ends(r, r["rel"]) if r["elev"] else np.zeros(len(z))
+            seg = np.hypot(*np.diff(right, axis=0).T)
+            s = np.concatenate([[0.0], np.cumsum(seg)])
+            if s[-1] < 10.0:
+                continue
+            step, off = (100.0, 1.4) if hm else ((32.0 if cls != "residential" else 36.0), 1.1)
+            phase = (r["id"] * 7.31) % step
+            ss = np.arange(phase, s[-1] - 2.0, step)
+            if not len(ss):
+                continue
+            px = np.interp(ss, s, right[:, 0])
+            py = np.interp(ss, s, right[:, 1])
+            nx = -np.interp(ss, s, nrm[:, 0])     # right side: outward = -left normal
+            ny = -np.interp(ss, s, nrm[:, 1])
+            nl = np.maximum(np.hypot(nx, ny), 1e-6)
+            nx, ny = nx / nl, ny / nl
+            pz = np.interp(ss, s, z)
+            prel = np.interp(ss, s, rel)
+            pos = np.column_stack([px + nx * off, py + ny * off])
+            ok = np.abs(prel) < 0.3
+            pts = shapely.points(pos)
+            pi, gi = self.road_tree.query(pts, predicate="within")
+            ok[pi] = False
+            if btree is not None:
+                bi, _ = btree.query(pts, predicate="dwithin", distance=0.6)
+                ok[bi] = False
+                if lamp and not hm:
+                    ci, _ = btree.query(pts, predicate="dwithin", distance=45.0)
+                    near = np.bincount(ci, minlength=len(pts))
+                    ok &= near >= 3
+            for k in np.nonzero(ok)[0]:
+                yaw = math.atan2(-nx[k], ny[k])    # prop faces the road
+                e, n = float(pos[k, 0]), float(pos[k, 1])
+                self.props_by_tile[tile_of(e, n)].append((e, n, float(pz[k]), yaw, P_HM if hm else P_LAMP))
+                if hm:
+                    n_hm += 1
+                else:
+                    n_lamp += 1
+        print(f"  props: {n_lamp:,} lamp posts, {n_hm:,} hectometre posts", flush=True)
+
     def _fit_buildings_under_bridges(self):
         """Buildings stand on the terrain (base below the lowest corner). Buildings mapped
         under a viaduct are cut to fit below the deck (or dropped).
@@ -1481,7 +1686,7 @@ class Builder:
             if roads[r_idx]["elev"] and len(roads[r_idx]["rel"]) and roads[r_idx]["rel"].max() > 2.0:
                 hits[b_idx].append(r_idx)
         kept, cut, dropped = [], 0, 0
-        for k, (poly, h, col) in enumerate(self.R.buildings):
+        for k, (poly, h, col, style) in enumerate(self.R.buildings):
             base = float(mn[k]) - 0.3
             top = float(mean[k]) + h
             if k in hits:
@@ -1495,7 +1700,8 @@ class Builder:
                         continue
                     top = limit
                     cut += 1
-            kept.append((poly, top, col, base))
+                    style = (style[0], R_FLAT, style[2], None)
+            kept.append((poly, top, col, base, style))
         self.R.buildings = kept
         print(f"  buildings under bridges: {cut} lowered, {dropped} removed", flush=True)
 
@@ -2641,6 +2847,7 @@ class Builder:
         key = (tx, ty)
         J.bld_by_tile = {key: self.bld_by_tile.get(key, [])}
         J.turb_by_tile = {key: self.turb_by_tile.get(key, [])}
+        J.props_by_tile = {key: getattr(self, "props_by_tile", {}).get(key, [])}
         J.marks_by_tile = {key: self.marks_by_tile.get(key, [])}
         J.cut_by_tile = {key: self.cut_by_tile.get(key, [])}
         J.low_by_tile = {key: [(remap[i], q) for i, q in low]}
@@ -2956,10 +3163,18 @@ class Builder:
         # ---- buildings
         blds = self.bld_by_tile.get((tx, ty), [])
         tops, bases, cols, offs, pts = [], [], [], [0], []
-        for poly, top, col, base in blds:
+        bstyle = bytearray()
+        for b in blds:
+            poly, top, col, base = b[:4]
             c = np.asarray(poly.exterior.coords)[:-1]
             if len(c) < 3:
                 continue
+            st = b[4] if len(b) > 4 and len(b[4]) >= 9 else (B_INDUSTRIAL, R_FLAT, 2, 0.0, 0, 0, 0, 0, 0.0)
+            kind, roof, levels, rh, cx, cy, hl, hw, ang = st[:9]
+            seed = st[9] if len(st) > 9 else (int(abs(cx) * 7 + abs(cy) * 13)) & 255
+            # E/N -> tile x/z: z = -(N - n0), so an angle a in E/N becomes -a
+            bstyle += struct.pack("<BBBBffffff", kind, roof, min(int(levels), 255), seed, float(rh or 0.0),
+                                  float(cx - e0), float(-(cy - n0)), float(hl), float(hw), float(-ang))
             tops.append(top)
             bases.append(base)
             cols.extend(col)
@@ -3000,6 +3215,10 @@ class Builder:
             sc = rng.uniform(0.75, 1.3, len(tp))
             trees = np.column_stack([tp[:, 0] - e0, -(tp[:, 1] - n0), ty_, sc]).ravel().tolist()
 
+        props = []
+        for e, n, y, yaw, kind in getattr(self, "props_by_tile", {}).get((tx, ty), []):
+            props.extend((e - e0, -(n - n0), y, yaw, kind))
+
         turbines = []
         for e, n, h in self.turb_by_tile.get((tx, ty), []):
             turbines.extend((e - e0, -(n - n0), float(self.T.raster(np.array([e]), np.array([n]))[0]), h))
@@ -3016,6 +3235,10 @@ class Builder:
                              + np.asarray(bases, np.float32).tobytes()
                              + np.asarray(cols, np.float32).tobytes() + np.asarray(offs, np.uint32).tobytes()
                              + np.asarray(pts, np.float32).tobytes()))
+        if tops:
+            sections.append((9, struct.pack("<I", len(tops)) + bytes(bstyle)))
+        if props:
+            sections.append((10, struct.pack("<I", len(props) // 5) + np.asarray(props, np.float32).tobytes()))
         if trees:
             sections.append((5, struct.pack("<I", len(trees) // 4) + np.asarray(trees, np.float32).tobytes()))
         if turbines:
