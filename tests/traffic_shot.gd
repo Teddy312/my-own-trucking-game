@@ -58,11 +58,10 @@ func _ready() -> void:
 		var rig := TrafficVehicle.build_model("rigid_box", cols[0])
 		rig.position = Vector3(x, 0, 0)
 		add_child(rig)
-		var tr := ["tractor_aero", "tractor_square"]
 		var tl := ["trailer_box", "trailer_curtain", "trailer_reefer"]
 		for i in 2:
 			x -= 5.0
-			var t := TrafficVehicle.build_model(tr[i], cols[1 + i])
+			var t := TrafficVehicle.tractor_model(cols[1 + i], 3 + i * 5)
 			t.position = Vector3(x, 0, 0)
 			add_child(t)
 			var kp := TrafficVehicle.TRACTOR_LEN * 0.0 - TrafficVehicle.KINGPIN_BEHIND

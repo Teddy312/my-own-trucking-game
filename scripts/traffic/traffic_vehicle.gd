@@ -89,8 +89,6 @@ const MODELS := {
 	"car_city": preload("res://assets/models/traffic/car_city.glb"),
 	"van": preload("res://assets/models/traffic/van.glb"),
 	"rigid_box": preload("res://assets/models/traffic/rigid_box.glb"),
-	"tractor_aero": preload("res://assets/models/traffic/tractor_aero.glb"),
-	"tractor_square": preload("res://assets/models/traffic/tractor_square.glb"),
 	"trailer_box": preload("res://assets/models/traffic/trailer_box.glb"),
 	"trailer_reefer": preload("res://assets/models/traffic/trailer_reefer.glb"),
 	"trailer_curtain": preload("res://assets/models/traffic/trailer_curtain.glb"),
@@ -99,7 +97,7 @@ const VARIANTS := {
 	Kind.CAR: ["car_hatch", "car_estate", "car_suv", "car_city"],
 	Kind.VAN: ["van"],
 	Kind.RIGID: ["rigid_box"],
-	Kind.SEMI: ["tractor_aero", "tractor_square"],
+	Kind.SEMI: ["tractor"],      # the player truck's cabs + chassis, see tractor_model
 }
 const TRAILERS := ["trailer_box", "trailer_curtain", "trailer_reefer", "trailer_box"]
 const TRAILER_COLOURS := [Color(0.93, 0.93, 0.91), Color(0.93, 0.93, 0.91), Color(0.93, 0.93, 0.91),
@@ -115,14 +113,84 @@ static func pick(vid: int, n: int, salt := 0) -> int:
 	return absi(hash(vid * 31 + salt * 7919)) % n
 
 
+## [paint, fixed, glass] meshes of a model name (MODELS) or a res:// glb path, loaded once.
 static func model_meshes(model: String) -> Array:
 	if not _meshes.has(model):
-		var inst: Node = (MODELS[model] as PackedScene).instantiate()
-		var pm: MeshInstance3D = inst.find_child("Paint", true, false)
-		var fm: MeshInstance3D = inst.find_child("Fixed", true, false)
-		_meshes[model] = [pm.mesh if pm else null, fm.mesh if fm else null]
+		var scene: PackedScene = MODELS[model] if MODELS.has(model) else load(model)
+		var inst: Node = scene.instantiate()
+		var out := []
+		for nm in ["Paint", "Fixed", "Glass"]:
+			var mi: MeshInstance3D = inst.find_child(nm, true, false)
+			out.append(mi.mesh if mi else null)
+		if out[1] == null:      # plain model (wheel.glb): first mesh
+			var mi: MeshInstance3D = inst.find_children("*", "MeshInstance3D", true, false)[0]
+			out[1] = mi.mesh
+		_meshes[model] = out
 		inst.free()
 	return _meshes[model]
+
+
+static var _glass: StandardMaterial3D
+static var _tractors := {}      # "brand|axles" -> [paint, fixed, glass] merged meshes
+
+
+## One mesh per material for a tractor configuration: cab + chassis + all wheels (few nodes per AI semi).
+static func _merge_tractor(brand: String, axles: String) -> Array:
+	var tools := [SurfaceTool.new(), SurfaceTool.new(), SurfaceTool.new()]
+	var used := [false, false, false]
+	for st in tools:
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for path in ["res://assets/models/cab_%s.glb" % brand, "res://assets/models/chassis_%s.glb" % axles]:
+		var ms := model_meshes(path)
+		for i in 3:
+			if ms[i] != null:
+				for si in (ms[i] as Mesh).get_surface_count():
+					tools[i].append_from(ms[i], si, Transform3D())
+				used[i] = true
+	var wheel: Mesh = model_meshes(Truck.WHEEL_MODEL)[1]
+	var spots := [[Truck.FRONT_AXLE_Z, [1.03]]]
+	for ax in Truck.trucks()["axles"][axles]["rear"]:
+		spots.append([float(ax["z"]), [1.09, 0.75] if ax["dual"] else [1.0]])
+	for sp in spots:
+		for x in sp[1]:
+			for side in [1.0, -1.0]:
+				var xf := Transform3D(Basis(), Vector3(float(x) * side, Truck.WHEEL_RADIUS, float(sp[0])))
+				for si in wheel.get_surface_count():
+					tools[1].append_from(wheel, si, xf)
+	var out := []
+	for i in 3:
+		out.append(tools[i].commit() if used[i] else null)
+	return out
+
+## AI semi tractor = one of the player truck configurations (cab_<brand> + chassis_<axles> + wheels),
+## placed so its kingpin (truck z -1.25) is KINGPIN_BEHIND behind this body's centre. Opaque dark glass:
+## no interior for the AI.
+const AI_AXLES := ["4x2", "4x2", "4x2", "4x2", "4x2", "4x2", "6x2", "6x2", "6x2", "6x4"]
+static func tractor_model(c: Color, vid: int) -> Node3D:
+	var root := Node3D.new()
+	root.name = "Body"
+	var t := Truck.trucks()
+	var brands: Array = t["brands"].keys()
+	var axles: String = AI_AXLES[pick(vid, AI_AXLES.size(), 5)]
+	var brand: String = brands[pick(vid, brands.size(), 4)]
+	var key := brand + "|" + axles
+	if not _tractors.has(key):
+		_tractors[key] = _merge_tractor(brand, axles)
+	if _glass == null:
+		_glass = StandardMaterial3D.new()
+		_glass.albedo_color = Color(0.08, 0.12, 0.16)
+		_glass.metallic = 0.5
+		_glass.roughness = 0.1
+	var ms: Array = _tractors[key]
+	var mats := [paint_material(c), LowPoly.material(), _glass]
+	for i in 3:
+		if ms[i] != null:
+			var mi := MeshInstance3D.new()
+			mi.mesh = ms[i]
+			mi.material_override = mats[i]
+			mi.position.z = JobManager.FIFTH_WHEEL.z + KINGPIN_BEHIND
+			root.add_child(mi)
+	return root
 
 
 static func paint_material(c: Color) -> StandardMaterial3D:
@@ -169,4 +237,6 @@ static func _trailer_model(vid: int) -> Node3D:
 
 
 static func _model(k: Kind, c: Color, vid: int) -> Node3D:
+	if k == Kind.SEMI:
+		return tractor_model(c, vid)
 	return build_model(model_for(k, vid), c)
