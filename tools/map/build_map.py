@@ -70,6 +70,7 @@ import rules  # noqa: E402
 import junctions  # noqa: E402
 import swept  # noqa: E402
 import infra  # noqa: E402
+import drivespace  # noqa: E402
 _tr = Transformer.from_crs(4326, GRID_CRS, always_xy=True)
 
 # ---------------------------------------------------------------- palette (sRGB)
@@ -933,6 +934,10 @@ class Builder:
               f"{len(self.rings)} roundabouts made circular", flush=True)
         self.road_tree = shapely.STRtree(self.road_polys)
         self.road_lines = np.array([LineString(r["c"]) if len(r["c"]) >= 2 else r["line"] for r in R.roads])
+        # drive space (tools/map/drivespace.py): nothing may be placed inside a road's drive space
+        drivespace.stats.clear()
+        self.ds = drivespace.DriveSpace(self)
+        drivespace.filter_buildings(self)
         self.rail_polys = [l.buffer(1.7, quad_segs=1, cap_style="flat") for l in R.rails]
         self.rail_tree = shapely.STRtree(self.rail_polys) if self.rail_polys else None
         self.extra_tree = shapely.STRtree(R.land_extra) if R.land_extra else None
@@ -983,6 +988,14 @@ class Builder:
         port.build(self)
         import furniture
         furniture.build(self)
+        drivespace.report()
+        if os.environ.get("NLMAP_DUMP_ROADS"):       # debug: roads + surfaces for offline probing
+            import pickle
+            with open(os.environ["NLMAP_DUMP_ROADS"], "wb") as f:
+                pickle.dump({"roads": [{k: r[k] for k in ("c", "s", "h", "cls", "tags", "oneway", "pred", "succ",
+                                                          "H", "elev", "width", "lanes") if k in r} for r in R.roads],
+                             "polys": self.road_polys}, f, protocol=5)
+        del self.ds                    # (rebuilt by drivespace.get(B) when needed later)
         print(f"  done ({time.time() - t0:.0f}s)", flush=True)
 
     # ---- terrain -------------------------------------------------------------------
@@ -1708,6 +1721,14 @@ class Builder:
             pts = shapely.points(pos)
             pi, gi = self.road_tree.query(pts, predicate="within")
             ok[pi] = False
+            if ok.any():
+                # drive space: the post (+0.3 m) clear of other motor roads at its height
+                kk = np.nonzero(ok)[0]
+                hit = self.ds.clash_many(shapely.buffer(pts[kk], 0.3, quad_segs=2), pz[kk], pz[kk] + 3.0,
+                                         owner=np.full(len(kk), i), kinds=(drivespace.MOTOR,))[0]
+                if len(hit):
+                    ok[kk[np.unique(hit)]] = False
+                    drivespace.count("props", "dropped", int(len(np.unique(hit))))
             if btree is not None:
                 bi, _ = btree.query(pts, predicate="dwithin", distance=0.6)
                 ok[bi] = False
@@ -2520,6 +2541,8 @@ class Builder:
             rail_d = {1: 0.0, -1: 0.0}
             width = float(np.hypot(*(left[len(left) // 2] - right[len(right) // 2])))
             prev_deep = None
+            seg_info = []          # (dist, seglen, cm0, d, z0, z1, deep): piers may slide along deep spans
+            piers = []             # requested piers (dist along, offset across, width share)
             for k in range(len(left) - 1):
                 L0, L1, R0, R1 = left[k], left[k + 1], right[k], right[k + 1]
                 z0, z1 = z[k], z[k + 1]
@@ -2560,17 +2583,20 @@ class Builder:
                     bot = min(gl[k], gr[k]) - 0.3
                     face = u if deep else -u           # faces the open span
                     ab = np.array([[*L0, zt], [*R0, zt], [*R0, bot], [*L0, bot]])
-                    bin_["coll"].extend([ab[[0, 1, 2]], ab[[0, 2, 3]]])
                     # kit abutment (spill-through slope + cones) unless the slope would land on
                     # another road or the drop is small; else seat + wings in front of the old wall
                     W = width + 1.6
                     Hab = zt - (bot + 0.3)
                     joint = np.array([*cm0, zt])
                     full = Hab >= 3.0 and not self._blocks_road(i, infra.abutment_footprint(joint, face, W, Hab), zt)
+                    if Hab >= 3.0 and not full:
+                        drivespace.count("abutments", "slope left out")
+                    ab_inst = []
                     if Hab >= 1.0:
-                        infra.abutment(self.kit_by_tile[tile_of(*cm0)], joint, face, W, Hab, full)
-                    if not full:
-                        bin_["lit"].append((ab, (face[0], 0.0, face[1]), C_CONCRETE))
+                        infra.abutment(ab_inst, joint, face, W, Hab, full)
+                    self._cands.append(dict(i=i, P0=L0, P1=R0, zlo=bot, zhi=zt, bin=bin_, what="abutments",
+                                            lit=[] if full else [(ab, (face[0], 0.0, face[1]), C_CONCRETE)],
+                                            cq=[ab], inst=ab_inst))
                 prev_deep = deep
                 if deep:
                     b0, b1 = z0 - DECK_THICKNESS, z1 - DECK_THICKNESS
@@ -2583,31 +2609,26 @@ class Builder:
                         EO = np.array([out, out])
                         inst = []
                         rail_d[side] = infra.repeats(inst, prof, EP, EZ, EO, rail_d[side])
-                        self._cands.append((i, (P0 + P1) / 2, min(b0, b1), max(t0_, t1_), bin_,
-                                            infra.sweep(prof, EP, EZ, EO),
-                                            [inner[[0, 1, 2]], inner[[0, 2, 3]]], inst))
+                        self._cands.append(dict(i=i, P0=P0, P1=P1, zlo=min(z0, z1) - 0.3, zhi=max(t0_, t1_), bin=bin_,
+                                                what="bridge edges", lit=infra.sweep(prof, EP, EZ, EO),
+                                                cq=[inner], inst=inst))
                     under = np.array([[*L0, b0], [*L1, b1], [*R1, b1], [*R0, b0]])
                     bin_["lit"].append((under, (0.0, -1.0, 0.0), C_CONCRETE_DARK))
                     if next_pillar < dist:      # first open span after a solid stretch
                         next_pillar = dist + PILLAR_SPACING * 0.5
                     while next_pillar < dist + seglen:
-                        t = (next_pillar - dist) / seglen
-                        pc = cm0 + d * t
-                        ztop = z0 + (z1 - z0) * t - DECK_THICKNESS
-                        ground = float(T.raster(pc[0:1], pc[1:2])[0])
-                        base = min(ground, WATER_NAP) - 3.0
                         offs = [0.0] if width < 14 else [-width * 0.3, width * 0.3]
                         for o in offs:
-                            self._pillar(i, bin_, pc + nl * o, u, nl, ztop, base, ground, width / len(offs))
+                            piers.append((next_pillar, o, width / len(offs)))
                         next_pillar += PILLAR_SPACING
                 elif is_tunnel:
                     for P0, P1, inward, ga in ((L0, L1, -nl, gl), (R0, R1, nl, gr)):
                         top0 = max(min(z0 + TUNNEL_CLEARANCE, ga[k] - 0.1), z0 + TUNNEL_MIN_HEAD)
                         top1 = max(min(z1 + TUNNEL_CLEARANCE, ga[k + 1] - 0.1), z1 + TUNNEL_MIN_HEAD)
                         wall = np.array([[*P0, z0 - 0.05], [*P1, z1 - 0.05], [*P1, top1], [*P0, top0]])
-                        self._cands.append((i, (P0 + P1) / 2, min(z0, z1), max(top0, top1), bin_,
-                                            [(wall, (inward[0], 0.0, inward[1]), C_TUNNEL)],
-                                            [wall[[0, 1, 2]], wall[[0, 2, 3]]]))
+                        self._cands.append(dict(i=i, P0=P0, P1=P1, zlo=min(z0, z1), zhi=max(top0, top1), bin=bin_,
+                                                what="tunnel walls", lit=[(wall, (inward[0], 0.0, inward[1]), C_TUNNEL)],
+                                                cq=[wall], inst=[]))
                     r0 = max(min(z0 + TUNNEL_CLEARANCE, gc[k] - 0.1), z0 + TUNNEL_MIN_HEAD)
                     r1 = max(min(z1 + TUNNEL_CLEARANCE, gc[k + 1] - 0.1), z1 + TUNNEL_MIN_HEAD)
                     roof = np.array([[*L0, r0], [*L1, r1], [*R1, r1], [*R0, r0]])
@@ -2630,9 +2651,12 @@ class Builder:
                         if p0 > 0.05 or p1 > 0.05:
                             inner = np.array([[*P0, z0], [*P1, z1], [*P1, z1 + p1], [*P0, z0 + p0]])
                             lit.append((inner, (-out[0], 0.0, -out[1]), C_PARAPET))
-                        self._cands.append((i, (P0 + P1) / 2, min(bot0, bot1), max(top0, top1), bin_,
-                                            lit, [wall[[0, 1, 2]], wall[[0, 2, 3]]]))
+                        self._cands.append(dict(i=i, P0=P0, P1=P1, zlo=min(bot0, bot1), zhi=max(top0, top1), bin=bin_,
+                                                what="ramp walls", lit=lit, cq=[wall], inst=[]))
+                seg_info.append((dist, seglen, cm0, d, z0, z1, deep))
                 dist += seglen
+            for req in piers:
+                self._place_pier(i, req, seg_info)
             if is_tunnel:
                 for at_end in (False, True):
                     if tunnel_continues(i, at_end):
@@ -2651,54 +2675,78 @@ class Builder:
                         lo = max(roof, z[k] + ktop)
                     if top > lo + 0.05:
                         portal = np.array([[*left[k], lo], [*right[k], lo], [*right[k], top], [*left[k], top]])
-                        self.elev_by_tile[tile_of(*left[k])]["lit"].append((portal, (dvec[0], 0.0, dvec[1]), C_CONCRETE))
-        # phase 2: leave out walls/pillars that would stand inside another road at that height
-        # (stacked interchanges, merges on viaducts, roads passing under low ramps)
-        # probe each wall at its middle and both ends (walls poking half into a junction)
-        probe, owner = [], []
-        for k, cand in enumerate(self._cands):
-            mid = cand[1]
-            probe.append(mid)
-            owner.append(k)
-            for q, _n, _c in cand[5][:1]:
-                for corner in (q[0, :2], q[1, :2]):
-                    probe.append(mid + (corner - mid) * 0.9)
-                    owner.append(k)
-        pts = shapely.points(np.array(probe)) if probe else []
-        blocked = set()
-        if len(self._cands):
-            pi, gi = self.road_tree.query(pts, predicate="within")
-            for p_idx, j in zip(pi, gi):
-                p_idx = owner[p_idx]
-                if p_idx in blocked:
-                    continue
-                i, mid, zlo, zhi = self._cands[p_idx][:4]
-                if j == i or j == roads[i]["pred"] or j == roads[i]["succ"]:
-                    continue                          # straight-on continuation: same road
-                o = roads[j]
-                oh = float(np.interp(self.road_lines[j].project(shapely.Point(mid)), o["s"], o["h"]))
-                if zlo - 4.2 < oh < zhi - 0.1:        # a 4 m tall truck on that road would hit it
-                    blocked.add(p_idx)
-        for k, cand in enumerate(self._cands):
-            if k in blocked:
-                continue
-            i, mid, zlo, zhi, bin_, lit, coll = cand[:7]
-            bin_["lit"].extend(lit)
-            bin_["coll"].extend(coll)
-            for inst in (cand[7] if len(cand) > 7 else ()):
-                self.kit_by_tile[tile_of(inst[1], inst[2])].append(inst)
-        print(f"  structures: {segs:,} elevated/sunken road segments, {len(blocked):,} of "
-              f"{len(self._cands):,} walls/pillars left out where roads cross", flush=True)
+                        self._cands.append(dict(i=i, P0=left[k], P1=right[k], zlo=lo, zhi=top,
+                                                bin=self.elev_by_tile[tile_of(*left[k])], what="portal faces",
+                                                lit=[(portal, (dvec[0], 0.0, dvec[1]), C_CONCRETE)], cq=[], inst=[]))
+        # phase 2 (drive space): walls, bridge edges, abutment faces and portal faces are cut where
+        # another road's drive space passes through them (0.5 m clearance), visuals + collision
+        n_cut, n_gone = self._cut_cands(self._cands)
+        print(f"  structures: {segs:,} elevated/sunken road segments; walls/edges: {n_cut:,} cut, {n_gone:,} of "
+              f"{len(self._cands):,} left out where roads pass through", flush=True)
         self._cands = []
+
+    def _cut_cands(self, cands, clearance=0.5):
+        """Cut wall-like candidates (dicts: i, P0, P1, zlo, zhi, bin, what, lit [(quad, n, col)],
+        cq [collision quads], inst [kit instances]) out of other roads' drive space and add the rest.
+        Quads have vertices 0, 3 at P0 and 1, 2 at P1. Footways don't cut walls (sidewalks are mapped
+        alongside the kerb, i.e. where the wall stands)."""
+        if not cands:
+            return 0, 0
+        ds = self.ds
+        free = ds.free_intervals(np.array([c["P0"] for c in cands]), np.array([c["P1"] for c in cands]),
+                                 np.array([c["zlo"] for c in cands]), np.array([c["zhi"] for c in cands]),
+                                 np.array([c["i"] for c in cands]), clearance=clearance,
+                                 kinds=(drivespace.MOTOR, drivespace.SLOW))
+        n_cut = n_gone = 0
+        for c, iv in zip(cands, free):
+            what = c["what"]
+            whole = len(iv) == 1 and iv[0][0] <= 1e-6 and iv[0][1] >= 1.0 - 1e-6
+            if not whole:
+                L = float(np.hypot(*(np.asarray(c["P1"]) - np.asarray(c["P0"]))))
+                kept = sum(b - a for a, b in iv)
+                drivespace.count(what, "m cut", L * (1.0 - kept))
+                mid = (np.asarray(c["P0"]) + np.asarray(c["P1"])) / 2
+                if iv:
+                    n_cut += 1
+                    drivespace.count(what, "cut", at=mid)
+                else:
+                    n_gone += 1
+                    drivespace.count(what, "dropped", at=mid)
+            bin_ = c["bin"]
+            for a, b in iv:
+                for q, nrm, col in c["lit"]:
+                    bin_["lit"].append((q if whole else drivespace.cut_quad(q, a, b), nrm, col))
+                for q in c["cq"]:
+                    qq = q if whole else drivespace.cut_quad(q, a, b)
+                    bin_["coll"].extend([qq[[0, 1, 2]], qq[[0, 2, 3]]])
+            P0 = np.asarray(c["P0"], float)
+            dd = np.asarray(c["P1"], float) - P0
+            L2 = max(float(dd @ dd), 1e-9)
+            for inst in c["inst"]:
+                t = float((np.array([inst[1], inst[2]]) - P0) @ dd / L2)
+                t = min(max(t, 0.0), 1.0)
+                if whole or any(a - 1e-6 <= t <= b + 1e-6 for a, b in iv):
+                    self.kit_by_tile[tile_of(inst[1], inst[2])].append(inst)
+        return n_cut, n_gone
 
     def _build_guardrails(self):
         """Steel guardrails: along the median side of motorway/trunk carriageways (an opposite
-        carriageway within 40 m on the left), and along any main road edge where the ground drops
-        more than 1.5 m (embankments). A rail stops where another road begins (junctions, gores)
-        and on parts built as structures (they have parapets/walls). Beam + posts + collision."""
+        carriageway within 40 m on the left, only where the median has room for the beam), and along
+        any main road edge where the ground drops more than 1.5 m (embankments) or the official data
+        maps a rail. Never on parts built as structures (they have parapets/walls). Every run is cut
+        out of other roads' drive space at its height (drivespace.py: 1 m clear of other roads -
+        slip roads, median crossings, junctions -, the opposite carriageway and cycle paths only
+        never touched), runs < 12 m are dropped, cut ends get the kit terminals (lowered ends).
+        Beam (swept w_beam) + posts + collision wall."""
         roads = self.R.roads
         T = self.T
+        ds = self.ds
+        K = infra.kit()["parts"]["guardrail"]
+        beam = float(K["dims"]["depth"])            # beam + post depth behind the traffic face
+        t_len = float(K["nodes"]["TerminalIn"].get("unit", 4.0))
+        MIN_GAP = beam + 0.6                         # median width the rail needs (0.3 m each side)
         rails = 0
+        n_term = 0
         for i, r in enumerate(roads):
             if r["cls"] not in RANK or len(r["c"]) < 3 or r["H"] != 0:
                 continue
@@ -2717,22 +2765,24 @@ class Builder:
                     nrm = np.vstack([nrm, nrm[-1:]])
                 nrm = nrm * side
                 want = np.zeros(len(P), bool)
-                off = 0.6
                 opp = getattr(self, "_opp", {}).get(i)
                 median = np.zeros(len(P), bool)
+                narrow = np.zeros(len(P), bool)
                 off = np.full(len(P), 0.6)
                 if side == 1 and r["oneway"] and r["cls"] in ("motorway", "trunk") and opp is not None:
                     d = self._pad_ends(r, opp[0])
                     median = np.isfinite(d) & (d < 40.0)
-                    # in the middle of a narrow median, else 0.45 m off the edge
+                    # in the middle of a narrow median, else 0.45 m off the edge; no rail where the
+                    # median is too narrow for it (or the carriageways overlap)
                     gap = d - self._pad_ends(r, r["half"] + self._shoulders(r)[0]) - self._pad_ends(r, opp[1])
                     if "pave" in r:
                         gap = gap - 2.0 * self._pad_ends(r, r["pave"])
-                    off = np.where(np.isfinite(gap), np.clip(gap / 2.0, -0.6, 0.45), 0.45)
+                    narrow = median & ~(np.isfinite(gap) & (gap >= MIN_GAP))
+                    median &= ~narrow
+                    off = np.where(np.isfinite(gap), np.clip((gap - beam) / 2.0, 0.3, 0.45), 0.45)
                 probe = P + nrm * 4.0
                 g = T.raster(probe[:, 0], probe[:, 1])
-                if r["cls"] in RANK:
-                    want |= (z - g) > 1.5
+                want |= (z - g) > 1.5
                 # official guardrails (WKD geleiderails, official.py): runs along the OSM line as fractions
                 orails = [(f0, f1) for f0, f1, sd in r.get("official_rails", ()) if sd == side]
                 if orails:
@@ -2741,55 +2791,148 @@ class Builder:
                     for f0, f1 in orails:
                         want |= (frac >= f0) & (frac <= f1)
                 want &= ~built
+                if narrow.any():
+                    drivespace.count("guardrails", "median too narrow (vertices)", int((want & narrow).sum()))
+                    want &= ~narrow
                 want |= median & (rel < 2.0)          # median barrier also along troughs and ramps
                 if not want.any():
                     continue
                 pos = P + nrm * off[:, None]
-                # not where another road begins (junction, slip road, gore); the opposite
-                # carriageway never stops a median barrier
-                pts = shapely.points(pos)
-                pi, gi = self.road_tree.query(pts, predicate="within")
-                for p_idx, j in zip(pi, gi):
-                    if j == i or j == r["pred"] or j == r["succ"]:
-                        continue
-                    if median[p_idx] and roads[j]["oneway"] and roads[j]["cls"] in RANK \
-                            and not roads[j]["cls"].endswith("_link"):
-                        continue
-                    want[p_idx] = False
-                # drop runs shorter than 12 m (bits between junctions)
-                k = 0
-                while k < len(want):
-                    if not want[k]:
-                        k += 1
-                        continue
-                    k1 = k
-                    while k1 + 1 < len(want) and want[k1 + 1]:
-                        k1 += 1
-                    run = float(np.hypot(*(pos[k1] - pos[k]))) if k1 > k else 0.0
-                    if run < 12.0:
-                        want[k:k1 + 1] = False
-                    k = k1 + 1
-                post_d = 0.0
+                # pieces of <= 2 m along every wanted segment
+                pa, pb, za_, zb_, na_, nb_, ks = [], [], [], [], [], [], []
                 for k in range(len(pos) - 1):
                     if not (want[k] and want[k + 1]):
                         continue
-                    A, B = pos[k], pos[k + 1]
-                    seg = float(np.hypot(*(B - A)))
+                    seg = float(np.hypot(*(pos[k + 1] - pos[k])))
                     if seg < 0.05 or seg > 20.0:
                         continue
-                    za, zb = float(z[k]), float(z[k + 1])
-                    nn = (nrm[k] + nrm[k + 1]) / 2
-                    nn = nn / max(np.hypot(*nn), 1e-9)
-                    tile = tile_of(*((A + B) / 2))
+                    m = max(1, int(np.ceil(seg / 2.0)))
+                    t = np.linspace(0.0, 1.0, m + 1)
+                    A = pos[k] + (pos[k + 1] - pos[k]) * t[:, None]
+                    Z = z[k] + (z[k + 1] - z[k]) * t
+                    N = nrm[k] + (nrm[k + 1] - nrm[k]) * t[:, None]
+                    N = N / np.maximum(np.hypot(N[:, 0], N[:, 1]), 1e-9)[:, None]
+                    pa.append(A[:-1]); pb.append(A[1:]); za_.append(Z[:-1]); zb_.append(Z[1:])
+                    na_.append(N[:-1]); nb_.append(N[1:]); ks.append(np.full(m, k))
+                if not pa:
+                    continue
+                pa, pb = np.concatenate(pa), np.concatenate(pb)
+                za_, zb_ = np.concatenate(za_), np.concatenate(zb_)
+                na_, nb_ = np.concatenate(na_), np.concatenate(nb_)
+                ks = np.concatenate(ks)
+                # drive space: the beam (traffic face .. back) must stay 1 m clear of other roads at its
+                # height; the opposite carriageway (anti-parallel one-way road) and non-motor roads
+                # only must not be touched
+                ca = pa + na_ * (beam / 2)
+                cb = pb + nb_ * (beam / 2)
+                lines = shapely.linestrings(np.stack([ca, cb], axis=1))
+                geoms = shapely.buffer(lines, beam / 2 + 1.0, quad_segs=1)
+                gi, rj, _, _, _ = ds.clash_many(geoms, np.minimum(za_, zb_) - 0.2, np.maximum(za_, zb_) + 0.85,
+                                                owner=np.full(len(geoms), i))
+                blocked = np.zeros(len(pa), bool)
+                if len(gi):
+                    pk = np.array([ds.pos[int(j)] for j in rj], dtype=np.int64)
+                    dist = shapely.distance(lines[gi], ds.polys[pk])
+                    u = cb[gi] - ca[gi]
+                    u = u / np.maximum(np.hypot(u[:, 0], u[:, 1]), 1e-9)[:, None]
+                    mid = (ca[gi] + cb[gi]) / 2
+                    sj = shapely.line_locate_point(ds.lines[pk], shapely.points(mid))
+                    clr = np.full(len(gi), 1.0)
+                    for q in range(len(gi)):
+                        o = roads[int(rj[q])]
+                        if ds.kind[pk[q]] != drivespace.MOTOR:
+                            clr[q] = 0.05
+                            continue
+                        if not o["oneway"] or o["cls"].endswith("_link"):
+                            continue
+                        kk = int(np.clip(np.searchsorted(o["s"], sj[q]), 1, len(o["c"]) - 1))
+                        tj = o["c"][kk] - o["c"][kk - 1]
+                        tj = tj / max(float(np.hypot(*tj)), 1e-9)
+                        if float(u[q] @ tj) < -0.7:
+                            clr[q] = 0.05
+                    hit = dist < beam / 2 + clr
+                    blocked[gi[hit]] = True
+                    for q in np.unique(gi[hit]):
+                        if q == 0 or not blocked[q - 1]:
+                            drivespace.count("guardrails", "cut", at=(pa[q] + pb[q]) / 2)
+                # runs of consecutive free pieces
+                runs = []
+                cur = []
+                for q in range(len(pa)):
+                    cont = cur and ks[q] - ks[cur[-1]] <= 1 and np.hypot(*(pa[q] - pb[cur[-1]])) < 0.01
+                    if blocked[q] or not cont:
+                        if cur:
+                            runs.append(cur)
+                        cur = []
+                    if not blocked[q]:
+                        cur.append(q)
+                if cur:
+                    runs.append(cur)
+                cut_m = float(np.hypot(*(pb[blocked] - pa[blocked]).T).sum()) if blocked.any() else 0.0
+                if cut_m:
+                    drivespace.count("guardrails", "m cut", cut_m)
+                for run in runs:
+                    q0, q1 = run[0], run[-1]
+                    # keep original vertices (+ the run ends): pieces of one segment are collinear
+                    sel = [q for q in run if q == q0 or ks[q] != ks[q - 1]]
+                    EP = np.vstack([pa[sel], pb[q1:q1 + 1]])
+                    EZ = np.r_[za_[sel], zb_[q1]]
+                    EO = np.vstack([na_[sel], nb_[q1:q1 + 1]])
+                    sl = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(EP, axis=0).T))])
+                    L = float(sl[-1])
+                    if L < 12.0:
+                        drivespace.count("guardrails", "short runs dropped")
+                        continue
+                    # terminals (lowered ends) where the run stops short of a structure it would meet
+                    k0, k1 = int(ks[q0]), int(ks[q1]) + 1
+                    term0 = not (k0 > 0 and built[k0 - 1])
+                    term1 = not (k1 + 1 < len(built) and built[k1 + 1])
+                    if median[k0] and off[k0] < 0.45:
+                        term0 = False                 # narrow median: the flare would reach the other side
+                    if median[min(k1, len(median) - 1)] and off[min(k1, len(off) - 1)] < 0.45:
+                        term1 = False
+                    a = t_len if term0 else 0.0
+                    b = L - (t_len if term1 else 0.0)
+
+                    def at(sv):
+                        p = np.array([np.interp(sv, sl, EP[:, 0]), np.interp(sv, sl, EP[:, 1])])
+                        o = np.array([np.interp(sv, sl, EO[:, 0]), np.interp(sv, sl, EO[:, 1])])
+                        return p, float(np.interp(sv, sl, EZ)), o / max(np.hypot(*o), 1e-9)
+                    inner = (sl > a) & (sl < b)
+                    pts = [at(a)] + [(EP[k], float(EZ[k]), EO[k]) for k in np.nonzero(inner)[0]] + [at(b)]
+                    BP = np.array([p for p, _, _ in pts])
+                    BZ = np.array([zz for _, zz, _ in pts])
+                    BO = np.array([o for _, _, o in pts])
+                    tile = tile_of(*BP[len(BP) // 2])
                     bin_ = self.elev_by_tile[tile]
-                    # kit W-beam (swept profile, traffic face at pos) + posts every 4 m
-                    EP, EZ, EO = np.array([A, B]), np.array([za, zb]), np.array([nn, nn])
-                    bin_["lit"].extend(infra.sweep("w_beam", EP, EZ, EO))
-                    post_d = infra.repeats(self.kit_by_tile[tile], "w_beam", EP, EZ, EO, post_d)
-                    wall = np.array([[*A, za - 0.2], [*B, zb - 0.2], [*B, zb + 0.85], [*A, za + 0.85]])
-                    bin_["coll"].extend([wall[[0, 1, 2]], wall[[0, 2, 3]]])
-                    rails += 1
-        print(f"  guardrails: {rails:,} segments", flush=True)
+                    bin_["lit"].extend(infra.sweep("w_beam", BP, BZ, BO))
+                    infra.repeats(self.kit_by_tile[tile], "w_beam", BP, BZ, BO, 0.0)
+                    for k in range(len(EP) - 1):
+                        A, Bq = EP[k], EP[k + 1]
+                        wall = np.array([[*A, EZ[k] - 0.2], [*Bq, EZ[k + 1] - 0.2], [*Bq, EZ[k + 1] + 0.85],
+                                         [*A, EZ[k] + 0.85]])
+                        self.elev_by_tile[tile_of(*((A + Bq) / 2))]["coll"].extend([wall[[0, 1, 2]], wall[[0, 2, 3]]])
+                        rails += 1
+                    fwd = None
+                    for end, want_t in ((0, term0), (1, term1)):
+                        if not want_t:
+                            continue
+                        sv = 0.0 if end == 0 else L
+                        p, zz, o = at(sv)
+                        alongz = np.array([o[1], -o[0]])
+                        v = EP[min(1, len(EP) - 1)] - EP[0] if end == 0 else EP[-1] - EP[-2]
+                        fwd = float(alongz @ v) > 0
+                        if end == 0:
+                            name, so = ("TerminalIn", 0.0) if fwd else ("TerminalOut", t_len)
+                        else:
+                            name, so = ("TerminalOut", L - t_len) if fwd else ("TerminalIn", L)
+                        p, zz, o = at(so)
+                        alongz = np.array([o[1], -o[0]])
+                        self.kit_by_tile[tile_of(*p)].append((f"guardrail/{name}", float(p[0]), float(p[1]), zz,
+                                                              infra.yaw_of(alongz), 1.0, 1.0, 1.0))
+                        n_term += 1
+        drivespace.count("guardrails", "terminals", n_term)
+        print(f"  guardrails: {rails:,} segments, {n_term:,} terminals", flush=True)
 
     def _ground_beside(self, P, z, g):
         """Ground at road edges P: AHN, or where AHN measured none (embankments it didn't classify
@@ -2802,40 +2945,83 @@ class Builder:
         out[use] = d[use]
         return out
 
-    def _pillar(self, i, bin_, pc, u, nl, ztop, base, ground=None, width=8.0):
-        """Pier under a deep span: collision box (0.7 m half size) + a kit pier picked by road class,
-        deck width and water (infra.pier_kind); the old concrete box only where no kit pier fits."""
-        hw = 0.7
-        corners = [pc + u * hw + nl * hw, pc - u * hw + nl * hw, pc - u * hw - nl * hw, pc + u * hw - nl * hw]
+    def _place_pier(self, i, req, seg_info):
+        """Pier requested at distance `at` along road i's deep span (offset o across): placed where its
+        footprint (+0.5 m) is clear of every other road's drive space, sliding along the span up to
+        0.45 x PILLAR_SPACING either way; left out (the span gets longer) when no spot is free."""
+        at, o, wshare = req
+        step = 2.0
+        deltas = [0.0]
+        k = 1
+        while k * step <= PILLAR_SPACING * 0.45:
+            deltas += [k * step, -k * step]
+            k += 1
+        pos0 = None
+        for dlt in deltas:
+            s_ = at + dlt
+            seg = next((x for x in seg_info if x[0] <= s_ < x[0] + x[1]), None)
+            if seg is None or not seg[6]:
+                continue
+            d0, L, cm0, d, z0, z1, _ = seg
+            t = (s_ - d0) / L
+            u = d / L
+            nl = np.array([-u[1], u[0]])
+            pc = cm0 + d * t + nl * o
+            if pos0 is None:
+                pos0 = pc
+            ztop = z0 + (z1 - z0) * t - DECK_THICKNESS
+            ground = float(self.T.raster(pc[0:1], pc[1:2])[0])
+            base = min(ground, WATER_NAP) - 3.0
+            if self._pillar(i, pc, u, nl, ztop, base, ground, wshare):
+                if dlt:
+                    drivespace.count("piers", "moved", at=pc)
+                drivespace.count("piers", "placed")
+                return True
+        drivespace.count("piers", "dropped", at=pos0)
+        return False
+
+    def _pillar(self, i, pc, u, nl, ztop, base, ground=None, width=8.0):
+        """Pier under a deep span: a kit pier picked by road class, deck width and water
+        (infra.pier_kind; the old concrete box only where no kit pier fits) + collision boxes around its
+        columns. Returns False (nothing placed) when its footprint meets another road's drive space."""
         lit, coll, inst = [], [], []
         r = self.R.roads[i]
+        kind = None
+        foot = ground if ground is not None else base
         if ground is not None:
             in_water = len(self.water_tree.query(shapely.Point(pc), predicate="within")) > 0
             foot = max(ground, WATER_NAP - 0.4) if in_water else ground
             kind = infra.pier_kind(r["cls"], width, in_water, r["cls"] in SLOW_CLS)
-            infra.pier(inst, kind, pc, foot, ztop, u, width)
-        for a_, b_ in zip(corners, corners[1:] + corners[:1]):
-            mid = (a_ + b_) / 2 - pc
-            nrm = mid / max(np.hypot(*mid), 1e-6)
-            q = np.array([[*a_, ztop], [*b_, ztop], [*b_, base], [*a_, base]])
-            if not inst:
-                lit.append((q, (nrm[0], 0.0, nrm[1]), C_CONCRETE))
-            coll.extend([q[[0, 1, 2]], q[[0, 2, 3]]])
-        self._cands.append((i, pc, base, ztop, bin_, lit, coll, inst))
+            if not infra.pier(inst, kind, pc, foot, ztop, u, width):
+                kind = None
+        parts, boxes = drivespace.pier_footprint(kind, pc, u, width, ztop, foot)
+        geoms = [g.buffer(0.5 if k < len(parts) - 1 or kind is None else 0.3, quad_segs=1)
+                 for k, (g, _, _) in enumerate(parts)]
+        hit = self.ds.clash_many(geoms, [p[1] for p in parts], [p[2] for p in parts], owner=[i] * len(parts))[0]
+        if len(hit):
+            return False
+        for c, hx, hz in boxes:
+            corners = [c + u * hz + nl * hx, c - u * hz + nl * hx, c - u * hz - nl * hx, c + u * hz - nl * hx]
+            for a_, b_ in zip(corners, corners[1:] + corners[:1]):
+                mid = (a_ + b_) / 2 - c
+                nrm = mid / max(np.hypot(*mid), 1e-6)
+                q = np.array([[*a_, ztop], [*b_, ztop], [*b_, base], [*a_, base]])
+                if not inst:
+                    lit.append((q, (nrm[0], 0.0, nrm[1]), C_CONCRETE))
+                coll.extend([q[[0, 1, 2]], q[[0, 2, 3]]])
+        bin_ = self.elev_by_tile[tile_of(*pc)]
+        bin_["lit"].extend(lit)
+        bin_["coll"].extend(coll)
+        for x in inst:
+            self.kit_by_tile[tile_of(x[1], x[2])].append(x)
+        return True
 
     def _blocks_road(self, i, corners, z):
-        """True when the ground area `corners` overlaps another road below height z (not i itself or
-        its straight-on continuations)."""
+        """True when the ground area `corners` (up to height z) meets another road's drive space
+        (not i itself or its straight-on continuations)."""
         poly = Polygon(corners)
-        r = self.R.roads[i]
-        for j in self.road_tree.query(poly, predicate="intersects"):
-            if j == i or j == r["pred"] or j == r["succ"]:
-                continue
-            o = self.R.roads[j]
-            oh = float(np.interp(self.road_lines[j].project(poly.centroid), o["s"], o["h"]))
-            if oh < z - 1.0:
-                return True
-        return False
+        g = float(self.T.raster(np.array([poly.centroid.x]), np.array([poly.centroid.y]))[0])
+        return len(self.ds.clash_many([poly], min(g, z) - 1.0, z - 0.3, owner=[i])[0]) > 0
 
     # ---- markings ----------------------------------------------------------------
     def _crosses_at(self, i, j, pt):

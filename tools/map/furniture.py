@@ -32,6 +32,7 @@ import numpy as np
 import shapely
 from shapely import Point
 
+import drivespace
 import infra
 
 TILE = 1000.0
@@ -107,21 +108,30 @@ class Placer:
         self.stats[part] += 1
 
 
-def _free(B, p, r_skip=None):
-    """True when p is not on any road surface (other than r_skip) and not in water."""
+def _free(B, p, r_skip=None, z=None, radius=0.2, height=3.0):
+    """True when p is not on any road surface (other than r_skip) and, with z, the pole + sign
+    (radius, height) stay out of every other motor road's drive space (drivespace.py)."""
     pt = Point(*p)
     for k in B.road_tree.query(pt, predicate="intersects"):
         if k != r_skip:
             return False
+    if z is not None:
+        ds = drivespace.get(B)
+        ign = ds.related(r_skip) if r_skip is not None else set()
+        if ds.clash(pt.buffer(radius, quad_segs=2), z, z + height, ignore=ign, kinds=(drivespace.MOTOR,)):
+            return False
     return True
 
 
-def _beside(B, p, nrm, edge, r_skip, first=0.9, tries=(0.0, 0.8, 1.6, 2.6)):
+def _beside(B, p, nrm, edge, r_skip, first=0.9, tries=(0.0, 0.8, 1.6, 2.6), z=None, what="signs"):
     """Point beside the road edge on side nrm, moved out until it is free of road surfaces."""
-    for extra in tries:
+    for k, extra in enumerate(tries):
         q = p + nrm * (edge + first + extra)
-        if _free(B, q, r_skip):
+        if _free(B, q, r_skip, z):
+            if k:
+                drivespace.count(what, "moved")
             return q
+    drivespace.count(what, "dropped")
     return None
 
 
@@ -142,7 +152,7 @@ def junction_signs(B, P, stops):
         p = sp["p"]
         z = sp["z"]
         if sp["kind"] == "signals":
-            q = _beside(B, p + t * 0.8, nrm, sp["hi"], sp["road"], 0.6)
+            q = _beside(B, p + t * 0.8, nrm, sp["hi"], sp["road"], 0.6, z=z, what="traffic lights")
             if q is None:
                 continue
             base = np.array([*q, z])
@@ -171,7 +181,7 @@ def junction_signs(B, P, stops):
             continue
         if r["cls"] == "service" and sp["kind"] != "roundabout":
             continue
-        q = _beside(B, p - t * 0.5, nrm, sp["hi"], sp["road"])
+        q = _beside(B, p - t * 0.5, nrm, sp["hi"], sp["road"], z=z)
         if q is None:
             continue
         part = "sign_give_way"
@@ -244,7 +254,7 @@ def road_signs(B, P):
                 continue
             p, t, z = _entry(r, at_start)
             nrm = np.array([t[1], -t[0]])
-            q = _beside(B, p, nrm, r["width"] / 2, i, 1.0 if r["cls"] not in ("motorway", "trunk") else 2.0)
+            q = _beside(B, p, nrm, r["width"] / 2, i, 1.0 if r["cls"] not in ("motorway", "trunk") else 2.0, z=z)
             if q is None:
                 continue
             Y = None
@@ -327,6 +337,17 @@ def linear(B, P, feats):
                 hw, _ = wtree.query(mp, predicate="intersects")
                 okr[hw] = False
             zs = T.raster(pts[:, 0], pts[:, 1])
+            # drive space: the whole chord (+0.25 m) clear of motor roads / cycle paths at its height
+            n0 = int(okr.sum())
+            if n0:
+                kk = np.nonzero(okr)[0]
+                ch = shapely.buffer(shapely.linestrings(np.stack([pts[kk], pts[kk + 1]], axis=1)), 0.25, quad_segs=1)
+                zlo = np.minimum(zs[kk], zs[kk + 1])
+                hit = drivespace.get(B).clash_many(ch, zlo, zlo + H, kinds=(drivespace.MOTOR, drivespace.SLOW))[0]
+                if len(hit):
+                    bad = kk[np.unique(hit)]
+                    okr[bad] = False
+                    drivespace.count(kind + "s", "m cut", float(np.hypot(*(pts[bad + 1] - pts[bad]).T).sum()))
             if kind == "noise_barrier":
                 # traffic face: towards the nearest drivable road
                 c = line.interpolate(0.5, normalized=True)
@@ -432,9 +453,14 @@ def power(B, P, feats, nodes):
                 part = "pylon_donau"
                 nodes_ = ("Footings", "Tower", "Arms")
             base = np.array([p[0], p[1], float(zs[k]) - 0.1])
-            for nd in nodes_:
-                P.put(f"{part}/{nd}", base, d, 0, 0, 0)
-            P.stats[part] += 1
+            # drive space: no pylon/pole standing in a road (the wires still span over)
+            if drivespace.get(B).clash(Point(*p).buffer(0.6 if minor else 2.0, quad_segs=2), base[2], base[2] + 20.0,
+                                       kinds=(drivespace.MOTOR, drivespace.SLOW)):
+                drivespace.count("pylons", "dropped")
+            else:
+                for nd in nodes_:
+                    P.put(f"{part}/{nd}", base, d, 0, 0, 0)
+                P.stats[part] += 1
             att = K[part]["attach"]
             pts = [np.asarray(c, float) for c in att["conductors"] + att.get("earth_wire", [])]
             ax = np.array([-d[1], d[0]])
@@ -494,10 +520,12 @@ def points(B, P, feats):
             if np.dot(np.array([c.x, c.y]) - q, right) < 0:
                 tdir, right = -tdir, -right
             spot = q + right * (r["width"] / 2 + 1.5)
-            if not _free(B, spot, k[0]):
+            if not _free(B, spot, k[0], z, 1.0):
                 spot = q + right * (r["width"] / 2 + 3.0)
-                if not _free(B, spot, k[0]):
+                if not _free(B, spot, k[0], z, 1.0):
+                    drivespace.count("bus stops", "dropped")
                     continue
+                drivespace.count("bus stops", "moved")
             base = np.array([*spot, z])
             shelter = t.get("shelter") == "yes"
             for nd in (("Frame", "Roof", "Glass", "Bench", "AdPanel", "Light", "Sign") if shelter else ("Sign",)):

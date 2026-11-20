@@ -19,6 +19,7 @@ import numpy as np
 import shapely
 from shapely import Point, Polygon
 
+import drivespace
 import infra
 
 QUAY_DIST = 45.0
@@ -60,6 +61,14 @@ def build(B):
     btree = shapely.STRtree(bpolys) if len(bpolys) else None
     out_by = B.kit_by_tile
     from build_map import tile_of
+    ds = drivespace.get(B)
+
+    def in_road(pts, r, y0, h, service=True):
+        """True when any of the points (+ r) meets a motor road's drive space between y0 and y0 + h
+        (service=False: terminal service ways don't count - OSM draws them loosely under the cranes)."""
+        g = shapely.buffer(shapely.points(np.asarray(pts, float).reshape(-1, 2)), r, quad_segs=2)
+        rj = ds.clash_many(g, y0, y0 + h, kinds=(drivespace.MOTOR,))[1]
+        return any(service or B.R.roads[j]["cls"] != "service" for j in rj)
     stats = {"sts": 0, "stacking": 0, "containers": 0, "ships": 0, "chimneys": 0, "flares": 0}
     sts = []          # (origin e, n, y, out (2,), along (2,), water level)
 
@@ -98,6 +107,9 @@ def build(B):
                 p = np.array([q.x, q.y]) - out * 3.0
                 y = _ground(B, *p)
                 lv = float(np.asarray(B.water_level)[wk])
+                if in_road([p, p - out * 30.48], 1.5, y, 12.0, service=False):
+                    drivespace.count("port cranes", "dropped")
+                    continue
                 sts.append((p, y, out, along, lv))
                 base = np.array([p[0], p[1], y])
                 yaw = infra.yaw_of(along)
@@ -120,6 +132,9 @@ def build(B):
             y = _ground(B, *cen)
             base = np.array([cen[0], cen[1], y])
             yaw = infra.yaw_of(az)
+            if in_road([cen + ax * S / 2, cen - ax * S / 2], 1.5, y, 12.0, service=False):
+                drivespace.count("port cranes", "dropped")
+                continue
             for sx in (S / 2, -S / 2):
                 put("stacking_crane/Leg", base, ax, az, sx, 0, 0, yaw)
                 put("stacking_crane/RailBogies", base, ax, az, sx, 0, 0, yaw)
@@ -146,6 +161,11 @@ def build(B):
                         continue
                     tiers = int(rng.choice([1, 2, 3, 4, 4, 5]))
                     yy = _ground(B, *pt)
+                    foot = shapely.buffer(Polygon([pt + ax * 1.22 + az * 6.1, pt - ax * 1.22 + az * 6.1,
+                                                   pt - ax * 1.22 - az * 6.1, pt + ax * 1.22 - az * 6.1]), 0.3)
+                    if ds.clash(foot, yy, yy + tiers * 2.6, kinds=(drivespace.MOTOR,)):
+                        drivespace.count("containers", "dropped")
+                        continue
                     b2 = np.array([pt[0], pt[1], yy])
                     for tier in range(tiers):
                         hc = 1.118 if rng.random() < 0.33 else 1.0
@@ -157,6 +177,9 @@ def build(B):
             h = float(np.clip(_num(t.get("height")) or 100.0, 40.0, 220.0))
             p = np.array([c.x, c.y])
             base = np.array([c.x, c.y, _ground(B, *p)])
+            if in_road([p], 3.0, base[2], 20.0):
+                drivespace.count("chimneys", "dropped")
+                continue
             ax, az = np.array([1.0, 0.0]), np.array([0.0, 1.0])
             put("chimney/Base", base, ax, az, 0, 0, 0, 0.0)
             put("chimney/Shaft", base, ax, az, 0, 3.0, 0, 0.0, (1, h - 18.6, 1))
@@ -166,6 +189,9 @@ def build(B):
         elif kind == "flare":
             h = float(np.clip(_num(t.get("height")) or 90.0, 50.0, 140.0))
             base = np.array([c.x, c.y, _ground(B, c.x, c.y)])
+            if in_road([[c.x, c.y]], 3.0, base[2], 20.0):
+                drivespace.count("flares", "dropped")
+                continue
             ax, az = np.array([1.0, 0.0]), np.array([0.0, 1.0])
             k = h / 90.0
             put("flare_stack/Derrick", base, ax, az, 0, 0, 0, 0.0, (k, k, k))
