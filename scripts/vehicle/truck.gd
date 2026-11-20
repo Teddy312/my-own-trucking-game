@@ -408,7 +408,7 @@ func _build_visual() -> void:
 	lamp.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	lamp.albedo_color = Color(1.0, 0.65, 0.1)
 	for side in [1.0, -1.0]:
-		for pos in [Vector3(1.13 * side, 0.85, 3.29), Vector3(0.95 * side, 0.875, -3.16), Vector3(1.28 * side, 1.25, 1.1)]:
+		for pos in [Vector3(1.025 * side, 1.11, 3.33), Vector3(0.78 * side, 0.88, -3.17), Vector3(1.28 * side, 1.25, 1.1)]:
 			var mi := MeshInstance3D.new()
 			var bm := BoxMesh.new()
 			bm.size = Vector3(0.22, 0.14, 0.06) if absf(pos.z) > 3.0 else Vector3(0.05, 0.1, 0.25)
