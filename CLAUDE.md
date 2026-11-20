@@ -364,6 +364,23 @@ When the user reports a bug:
   the ground is > 5 m above the road (x scaled to the width), old portal face only above the kit's top. Guardrails:
   swept w_beam + guardrail posts every 4 m (collision wall unchanged). Not yet: embankment_slope on low ramps,
   trough_wall_cap, gantries, step barriers in medians.
+- Port + industry kit (2026-11-20, not yet used by the generator): tools/models/build_port.py (reuses build_infra
+  helpers + palette, adds crane blue / hull / refinery colours) writes assets/models/port/*.glb + data/port_kit.json
+  (same json conventions as infra_kit; extra "container_colours" {name: rgb, weight}). Quay pieces use the edge frame
+  with out = towards the water; ships y 0 = waterline at design draught. Parts: sts_crane (30.48 m gauge, 65 m
+  outreach, origin on the waterside rail; Boom rotates about dims.hinge to raise, Trolley/Ropes(unit y)/Spreader
+  positioned by t, s), stacking_crane (RMG/RTG: Leg x2, RailBogies or TyreBogies, Girder modelled at 30 m span,
+  scale S/30), straddle_carrier, container_20/_40 (38/50 tris, Body white for MultiMesh instance colour + Fixed dark
+  details, no bottom) + container_stack (StackA/B/C, 4-high 40 ft far LOD), container_ship / tanker / barge (Stern,
+  Mid repeated per unit 13/10/10 m, Bow at n*unit; ship: Deckhouse, Funnel, CargoA/B deck bays; tanker: Manifold;
+  barge: Hatch or ContainerBay), pipe_rack (Bent every 6 m, Pipes unit 6 m), distillation_column (Shell unit 1 m y),
+  flare_stack (+ Flame: unshaded material), chimney (Shaft unit 1 m, red/white Top), process_unit, horizontal_vessel
+  (Shell unit 1 m z + heads), sphere_tank, bollard, fender, quay_ladder; profiles quay_edge (coping + kerb + wall to
+  y -9, repeats bollard 20 m / fender 18 m / ladder 50 m) and crane_rail. 38-3300 tris each. "use" lists the OSM
+  tags (man_made=crane/storage_tank/chimney/flare/pipeline/quay, industrial=container_terminal/refinery, landuse=port,
+  harbour basins). Preview: tests/port_shot.tscn -- /tmp/port [overview terminal crane yard ship quay refinery
+  refinery_high tanker kit flare] (terminal + refinery assembled from the json: sts(), stacking(), ship(), column(),
+  chimney(), vessel(), rack(), MultiMesh containers with per-instance colours).
 - Known limits: open North Sea missing (extractor skips natural=coastline), rail bridges are not raised
   (rails follow the AHN ground). AHN only covers the Rotterdam blocks above.
 
