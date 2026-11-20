@@ -75,19 +75,33 @@ def _slice(c, h, s, s0, s1):
     return pts[keep]
 
 
-def _simplify(p, tol=0.3):
-    """Drop points that lie within tol of the line (2D) and on a straight grade (height)."""
+def _simplify(p, tol=0.3, htol=0.1):
+    """Drop points that lie within tol of the line (2D) and whose height is within htol of the
+    straight grade between the kept points (a Douglas-Peucker pass on the profile: keeping only
+    points where the grade changes by > 1 % per step let long vertical curves drift > 1 m)."""
     if len(p) <= 2:
         return p
     ls = shapely.simplify(LineString(p[:, :2]), tol, preserve_topology=False)
     keep2d = {(round(x, 4), round(y, 4)) for x, y in np.asarray(ls.coords)}
     keep = np.array([(round(x, 4), round(y, 4)) in keep2d for x, y in p[:, :2]])
-    # keep height breaks too (ramps)
-    if len(p) > 2:
-        d = np.r_[0.0, np.cumsum(np.hypot(*np.diff(p[:, :2], axis=0).T))]
-        g = np.diff(p[:, 2]) / np.maximum(np.diff(d), 1e-3)
-        keep[1:-1] |= np.abs(np.diff(g)) > 0.01
     keep[0] = keep[-1] = True
+    d = np.r_[0.0, np.cumsum(np.hypot(*np.diff(p[:, :2], axis=0).T))]
+    z = p[:, 2]
+    stack = []
+    idx = np.nonzero(keep)[0]
+    stack.extend(zip(idx[:-1], idx[1:]))
+    while stack:
+        a, b = stack.pop()
+        if b - a < 2:
+            continue
+        t = (d[a + 1:b] - d[a]) / max(d[b] - d[a], 1e-6)
+        err = np.abs(z[a + 1:b] - (z[a] + (z[b] - z[a]) * t))
+        k = int(np.argmax(err))
+        if err[k] > htol:
+            m = a + 1 + k
+            keep[m] = True
+            stack.append((a, m))
+            stack.append((m, b))
     return p[keep]
 
 
