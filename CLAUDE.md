@@ -17,7 +17,7 @@ At the start of a session and before starting the next work-order item: db_list 
 updatedAt newer than the last check below, and search the project's chats (recent_chats / conversation_search
 "brainstorm") for new decisions. Fold changes into the work order in the project doc
 `claude/architecture-and-setup.md`, tell Jessie what changed, then update the date here.
-Last check: 2026-11-20 15:50 UTC (nothing new since 11:20; the "More low-poly detail" column - 3D BAG roofs, facades by age, recessed windows, baked AO, street furniture - guides the environment work).
+Last check: 2026-11-20 20:30 UTC (nothing new from Jessie; board updated with the kits).
 
 ## Bug reports
 The user presses B in-game (not F8: the Godot editor uses F7-F9 to pause/stop the game). Reports land in
