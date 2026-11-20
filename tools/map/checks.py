@@ -49,9 +49,9 @@ def run(B, out_path=None):
     roads = B.R.roads
     probs = []
 
-    def add(kind, sev, e, n, h, hd, msg):
+    def add(kind, sev, e, n, h, hd, msg, ways=()):
         probs.append({"kind": kind, "sev": sev, "e": round(e, 2), "n": round(n, 2), "h": round(h, 2),
-                      "heading": hd, "msg": msg})
+                      "heading": hd, "msg": msg, "ways": [int(roads[w]["id"]) for w in ways]})
 
     # -- clearance at level crossings (the rule in _compute_heights should have fixed these)
     for iu, jl, pt, su, sl, need in getattr(B, "_crossings", []):
@@ -77,7 +77,8 @@ def run(B, out_path=None):
             else:
                 e, n, h, hd = _at(ru, su)
             add("clearance", sev, e, n, h, hd,
-                f"{_name(ru)} over {below}: {room:.1f} m between the surfaces, needs {need:.0f} m")
+                f"{_name(ru)} over {below}: {room:.1f} m between the surfaces, needs {need:.0f} m",
+                (iu, jl) if jl >= 0 else (iu,))
 
     # -- joints: connected pieces must meet at one height
     at_vertex = defaultdict(list)
@@ -107,7 +108,8 @@ def run(B, out_path=None):
         if d > 0.25:
             e, n, h, hd = _at(roads[hs[0][1]], hs[0][2])
             add("joint", "error" if d > 0.6 else "warn", e, n, h, hd,
-                f"{_name(roads[hs[0][1]])} / {_name(roads[hs[-1][1]])}: pieces meet {d:.2f} m apart in height")
+                f"{_name(roads[hs[0][1]])} / {_name(roads[hs[-1][1]])}: pieces meet {d:.2f} m apart in height",
+                (hs[0][1], hs[-1][1]))
 
     # -- bumps and slopes along each drivable road
     for i, r in enumerate(roads):
@@ -122,7 +124,7 @@ def run(B, out_path=None):
             if k2[k] > 0.25:
                 e, n, h, hd = _at(r, u[k + 1])
                 add("bump", "error" if k2[k] > 0.5 else "warn", e, n, h, hd,
-                    f"{_name(r)}: height kinks by {k2[k]:.2f} m within 4 m")
+                    f"{_name(r)}: height kinks by {k2[k]:.2f} m within 4 m", (i,))
         if r["tags"].get("highway") in NOT_DRIVEN or ss[-1] < 20.0:
             continue
         w = 10                                        # 20 m window in 2 m steps
@@ -132,7 +134,7 @@ def run(B, out_path=None):
             if gr[k] > 0.08:
                 e, n, h, hd = _at(r, u[k] + 10.0)
                 add("slope", "error" if gr[k] > 0.12 else "warn", e, n, h, hd,
-                    f"{_name(r)}: {gr[k] * 100:.0f} % over 20 m")
+                    f"{_name(r)}: {gr[k] * 100:.0f} % over 20 m", (i,))
 
     # -- buildings on at-grade drivable roads
     drive = [i for i, r in enumerate(roads)
@@ -154,8 +156,14 @@ def run(B, out_path=None):
                 r = roads[i]
                 e, n, h, hd = _at(r, lines[i].project(c))
                 add("building", "error" if a > 20 else "warn", e, n, h, hd,
-                    f"building on {_name(r)} ({a:.0f} m2)")
+                    f"building on {_name(r)} ({a:.0f} m2)", (i,))
 
+    P = getattr(B, "P", None)
+    if P and P.get("ignore"):
+        import patches
+        n0 = len(probs)
+        probs[:] = [p for p in probs if not patches.ignored(P, p)]
+        print(f"  checks: {n0 - len(probs)} problems ignored (data/map_patches.json)", flush=True)
     order = {"error": 0, "warn": 1}
     rank = {"clearance": 0, "joint": 1, "bump": 2, "slope": 3, "building": 4}
     probs.sort(key=lambda p: (order[p["sev"]], rank.get(p["kind"], 9), p["e"], p["n"]))

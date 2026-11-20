@@ -4,6 +4,8 @@ extends CanvasLayer
 ## (map_data/<name>.problems.json, written by tools/map/checks.py); Ctrl+Shift+N goes back.
 ## Puts the truck on the spot, facing along the road, and shows what is wrong there.
 ## Errors come first in the file. Any job or trailer is cancelled.
+## Ctrl+M marks the current problem as fine: it goes into data/map_patches.json "ignore" (editor runs
+## only; the next map build leaves it out of the list).
 
 var main: Node
 var problems: Array = []
@@ -45,6 +47,10 @@ func _input(event: InputEvent) -> void:
 	if not (event is InputEventKey) or not event.pressed or event.echo:
 		return
 	var k := event as InputEventKey
+	if k.physical_keycode == KEY_M and k.ctrl_pressed and index >= 0 and index < problems.size():
+		get_viewport().set_input_as_handled()
+		_ignore_current()
+		return
 	if k.physical_keycode != KEY_N or not k.ctrl_pressed:
 		return
 	get_viewport().set_input_as_handled()
@@ -72,8 +78,11 @@ func go_to(i: int) -> void:
 	truck.reset_physics_interpolation()
 	map.load_around_now()
 	var col := "#ff6b5b" if str(p.sev) == "error" else "#ffb347"
-	_show("[b]Map problem %d / %d[/b]   [color=%s]%s · %s[/color]\n%s\n[color=#aaaaaa]E %.0f  N %.0f · Ctrl+N next, Ctrl+Shift+N back · B to report[/color]" % [
-		i + 1, problems.size(), col, p.kind, p.sev, p.msg, e, n])
+	var ways := ""
+	for w in p.get("ways", []):
+		ways += " %d" % int(w)
+	_show("[b]Map problem %d / %d[/b]   [color=%s]%s · %s[/color]\n%s\n[color=#aaaaaa]E %.0f  N %.0f · OSM way%s · Ctrl+N next, Ctrl+Shift+N back, Ctrl+M it's fine · B to report[/color]" % [
+		i + 1, problems.size(), col, p.kind, p.sev, p.msg, e, n, ways])
 
 
 func _show(text: String) -> void:
@@ -85,3 +94,28 @@ func _show(text: String) -> void:
 func _process(_d: float) -> void:
 	if _card.visible and Time.get_ticks_msec() / 1000.0 > _hide_at:
 		_card.visible = false
+
+
+const PATCHES := "res://data/map_patches.json"
+
+
+## Add the current problem to the patches file's ignore list (only where res:// is writable).
+func _ignore_current() -> void:
+	var p: Dictionary = problems[index]
+	var path := ProjectSettings.globalize_path(PATCHES)
+	var data = JSON.parse_string(FileAccess.get_file_as_string(PATCHES)) if FileAccess.file_exists(PATCHES) else {}
+	if not (data is Dictionary):
+		data = {}
+	if not data.has("ignore"):
+		data["ignore"] = []
+	data["ignore"].append({"kind": p.kind, "e": roundf(float(p.e)), "n": roundf(float(p.n)), "r": 10,
+		"note": str(p.msg)})
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		_show("[b]Can't write %s[/b]\n[color=#aaaaaa]Marking problems as fine works when the game runs from the Godot editor.[/color]" % PATCHES)
+		return
+	f.store_string(JSON.stringify(data, "  "))
+	f.close()
+	problems.remove_at(index)
+	index -= 1
+	_show("[b]Marked as fine[/b] (data/map_patches.json)\n[color=#aaaaaa]%d problems left · Ctrl+N next[/color]" % problems.size())

@@ -17,7 +17,7 @@ At the start of a session and before starting the next work-order item: db_list 
 updatedAt newer than the last check below, and search the project's chats (recent_chats / conversation_search
 "brainstorm") for new decisions. Fold changes into the work order in the project doc
 `claude/architecture-and-setup.md`, tell Jessie what changed, then update the date here.
-Last check: 2026-11-20 05:10 UTC (new since the previous check: e182-e189 - the "Map generator reliability" column: prevent by rules, checking pass, patches file, test spots, reports as tests, test bot, official data; already in the work order).
+Last check: 2026-11-20 06:35 UTC (new since the previous check: e168 low-poly clouds instead of volumetric; e190-e197 "More low-poly detail" column - 3D BAG roof shapes, facade style by age/use, recessed windows, baked AO, street furniture, better lighting; added to "Later" in the doc).
 
 ## Bug reports
 The user presses B in-game (not F8: the Godot editor uses F7-F9 to pause/stop the game). Reports land in
@@ -150,6 +150,13 @@ When the user reports a bug:
   Cover fix: a difference in the ground-cover loop can leave a GeometryCollection with line slivers, and the
   next intersection then failed ("mixed-dimension") and dropped the whole layer: cycle paths, footways and
   roads were missing in ~240 tiles before 2026-11-20 (pack grew 383 -> ~430 MB when they came back).
+- Patches file (2026-11-20): data/map_patches.json, tools/map/patches.py (docstring = format). "ways": {osm id:
+  drop / tags (null removes) / width / deck (h or [h0, h1], H forced > 0, locked: the clearance rule and
+  join_decks leave it alone, neighbours join to it) / no_dsm (ground profile g from the DTM only)}, "ignore":
+  [{kind, e, n, r}] drops checking-pass problems. apply_ways runs right after load_region (R.patches -> B.P);
+  way patches need a fresh prep (not --cache), ignore works with --cache too. --patches <file> overrides the
+  path. Every problem carries "ways" (OSM ids). In-game Ctrl+M on the current problem appends it to "ignore"
+  (only when res:// is writable, i.e. editor runs; Ctrl+I would also toggle the engine via polling).
 - Road profiles use the DSM where it is smooth along the road (|2nd difference| filtered < 0.25, so trees,
   vehicles and lamp posts don't count) and no ground was measured or it is > 2 m above the DTM
   (structures, sand bodies AHN didn't classify as ground) - not under a higher, unconnected bridge.

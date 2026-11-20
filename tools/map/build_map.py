@@ -58,6 +58,7 @@ TILE = 1000.0
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from terrain import GRID_CRS  # noqa: E402
 from yards import yard_heights  # noqa: E402
+import patches  # noqa: E402
 _tr = Transformer.from_crs(4326, GRID_CRS, always_xy=True)
 
 # ---------------------------------------------------------------- palette (sRGB)
@@ -728,6 +729,7 @@ def _load_way(R, o, t):
 # ---------------------------------------------------------------- build
 class Builder:
     def __init__(self, R, terrain):
+        self.P = getattr(R, "patches", None) or {"ways": {}, "ignore": []}
         self.R = R
         self.T = terrain
         print("Indexing + buffering geometry...", flush=True)
@@ -826,7 +828,7 @@ class Builder:
             fin = np.isfinite(d)
             # on a bridge the surface model sees the deck: its ground is the ground below
             is_bridge = r["tags"].get("bridge") not in (None, "no")
-            if fin.sum() >= 5 and not is_bridge:
+            if fin.sum() >= 5 and not is_bridge and not patches.no_dsm(self.P, r["id"]):
                 # The surface model sees the road itself on structures and embankments AHN didn't
                 # classify as ground. Use it where it is smooth along the road (trees, vehicles and
                 # lamp posts are not) and either no ground was measured or it is well above it.
@@ -1579,6 +1581,16 @@ class Builder:
                     deck[i] = p
         # decks measured separately meet at one height where they join (a 0.7 m step between
         # two pieces of the Beneluxplein viaduct caught trucks)
+        # hand-set decks (data/map_patches.json) win, and the rules below leave them alone
+        locked = set()
+        for i, r in enumerate(roads):
+            pd = patches.deck_of(self.P, r["id"], r["s"]) if len(r["c"]) >= 2 else None
+            if pd is not None:
+                if H[i] <= 0:
+                    H[i] = 6.0
+                deck[i] = np.asarray(pd, float)
+                locked.add(i)
+
         def join_decks(how, others=None):
             # how = "mean" (first pass) or "max" (after raising one for clearance, its neighbours
             # follow); others: {vertex: height} of heuristic structures ending there
@@ -1593,7 +1605,12 @@ class Builder:
                 if len(vals) + len(extra) < 2:
                     continue
                 tgt = float(np.mean(vals)) if how == "mean" else float(max(vals + extra))
+                fixed_vals = [x for (i, e), x in zip(lst, vals) if i in locked]
+                if fixed_vals:
+                    tgt = float(np.mean(fixed_vals))
                 for (i, e), x in zip(lst, vals):
+                    if i in locked:
+                        continue
                     if abs(tgt - x) > 0.01:
                         shift_end[i][e] = tgt - x
             for i, (d0, d1) in shift_end.items():
@@ -1810,6 +1827,8 @@ class Builder:
                 if short <= 0.05 or short > 12.0:
                     continue                  # fine, or nonsense data: left to the checking pass
                 key = iu if H[iu] > 0 else jl
+                if key in locked:
+                    continue                  # set by hand in the patches file
                 if moved[key] + short > 8.0:
                     continue                  # don't chase a ramp that keeps following (data problem)
                 if H[iu] > 0:
@@ -2863,6 +2882,7 @@ def main():
     ap.add_argument("--jobs", type=int, default=0, help="worker processes (0 = automatic)")
     ap.add_argument("--cache", help="debug: pickle the prepared builder here and reuse it")
     ap.add_argument("--companies", help="companies.json (default: data/companies.json in the repo)")
+    ap.add_argument("--patches", help="hand fixes (default data/map_patches.json in the repo)")
     ap.add_argument("--routes", help="tests/data/routes.json to re-height (old heights were relative)")
     args = ap.parse_args()
 
@@ -2875,9 +2895,14 @@ def main():
             B = pickle.load(f)
         B.T = terrain
         R = B.R
-        print(f"Loaded builder from {args.cache}", flush=True)
+        B.P = patches.load(args.patches or os.path.join(
+            os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "data", "map_patches.json"))
+        print(f"Loaded builder from {args.cache} (way patches need a fresh prep)", flush=True)
     else:
         R = load_region(args.src)
+        R.patches = patches.load(args.patches or os.path.join(
+            os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "data", "map_patches.json"))
+        patches.apply_ways(R, R.patches, road_geometry)
         B = Builder(R, terrain)
         if args.cache:
             import pickle

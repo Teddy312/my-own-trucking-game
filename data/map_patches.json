@@ -1,0 +1,5 @@
+{
+  "about": "Hand fixes applied on every map build (tools/map/patches.py explains the fields). Way ids are OpenStreetMap way ids; the checking pass lists them per problem. In-game: Ctrl+N goes to a problem, Ctrl+M marks it as fine (adds it to ignore).",
+  "ways": {},
+  "ignore": []
+}
