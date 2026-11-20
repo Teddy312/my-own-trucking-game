@@ -216,6 +216,8 @@ C_RAIL = rgb("#b4b9bd")       # steel guardrail beam
 C_POST = rgb("#6c7276")
 MEDIAN_GAP = 1.2           # m: minimum between opposite carriageways' paved edges (barrier room)
 TUNNEL_CLEARANCE = 5.6     # road surface to tunnel roof
+TUNNEL_MIN_HEAD = 4.8      # the roof never comes lower than this above the road, even where the ground
+                           # above dips (ditches, canals); it then shows a little above the ground
 PILLAR_SPACING = 35.0
 SLOW_CLS = ("cycleway", "footway", "path", "steps", "pedestrian", "bridleway", "track")
 WATER_NAP = 0.3            # river/harbour water level (m NAP)
@@ -2600,14 +2602,14 @@ class Builder:
                         next_pillar += PILLAR_SPACING
                 elif is_tunnel:
                     for P0, P1, inward, ga in ((L0, L1, -nl, gl), (R0, R1, nl, gr)):
-                        top0 = min(z0 + TUNNEL_CLEARANCE, ga[k] - 0.1)
-                        top1 = min(z1 + TUNNEL_CLEARANCE, ga[k + 1] - 0.1)
+                        top0 = max(min(z0 + TUNNEL_CLEARANCE, ga[k] - 0.1), z0 + TUNNEL_MIN_HEAD)
+                        top1 = max(min(z1 + TUNNEL_CLEARANCE, ga[k + 1] - 0.1), z1 + TUNNEL_MIN_HEAD)
                         wall = np.array([[*P0, z0 - 0.05], [*P1, z1 - 0.05], [*P1, top1], [*P0, top0]])
                         self._cands.append((i, (P0 + P1) / 2, min(z0, z1), max(top0, top1), bin_,
                                             [(wall, (inward[0], 0.0, inward[1]), C_TUNNEL)],
                                             [wall[[0, 1, 2]], wall[[0, 2, 3]]]))
-                    r0 = min(z0 + TUNNEL_CLEARANCE, gc[k] - 0.1)
-                    r1 = min(z1 + TUNNEL_CLEARANCE, gc[k + 1] - 0.1)
+                    r0 = max(min(z0 + TUNNEL_CLEARANCE, gc[k] - 0.1), z0 + TUNNEL_MIN_HEAD)
+                    r1 = max(min(z1 + TUNNEL_CLEARANCE, gc[k + 1] - 0.1), z1 + TUNNEL_MIN_HEAD)
                     roof = np.array([[*L0, r0], [*L1, r1], [*R1, r1], [*R0, r0]])
                     bin_["lit"].append((roof, (0.0, -1.0, 0.0), C_CONCRETE_DARK))
                 else:
@@ -2639,7 +2641,7 @@ class Builder:
                     kk = k - 1 if at_end else 1
                     dvec = ((left[k] + right[k]) - (left[kk] + right[kk])) / 2
                     dvec = dvec / max(np.hypot(*dvec), 1e-6)
-                    roof = min(z[k] + TUNNEL_CLEARANCE, gc[k] - 0.1)
+                    roof = max(min(z[k] + TUNNEL_CLEARANCE, gc[k] - 0.1), z[k] + TUNNEL_MIN_HEAD)
                     top = max(gl[k], gr[k]) + 0.4
                     lo = roof
                     if top - z[k] > 5.0:
