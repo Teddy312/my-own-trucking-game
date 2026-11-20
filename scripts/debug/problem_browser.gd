@@ -2,7 +2,8 @@ class_name ProblemBrowser
 extends CanvasLayer
 ## Ctrl+N: jump to the next problem the map builder's checking pass found
 ## (map_data/<name>.problems.json, written by tools/map/checks.py), then the events of the newest
-## test-driving bot run (bot_runs/latest.json); Ctrl+Shift+N goes back.
+## test-driving bot run (bot_runs/latest.json) and the newest lane sweep (sweep_runs/latest.json);
+## Ctrl+Shift+N goes back.
 ## Puts the truck on the spot, facing along the road, and shows what is wrong there.
 ## Errors come first in the file. Any job or trailer is cancelled.
 ## Ctrl+M marks the current problem as fine: it goes into data/map_patches.json "ignore" (editor runs
@@ -32,6 +33,11 @@ func _ready() -> void:
 		var bot = JSON.parse_string(FileAccess.get_file_as_string("res://bot_runs/latest.json"))
 		if bot is Dictionary:
 			problems.append_array(bot.get("problems", []))
+	# then the newest lane sweep (tests/lane_sweep_test.tscn)
+	if FileAccess.file_exists("res://sweep_runs/latest.json"):
+		var sw = JSON.parse_string(FileAccess.get_file_as_string("res://sweep_runs/latest.json"))
+		if sw is Dictionary:
+			problems.append_array(sw.get("problems", []))
 	_card = PanelContainer.new()
 	_card.theme = UiTheme.get_theme()
 	_card.set_anchors_preset(Control.PRESET_CENTER_TOP)

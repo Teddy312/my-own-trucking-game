@@ -10,3 +10,4 @@ __pycache__/
 
 # official Dutch road data (NWB/WKD zips, a few GB) - extracted by tools/map/extract_official.bat
 /data/official/
+/sweep_runs/
