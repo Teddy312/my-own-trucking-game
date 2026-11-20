@@ -117,7 +117,7 @@ static func _walls(p: PackedByteArray) -> Array:
 	return b.arrays()
 
 
-## Infra kit part instances: {"names": PackedStringArray, "data": f32 (name, x, z, y, yaw, sx, sy, sz) x n}.
+## Kit part instances: {"names", "stride" (9), "data": f32 (name, x, z, y, yaw, sx, sy, sz, rgb24 or -1) x n}.
 static func _kit(p: PackedByteArray) -> Dictionary:
 	var nn := p.decode_u32(0)
 	var o := 4
@@ -127,7 +127,15 @@ static func _kit(p: PackedByteArray) -> Dictionary:
 		names.append(p.slice(o + 1, o + 1 + ln).get_string_from_utf8())
 		o += 1 + ln
 	var n := p.decode_u32(o)
-	return {"names": names, "data": p.slice(o + 4, o + 4 + n * 32).to_float32_array()}
+	# Since 2026-11-20 a u32 stride follows n (9: + rgb24 colour). Older packs went straight to
+	# 8 floats per instance; their first float (a name index >= 0) never reads as a u32 < 64.
+	var stride := p.decode_u32(o + 4) if p.size() >= o + 8 else 8
+	if stride >= 8 and stride < 64:
+		o += 8
+	else:
+		stride = 8
+		o += 4
+	return {"names": names, "stride": stride, "data": p.slice(o, o + n * stride * 4).to_float32_array()}
 
 
 ## Non-indexed, flat-shaded triangle buffer.

@@ -364,7 +364,7 @@ When the user reports a bug:
   the ground is > 5 m above the road (x scaled to the width), old portal face only above the kit's top. Guardrails:
   swept w_beam + guardrail posts every 4 m (collision wall unchanged). Not yet: embankment_slope on low ramps,
   trough_wall_cap, gantries, step barriers in medians.
-- Port + industry kit (2026-11-20, not yet used by the generator): tools/models/build_port.py (reuses build_infra
+- Port + industry kit (2026-11-20; placed by tools/map/port.py, see below): tools/models/build_port.py (reuses build_infra
   helpers + palette, adds crane blue / hull / refinery colours) writes assets/models/port/*.glb + data/port_kit.json
   (same json conventions as infra_kit; extra "container_colours" {name: rgb, weight}). Quay pieces use the edge frame
   with out = towards the water; ships y 0 = waterline at design draught. Parts: sts_crane (30.48 m gauge, 65 m
@@ -381,7 +381,7 @@ When the user reports a bug:
   harbour basins). Preview: tests/port_shot.tscn -- /tmp/port [overview terminal crane yard ship quay refinery
   refinery_high tanker kit flare] (terminal + refinery assembled from the json: sts(), stacking(), ship(), column(),
   chimney(), vessel(), rack(), MultiMesh containers with per-instance colours).
-- Road furniture kit (2026-11-20, not yet used by the generator): tools/models/build_roadkit.py (reuses build_infra's
+- Road furniture kit (2026-11-20; lamps, hm posts, trees, turbines in use, see below): tools/models/build_roadkit.py (reuses build_infra's
   palette + helpers) writes assets/models/roadkit/*.glb + data/road_kit.json (same format as infra_kit.json; "use" =
   which data places each part: WKD speeds/komgrenzen/height+weight limits/lit, NWB hectopunten, OSM traffic_signals,
   give_way/stop, noise_barrier, power=tower/line (design=donau|wintrack), fence/hedge/gate/cattle_grid, windmill,
@@ -401,6 +401,18 @@ When the user reports a bug:
   Preview: tests/roadkit_shot.tscn -- /tmp/roadkit [signs small small2 big trees street street_top polder
   polder_wide motorway gore] (assembles everything from the json: put_sign(), sig(), signal_arm(), street_lamp(),
   run()/noise_run()/fence(), pylon() + wires(), turbine(), windmill(), text()).
+- Kit placement 2 (2026-11-20): section 11 rows are (name idx, x, z, y, yaw, sx, sy, sz, rgb24 or -1) with a u32
+  stride after n (TileBuilder._kit still reads old 8-float packs: a u32 < 64 there = stride). KitMeshes.KIT_FILES =
+  infra + port + road kit; KitMeshes.merged(part, xforms, only, key) merges a part's nodes into one mesh.
+  tools/map/port.py (build(B) after _build_props): man_made=crane within 45 m of water > 20,000 m2 -> sts_crane on
+  the waterside rail (random trolley/spreader), other cranes -> stacking crane over the feature's min-rect (span
+  20-40 m) + a container_40 block (+-32 m, random tiers, container_colours); chimneys (height tag or 100 m), flares;
+  container ships along groups of >= 2 STS cranes (12-22 bays, >= 90 % in water, random draught). Build prints
+  "port kit: sts, stacking, containers, ships, chimneys, flares" (122/254/30.8k/17/68/4).
+  Props: kind 0 lamp_urban, 1 hm_post, 2 lamp_motorway (motorway/trunk + links, 1.4 m out); MapStreamer.prop_mesh,
+  PROP_YAW turns the old prop frame (+Z to the road) into the kit frames. Trees = road kit tree_<species> (Props.tree
+  fallback), turbines = MapStreamer.kit_turbine (Hub + 3 Blades in a rotor node). Not yet: hm plate digits, signs,
+  traffic lights, pylons, fences, noise barriers, bus stops (road_kit "use" says where each comes from).
 - Known limits: open North Sea missing (extractor skips natural=coastline), rail bridges are not raised
   (rails follow the AHN ground). AHN only covers the Rotterdam blocks above.
 

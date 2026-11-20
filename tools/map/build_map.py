@@ -36,10 +36,10 @@ Tile blob layout (little endian), see scripts/map/tile_builder.gd:
     9 BSTYLE   u32 n (= BUILDING n), per building: u8 kind, u8 roof, u8 levels, u8 seed,
                f32 roof height, f32 cx, f32 cz, f32 half length, f32 half width, f32 ridge angle
                (rad, in the x/z plane; the roof sits on that rectangle). kind: B_* below; roof: R_*
-   10 PROPS    u32 n, f32[n*6] (x, z, y, yaw, kind, value)   kind: P_LAMP, P_HM (hectometre post,
+   10 PROPS    u32 n, f32[n*6] (x, z, y, yaw, kind, value)   kind: P_LAMP, P_HM (hectometre post, P_LAMP_MW = 2 motorway lamp;
                value = hectometre number from NWB, 0 = unknown)
-   11 KIT      u32 nnames, nnames x (u8 len, utf8 "part/Node"), u32 n, f32[n*8] (name index, x, z, y, yaw,
-               sx, sy, sz): infra kit part nodes (tools/map/infra.py, data/infra_kit.json)
+   11 KIT      u32 nnames, nnames x (u8 len, utf8 "part/Node"), u32 n, u32 stride (9), f32[n*stride] (name index,
+               x, z, y, yaw, sx, sy, sz, rgb24 or -1): kit part nodes (tools/map/infra.py + port.py, data/*_kit.json)
 """
 import argparse
 import gzip
@@ -58,7 +58,7 @@ if os.environ.get("OSM_PYLIB"):
 import numpy as np  # noqa: E402
 import shapely  # noqa: E402
 from pyproj import Transformer  # noqa: E402
-from shapely import LineString, Polygon, MultiPolygon, box  # noqa: E402
+from shapely import LineString, Point, Polygon, MultiPolygon, box  # noqa: E402
 from shapely.ops import unary_union  # noqa: E402
 
 TILE = 1000.0
@@ -297,7 +297,7 @@ INDUSTRIAL_TYPES = {"industrial", "warehouse", "hangar", "manufacture", "storage
 # building kinds + roof shapes (tile section 9, read by scripts/map/tile_builder.gd)
 B_GENERIC, B_HOUSE, B_APARTMENTS, B_INDUSTRIAL, B_OFFICE, B_GREENHOUSE, B_CHURCH, B_TANK, B_SHED, B_FARM = range(10)
 R_FLAT, R_GABLED, R_HIPPED, R_PYRAMIDAL = range(4)
-P_LAMP, P_HM = 0, 1
+P_LAMP, P_HM, P_LAMP_MW = 0, 1, 2   # P_LAMP_MW: 12 m motorway lamp (road kit lamp_motorway)
 HOUSE_TYPES = {"house", "detached", "semidetached_house", "terrace", "bungalow"}
 SHED_TYPES = {"garage", "garages", "shed", "carport", "roof", "hut", "kiosk", "toilets", "cabin"}
 OFFICE_TYPES = {"office", "commercial", "retail", "hospital", "school", "university", "hotel", "public",
@@ -724,6 +724,7 @@ class Region:
         self.turbines = []     # (E, N, height)
         self.signals = []      # (E, N) of highway=traffic_signals nodes (junction templates)
         self.trees_src = []    # polygons that get trees
+        self.features = []     # port/industry objects for the port kit: {kind, geom, tags} (port.py)
 
 
 def load_region(path):
@@ -735,6 +736,18 @@ def load_region(path):
             t = o["tags"]
             kind = o["t"]
             try:
+                mm = t.get("man_made")
+                if mm in ("crane", "chimney", "flare") and "building" not in t:
+                    if kind == "n":
+                        g = Point(*proj([o["c"]])[0])
+                    elif kind == "a":
+                        g = _poly_from_rings(o["rings"])
+                    else:
+                        g = LineString(proj(o["c"])) if len(o["c"]) >= 2 else None
+                    if g is not None and not g.is_empty:
+                        R.features.append({"kind": mm, "geom": g, "tags": t})
+                    if kind != "a" or mm != "crane":
+                        continue
                 if kind == "a":
                     _load_area(R, o, t)
                 elif kind == "w":
@@ -930,6 +943,8 @@ class Builder:
         self._build_guardrails()
         self.props_by_tile = defaultdict(list)
         self._build_props()
+        import port
+        port.build(self)
         print(f"  done ({time.time() - t0:.0f}s)", flush=True)
 
     # ---- terrain -------------------------------------------------------------------
@@ -1705,7 +1720,9 @@ class Builder:
                     step = 45.0
                 ss = np.arange((r["id"] * 7.31) % step, s[-1] - 2.0, step)
                 if len(ss):
-                    place(edge, nrm, z, rel, s, ss, 1.1, P_LAMP, urban=lit not in ("yes", "limited"))
+                    mw = cls in ("motorway", "trunk", "motorway_link", "trunk_link")
+                    place(edge, nrm, z, rel, s, ss, 1.4 if mw else 1.1, P_LAMP_MW if mw else P_LAMP,
+                          urban=lit not in ("yes", "limited"))
         print(f"  props: {n_lamp:,} lamp posts, {n_hm:,} hectometre posts"
               f"{' (official hectopunten)' if hecto else ''}", flush=True)
 
@@ -3341,9 +3358,10 @@ class Builder:
             head = struct.pack("<I", len(names)) + b"".join(
                 struct.pack("<B", len(nm.encode())) + nm.encode() for nm in names)
             vals = []
-            for nm, e, n, y, yaw, sx, sy, sz in kit_inst:
-                vals.extend((nidx[nm], e - e0, -(n - n0), y, yaw, sx, sy, sz))
-            sections.append((11, head + struct.pack("<I", len(kit_inst)) + np.asarray(vals, np.float32).tobytes()))
+            for inst in kit_inst:
+                nm, e, n, y, yaw, sx, sy, sz = inst[:8]
+                vals.extend((nidx[nm], e - e0, -(n - n0), y, yaw, sx, sy, sz, inst[8] if len(inst) > 8 else -1.0))
+            sections.append((11, head + struct.pack("<II", len(kit_inst), 9) + np.asarray(vals, np.float32).tobytes()))
         if trees:
             sections.append((5, struct.pack("<I", len(trees) // 4) + np.asarray(trees, np.float32).tobytes()))
         if turbines:

@@ -248,7 +248,7 @@ func _make_tile_node(t: Vector2i, data: Dictionary) -> Node3D:
 	if data.has("turbines"):
 		var tb: PackedFloat32Array = data.turbines
 		for i in range(0, tb.size(), 4):
-			var tr: Array = Props.turbine(tb[i + 3])
+			var tr: Array = kit_turbine(tb[i + 3])
 			var root: Node3D = tr[0]
 			root.position = Vector3(tb[i], tb[i + 2], tb[i + 1])
 			root.rotation.y = -0.6
@@ -334,6 +334,44 @@ func _mesh_instance(n: String, arrays: Array, mat: Material, shadows: bool) -> M
 	return mi
 
 
+## Wind turbine from the road kit (Props.turbine if the kit is missing). Returns [root, rotor];
+## the rotor spins about its local -Z (MapStreamer rotates it about FORWARD).
+static func kit_turbine(hub_height := 95.0) -> Array:
+	var body := KitMeshes.merged("wind_turbine", {}, ["Foundation", "Tower", "Nacelle"], "wind_turbine_body")
+	var hub := KitMeshes.merged("wind_turbine", {}, ["Hub"], "wind_turbine_hub")
+	var blade := KitMeshes.merged("wind_turbine", {}, ["Blade"], "wind_turbine_blade")
+	if body == null or hub == null or blade == null:
+		return Props.turbine(hub_height)
+	var s := hub_height / 95.0
+	var root := Node3D.new()
+	root.name = "Turbine"
+	var mat := LowPoly.material()
+	var b := MeshInstance3D.new()
+	b.mesh = body
+	b.material_override = mat
+	b.scale = Vector3(s, s, s)
+	root.add_child(b)
+	var tilt := Node3D.new()
+	tilt.position = Vector3(0, 95.0 * s, 5.6 * s)
+	tilt.rotation.x = deg_to_rad(-5.0)
+	root.add_child(tilt)
+	var rotor := Node3D.new()
+	rotor.scale = Vector3(s, s, s)
+	rotor.rotation.z = fmod(hub_height * 7.7, TAU)
+	tilt.add_child(rotor)
+	var h := MeshInstance3D.new()
+	h.mesh = hub
+	h.material_override = mat
+	rotor.add_child(h)
+	for k in 3:
+		var bl := MeshInstance3D.new()
+		bl.mesh = blade
+		bl.material_override = mat
+		bl.rotation.z = k * TAU / 3.0
+		rotor.add_child(bl)
+	return [root, rotor]
+
+
 ## Trees: one MultiMesh per species (Props.TREES, picked from the position), with a slight colour
 ## variation per tree.
 func _trees(tr: PackedFloat32Array) -> Array:
@@ -360,7 +398,7 @@ func _trees(tr: PackedFloat32Array) -> Array:
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_colors = true
-		mm.mesh = Props.tree(Props.TREES[kind])
+		mm.mesh = _tree_mesh(Props.TREES[kind])
 		mm.instance_count = ids.size()
 		for j in ids.size():
 			var k: int = ids[j] * 4
@@ -373,6 +411,7 @@ func _trees(tr: PackedFloat32Array) -> Array:
 		var mmi := MultiMeshInstance3D.new()
 		mmi.name = "Trees_" + Props.TREES[kind]
 		mmi.multimesh = mm
+		mmi.material_override = LowPoly.material()
 		mmi.visibility_range_end = 1600.0
 		out.append(mmi)
 	return out
@@ -382,8 +421,9 @@ func _trees(tr: PackedFloat32Array) -> Array:
 func _kit_instances(k: Dictionary) -> Array:
 	var names: PackedStringArray = k.names
 	var d: PackedFloat32Array = k.data
+	var st: int = k.get("stride", 9)
 	var by := {}
-	for i in range(0, d.size(), 8):
+	for i in range(0, d.size(), st):
 		var ni := int(d[i])
 		if not by.has(ni):
 			by[ni] = []
@@ -396,30 +436,61 @@ func _kit_instances(k: Dictionary) -> Array:
 		var ids: Array = by[ni]
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
+		var coloured := st > 8 and d[ids[0] + 8] >= 0.0
+		mm.use_colors = coloured
 		mm.mesh = m
 		mm.instance_count = ids.size()
 		for j in ids.size():
 			var i: int = ids[j]
 			var b := Basis(Vector3.UP, d[i + 4]) * Basis.from_scale(Vector3(d[i + 5], d[i + 6], d[i + 7]))
 			mm.set_instance_transform(j, Transform3D(b, Vector3(d[i + 1], d[i + 3], d[i + 2])))
+			if coloured:
+				var c := int(d[i + 8])
+				mm.set_instance_color(j, Color8((c >> 16) & 255, (c >> 8) & 255, c & 255))
 		var mmi := MultiMeshInstance3D.new()
 		mmi.name = "Kit_" + names[ni].replace("/", "_")
 		mmi.multimesh = mm
 		mmi.material_override = LowPoly.material()
 		var small := names[ni].begins_with("railing_post") or names[ni].begins_with("guardrail_post") \
-				or names[ni].begins_with("drain_spout") or names[ni].ends_with("/Bearing")
+				or names[ni].begins_with("drain_spout") or names[ni].ends_with("/Bearing") \
+				or names[ni].begins_with("bollard")
 		mmi.visibility_range_end = 450.0 if small else 2000.0
 		out.append(mmi)
 	return out
 
 
-## Street furniture (tile section 10): lamp posts, hectometre posts.
+## Street furniture (tile section 10): kind 0 urban lamp, 1 hectometre post, 2 motorway lamp
+## (road kit models). The generator's yaw turns the old prop frame (+Z towards the road); the kit
+## lamps reach over the road along -X, the hm plate looks -Z at approaching traffic.
+const PROP_KIT := ["lamp_urban", "hm_post", "lamp_motorway"]
+const PROP_YAW := [PI / 2.0, -PI / 2.0, PI / 2.0]
+const PROP_NAMES := ["Lamps", "HmPosts", "MotorwayLamps"]
+
+
+static func prop_mesh(kind: int) -> Mesh:
+	var part: String = PROP_KIT[kind]
+	if part.begins_with("lamp"):
+		var h := 8.0 if part == "lamp_urban" else 12.0
+		var top := Transform3D(Basis.IDENTITY, Vector3(0, h, 0))
+		var m := KitMeshes.merged(part, {"Pole": Transform3D(Basis.from_scale(Vector3(1, h, 1)), Vector3.ZERO),
+				"Arm": top, "Head": top, "Light": top})
+		if m:
+			return m
+		return Props.lamp()
+	var hm := KitMeshes.merged(part)
+	return hm if hm else Props.hm_post()
+
+
+static func _tree_mesh(kind: String) -> Mesh:
+	var m := KitMeshes.merged("tree_" + kind)
+	return m if m else Props.tree(kind)
+
+
 func _props(pr: PackedFloat32Array, stride := 6) -> Array:
-	var meshes := [Props.lamp(), Props.hm_post()]
 	var by_kind := {}
 	for i in range(0, pr.size(), stride):
 		var kind := int(pr[i + 4])
-		if kind < 0 or kind >= meshes.size():
+		if kind < 0 or kind >= PROP_KIT.size():
 			continue
 		if not by_kind.has(kind):
 			by_kind[kind] = []
@@ -429,15 +500,17 @@ func _props(pr: PackedFloat32Array, stride := 6) -> Array:
 		var ids: Array = by_kind[kind]
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = meshes[kind]
+		mm.mesh = prop_mesh(kind)
 		mm.instance_count = ids.size()
 		for j in ids.size():
 			var i: int = ids[j]
-			mm.set_instance_transform(j, Transform3D(Basis(Vector3.UP, pr[i + 3]), Vector3(pr[i], pr[i + 2], pr[i + 1])))
+			mm.set_instance_transform(j, Transform3D(Basis(Vector3.UP, pr[i + 3] + PROP_YAW[kind]),
+					Vector3(pr[i], pr[i + 2], pr[i + 1])))
 		var mmi := MultiMeshInstance3D.new()
-		mmi.name = ["Lamps", "HmPosts"][kind]
+		mmi.name = PROP_NAMES[kind]
 		mmi.multimesh = mm
-		mmi.visibility_range_end = 900.0 if kind == 0 else 400.0
+		mmi.material_override = LowPoly.material()
+		mmi.visibility_range_end = 400.0 if kind == 1 else 900.0
 		out.append(mmi)
 	return out
 

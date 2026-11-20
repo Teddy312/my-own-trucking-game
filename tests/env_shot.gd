@@ -74,13 +74,13 @@ func _ready() -> void:
 	# trees: one of each species, then a scattered wood
 	for k in Props.TREES.size():
 		var t := MeshInstance3D.new()
-		t.mesh = Props.tree(Props.TREES[k])
+		t.mesh = MapStreamer._tree_mesh(Props.TREES[k])
 		t.material_override = LowPoly.material()
 		t.position = Vector3(-100 + k * 9.0, 0, 34)
 		add_child(t)
 	for k in 40:
 		var t := MeshInstance3D.new()
-		t.mesh = Props.tree(Props.TREES[k % Props.TREES.size()])
+		t.mesh = MapStreamer._tree_mesh(Props.TREES[k % Props.TREES.size()])
 		t.material_override = LowPoly.material()
 		t.position = Vector3(-120 + fmod(k * 37.3, 70.0), 0, 50 + fmod(k * 13.7, 40.0))
 		t.rotation.y = k * 1.3
@@ -90,17 +90,17 @@ func _ready() -> void:
 	for k in 8:
 		for side in [-1.0, 1.0]:
 			var l := MeshInstance3D.new()
-			l.mesh = Props.lamp()
+			l.mesh = MapStreamer.prop_mesh(0)
 			l.material_override = LowPoly.material()
 			l.position = Vector3(-70 + k * 32.0 + (16.0 if side > 0 else 0.0), 0, 7.2 * side)
-			l.rotation.y = PI if side > 0 else 0.0
+			l.rotation.y = (PI if side > 0 else 0.0) + PI / 2.0
 			add_child(l)
 	var hm := MeshInstance3D.new()
-	hm.mesh = Props.hm_post()
+	hm.mesh = MapStreamer.prop_mesh(1)
 	hm.material_override = LowPoly.material()
 	hm.position = Vector3(-30, 0, -34)
 	add_child(hm)
-	var tb: Array = Props.turbine(95.0)
+	var tb: Array = MapStreamer.kit_turbine(95.0)
 	(tb[0] as Node3D).position = Vector3(60, 0, -260)
 	add_child(tb[0])
 	LowPoly.apply_material(tb[0])

@@ -14,16 +14,16 @@ import os
 
 import numpy as np
 
-_KIT = None
+_KITS = {}
 
 
-def kit():
-    global _KIT
-    if _KIT is None:
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "data", "infra_kit.json")
+def kit(name="infra_kit"):
+    """A kit json from data/ (infra_kit, port_kit, ...), loaded once."""
+    if name not in _KITS:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "data", name + ".json")
         with open(path) as f:
-            _KIT = json.load(f)
-    return _KIT
+            _KITS[name] = json.load(f)
+    return _KITS[name]
 
 
 def yaw_of(d):
@@ -31,10 +31,20 @@ def yaw_of(d):
     return math.atan2(float(d[0]), -float(d[1]))
 
 
-def _place(out, name, base, ax, az, x, y, z, yaw, s=(1.0, 1.0, 1.0)):
-    """Node origin at base + across * x + along * z, height base_y + y."""
+def _place(out, name, base, ax, az, x, y, z, yaw, s=(1.0, 1.0, 1.0), colour=None):
+    """Node origin at base + across * x + along * z, height base_y + y. colour = (r, g, b) 0..1 for
+    nodes drawn with a per-instance colour (container bodies)."""
     p = base[:2] + ax * x + az * z
-    out.append((name, float(p[0]), float(p[1]), float(base[2] + y), yaw, float(s[0]), float(s[1]), float(s[2])))
+    inst = (name, float(p[0]), float(p[1]), float(base[2] + y), yaw, float(s[0]), float(s[1]), float(s[2]))
+    if colour is not None:
+        inst = inst + (rgb24(colour),)
+    out.append(inst)
+
+
+def rgb24(c):
+    """(r, g, b) 0..1 -> one float holding r*65536 + g*256 + b (exact in float32); -1 = no colour."""
+    r, g, b = (int(round(max(0.0, min(1.0, v)) * 255)) for v in c[:3])
+    return float(r * 65536 + g * 256 + b)
 
 
 def pier_kind(cls, width, in_water, slow):

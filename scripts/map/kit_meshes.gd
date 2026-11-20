@@ -4,10 +4,11 @@ extends RefCounted
 ## looked up in data/infra_kit.json (and later kits) -> glb file -> child node. Loaded once, cached.
 ## Thread-safe enough for the main thread only (the streamer builds MultiMeshes there).
 
-const KIT_FILES := ["res://data/infra_kit.json"]
+const KIT_FILES := ["res://data/infra_kit.json", "res://data/port_kit.json", "res://data/road_kit.json"]
 
 static var _files := {}      # part -> res:// glb path
 static var _meshes := {}     # "part/Node" -> Mesh (null when missing)
+static var _merged := {}     # key -> ArrayMesh
 
 
 static func _load_index() -> void:
@@ -45,3 +46,37 @@ static func mesh(name: String) -> Mesh:
 		push_warning("kit mesh not found: " + name)
 	_meshes[name] = m
 	return m
+
+
+## All (or the listed) nodes of one kit part merged into a single mesh, each node placed by
+## `xforms[node]` (default identity). For props drawn as one MultiMesh (lamps, trees, posts).
+## Cached by `key` (default the part name).
+static func merged(part: String, xforms := {}, only: Array = [], key := "") -> Mesh:
+	if key == "":
+		key = part
+	if _merged.has(key):
+		return _merged[key]
+	_load_index()
+	var out: ArrayMesh = null
+	if _files.has(part):
+		var scene: PackedScene = load(_files[part])
+		if scene:
+			var root := scene.instantiate()
+			var st := SurfaceTool.new()
+			var any := false
+			for mi in root.find_children("*", "MeshInstance3D", true, false):
+				var nm := String(mi.name)
+				if not only.is_empty() and not only.has(nm):
+					continue
+				var m: Mesh = (mi as MeshInstance3D).mesh
+				var x: Transform3D = xforms.get(nm, Transform3D.IDENTITY)
+				for si in m.get_surface_count():
+					st.append_from(m, si, x)
+					any = true
+			if any:
+				out = st.commit()
+			root.free()
+	if out == null:
+		push_warning("kit part not found: " + part)
+	_merged[key] = out
+	return out
