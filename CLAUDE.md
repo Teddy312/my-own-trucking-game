@@ -251,6 +251,12 @@ When the user reports a bug:
   straight line x 1.3, pay; states IDLE -> TO_PICKUP -> TO_DELIVERY; T at the beacon (40 m, stopped)
   spawns the trailer behind the truck / delivers; save user://career.json), scripts/jobs/trailer.gd
   (VehicleBody3D, 3 axles, BOX/TANK/CONTAINER, brakes with the truck, landing legs when parked).
+  Trailer models (2026-11-20): tools/models/build_trailers.py writes assets/models/trailer_<kind>.glb (kingpin
+  frame) with two meshes: "Body" (modelled white, trailer.gd gives it a material with albedo = job colour x vertex
+  colour) and "Frame" (shared LowPoly material); trailer_legs.glb = inner legs + feet (the _leg_visual that slides up
+  when coupled), trailer_wheel.glb (r 0.48, twin tyres). Exported with flat normals (Godot smooths shallow angles
+  otherwise). Container = 45 ft pallet-wide (2.50 m) standard height on a skeletal chassis. 6-8k tris per kind.
+  tests/trailer_shot.tscn -- out.png yaw pitch dist kind:<KIND> [truck] [colour:<hex>] [focus:x,y,z] renders one.
   Trailer frame vs body (2026-11-19): Godot's VehicleBody3D computes wheel velocities/impulses around the
   BODY ORIGIN, not the centre of mass, so a body whose origin isn't at its COM slides in every turn. The
   trailer body origin is therefore at its COM (com_offset in the kingpin frame); use trailer.frame() /
