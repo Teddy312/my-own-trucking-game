@@ -70,6 +70,7 @@ import rules  # noqa: E402
 import junctions  # noqa: E402
 import swept  # noqa: E402
 import infra  # noqa: E402
+import report  # noqa: E402
 _tr = Transformer.from_crs(4326, GRID_CRS, always_xy=True)
 
 # ---------------------------------------------------------------- palette (sRGB)
@@ -893,6 +894,7 @@ def _load_way(R, o, t):
 # ---------------------------------------------------------------- build
 class Builder:
     def __init__(self, R, terrain):
+        self.placement = report.reset()       # placement report (report.py hooks, checks.py table)
         self.P = getattr(R, "patches", None) or {"ways": {}, "ignore": []}
         self.R = R
         self.T = terrain
@@ -948,6 +950,7 @@ class Builder:
             self.turb_by_tile[tile_of(e, n)].append((e, n, h))
         # markings, binned by quad centre
         self.marks_by_tile = defaultdict(list)
+        self.marks_meta = defaultdict(list)      # parallel to marks_by_tile (checks.py): source of each chunk
         self._build_markings()
         self.sign_spots = []
         jq = junctions.marks(self.junctions, R.roads, self.road_polys, GROUND_MARK, self.sign_spots)
@@ -957,7 +960,9 @@ class Builder:
             ty = np.floor(cen[:, 1] / TILE).astype(int)
             for k in set(zip(tx.tolist(), ty.tolist())):
                 self.marks_by_tile[k].append(jq[(tx == k[0]) & (ty == k[1])])
+                self.marks_meta[k].append(("junction", np.nonzero((tx == k[0]) & (ty == k[1]))[0]))
         gq = junctions.gores(self.ramps, R.roads, GROUND_MARK, self._shoulder_profile)
+        n_gore = len(gq)                         # gq = gore hatching, then splitter islands
         if len(self.split_quads):
             gq = np.concatenate([gq, self.split_quads]) if len(gq) else self.split_quads
         if len(gq):
@@ -966,6 +971,7 @@ class Builder:
             ty = np.floor(cen[:, 1] / TILE).astype(int)
             for k in set(zip(tx.tolist(), ty.tolist())):
                 self.marks_by_tile[k].append(gq[(tx == k[0]) & (ty == k[1])])
+                self.marks_meta[k].append(("gore", np.nonzero((tx == k[0]) & (ty == k[1]))[0], n_gore))
         print(f"  ramps: {sum(1 for f in self.ramps if f[3] == 'entry')} entries, "
               f"{sum(1 for f in self.ramps if f[3] == 'exit')} exits, "
               f"{sum(1 for r in R.roads if r.get('aux'))} main pieces with an added lane", flush=True)
@@ -2685,6 +2691,7 @@ class Builder:
             bin_["coll"].extend(coll)
             for inst in (cand[7] if len(cand) > 7 else ()):
                 self.kit_by_tile[tile_of(inst[1], inst[2])].append(inst)
+        report.structures(self._cands, blocked)
         print(f"  structures: {segs:,} elevated/sunken road segments, {len(blocked):,} of "
               f"{len(self._cands):,} walls/pillars left out where roads cross", flush=True)
         self._cands = []
@@ -2787,6 +2794,7 @@ class Builder:
                     wall = np.array([[*A, za - 0.2], [*B, zb - 0.2], [*B, zb + 0.85], [*A, za + 0.85]])
                     bin_["coll"].extend([wall[[0, 1, 2]], wall[[0, 2, 3]]])
                     rails += 1
+                    report.seg("guardrail", i, side, k, seg)
         print(f"  guardrails: {rails:,} segments", flush=True)
 
     def _ground_beside(self, P, z, g):
@@ -2954,6 +2962,7 @@ class Builder:
             for k in set(zip(tx.tolist(), ty.tolist())):
                 sel = (tx == k[0]) & (ty == k[1])
                 self.marks_by_tile[k].append(q[sel])
+                self.marks_meta[k].append(("line", i, is_edge[keep][sel]))
         print(f"  markings: {kept:,} kept, {dropped:,} dropped inside other roads", flush=True)
 
     def _query(self, tree, geoms, area):

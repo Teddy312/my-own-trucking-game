@@ -20,6 +20,7 @@ import shapely
 from shapely import Point, Polygon
 
 import infra
+import report
 
 QUAY_DIST = 45.0
 BIG_WATER = 20000.0
@@ -74,6 +75,7 @@ def build(B):
         c = g.centroid
         if kind == "crane":
             if t.get("crane:type") not in (None, "gantry_crane", "portal_crane"):
+                report.skip("port cranes", "crane:type " + str(t.get("crane:type")) + " (no kit part)", (c.x, c.y))
                 continue
             near = None
             if wtree is not None:
@@ -92,6 +94,7 @@ def build(B):
                 _, q, wk = near
                 out = np.array([q.x - c.x, q.y - c.y])
                 if np.hypot(*out) < 1.0:
+                    report.skip("port cranes", "on the quay edge (no direction to the water)", (c.x, c.y))
                     continue
                 out = out / np.hypot(*out)
                 along = np.array([out[1], -out[0]])            # edge frame: Z = X x Y

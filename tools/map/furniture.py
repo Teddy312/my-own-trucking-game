@@ -33,6 +33,7 @@ import shapely
 from shapely import Point
 
 import infra
+import report
 
 TILE = 1000.0
 WIRE_COLOUR = (0.30, 0.31, 0.32, 1.0)
@@ -144,6 +145,7 @@ def junction_signs(B, P, stops):
         if sp["kind"] == "signals":
             q = _beside(B, p + t * 0.8, nrm, sp["hi"], sp["road"], 0.6)
             if q is None:
+                report.skip("traffic lights", "no free spot beside the road", p, road=sp["road"])
                 continue
             base = np.array([*q, z])
             inbound = max(1, r["lanes"] if r["oneway"] else max(1, r["lanes"] // 2))
@@ -173,6 +175,7 @@ def junction_signs(B, P, stops):
             continue
         q = _beside(B, p - t * 0.5, nrm, sp["hi"], sp["road"])
         if q is None:
+            report.skip("give-way signs", "no free spot beside the road", p, road=sp["road"])
             continue
         part = "sign_give_way"
         if stop_tree is not None and len(stop_tree.query(Point(*sp["node"]), predicate="dwithin", distance=25.0)):
@@ -315,6 +318,7 @@ def linear(B, P, feats):
             else:
                 part, step, H = "fence_farm", 4.0, 1.15
         for line in _lines(f["geom"]):
+            report.found(part + " m", line.length)
             pts = _chords(line, step)
             if len(pts) < 2:
                 continue
@@ -339,6 +343,7 @@ def linear(B, P, feats):
                     side = 1.0 if np.dot(np.array([c.x, c.y]) - rc, left) > 0 else -1.0
             for k in range(len(mids)):
                 if not okr[k]:
+                    report.skip(part + " m", "segment on a road or in water", mids[k], float(np.hypot(*(pts[k + 1] - pts[k]))))
                     continue
                 a, b = pts[k], pts[k + 1]
                 d = b - a
@@ -376,6 +381,7 @@ def linear(B, P, feats):
                     put("Post", 0, 0, 0)
                     put("Wire", 0, 0, 0, (1, 1, L / 4.0))
                 P.stats[part + " m"] += L
+                report.placed(part + " m", L)
 
 
 def _wire(bins, a, b, sag, radius):
