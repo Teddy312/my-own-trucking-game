@@ -438,6 +438,27 @@ When the user reports a bug:
   Building palette follows the kits (building_gen.gd): anthracite frames/tiles, GALV loading doors + metal roofs,
   brick plinths (concrete on apartments/offices), CONCRETE_LT coping on parapets, wall shade 0.92-1.0;
   build_map INDUSTRIAL cladding = GALV / GALV_DK / CONCRETE_LT / green-grey / dark green.
+- Drive space (2026-11-20, tools/map/drivespace.py, built in Builder.__init__ right after road_tree, deleted at the end
+  of __init__; drivespace.get(B) rebuilds it): one rule for every placer - nothing inside a road's drive space = its
+  road_polys surface from r["h"] up to the rulebook free_height (normal) of its class. ds.clash(geom, zmin, zmax,
+  ignore) / clash_many (vectorised; height sampled at the overlap's vertices; clash = top > road + 0.1 and bottom <
+  road + free height); ds.related(i) = i, pred, succ + same-class pieces carrying on within 30 deg at an end node;
+  kinds MOTOR / SLOW / FOOT. Piers: _place_pier slides a pier whose footprint (columns + 0.5 m, cap + 0.3 m;
+  drivespace.pier_footprint, collision boxes follow the kit columns) meets another road up to 0.45 x PILLAR_SPACING
+  along the deep span (2 m steps), else leaves it out. Walls (ramp/trough, tunnel, bridge edge parapets, abutment
+  faces + kit, portal faces) are dicts in _cands and _cut_cands cuts each segment where a motor/cycle road passes
+  through it (within 0.1 m, cut 0.5 m beyond; footways don't cut: sidewalks are mapped at the kerb); bridge edge
+  band starts at the deck surface (the slab is the clearance rule's job). Guardrails: pieces <= 2 m tested with the
+  beam 1 m clear of other roads (opposite carriageway = anti-parallel one-way road, and non-motor roads: only not
+  touched), no median rail where the median is < beam + 0.6 m, runs < 12 m dropped, ends get kit
+  guardrail/TerminalIn/Out inside the run (none next to a structure or in a narrow median). Signs/lights (_free:
+  0.2 m, 3 m tall), bus stops (1 m), fence/hedge/noise barrier chords (+0.25 m), pylons, props (lamps/hm posts
+  0.3 m), port cranes (legs; terminal service ways ignored), containers, chimneys/flares, buildings (>= 50 % of the
+  footprint on motor roads at road level, not building passages): skipped/moved/dropped. Build prints "drive
+  space: <placer>: moved/cut/dropped ..."; env NLMAP_DRIVESPACE_WHERE=<file> dumps where (placer, what, e, n),
+  NLMAP_DUMP_ROADS=<file> pickles roads + road_polys for offline probing. Trees were already cleared in 2D.
+  Lane sweep leftovers on the test tiles are lane-drop tapers (graph lanes run on where the surface tapers) and
+  roads overlapping at different heights (clearance), not placements.
 - Known limits: open North Sea missing (extractor skips natural=coastline), rail bridges are not raised
   (rails follow the AHN ground). AHN only covers the Rotterdam blocks above.
 
