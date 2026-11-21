@@ -495,6 +495,13 @@ When the user reports a bug:
   595 intersections / 1,916 approaches (was 492 / 3,767 incl. inner pieces) / 4,604 heads (7,211), 101 marks still
   inside a box. NLMAP_DUMP_JUNCTIONS=<file> pickles roads + polys + junctions after marks (offline: /tmp/jx/probe.py
   pattern: junctions.areas + cluster_junctions + marks in ~40 s instead of a 20 min build).
+  Stop line position (2026-11-21, junctions.stop_distance, used by marks() and as each leg's box mouth): d0 = where
+  the leg's centre line leaves the other roads' PLAIN carriageways (_carriageway: centre line +- width/2, no corner
+  fillets / swept paving / shoulders; it used to be the full surfaces, so lines sat inside the flared corners);
+  signals: further out until the surface across the leg (_chord over the box roads) is back to the leg's own width
+  + 0.6 m (kerb straight again); a cycle path / footway crossing the leg between d0 - 2 and d + 8 m moves the line to
+  1 m before it; cap d0 + 15 m. Give-way: d0 + 1 + back. Stop line -> crossing carriageway edge: signals median
+  1.9 -> 6.7 m (p25 3.6, p75 9.4), give-way 2.6 m. Box legs end at the stop line, so lane lines stop there too.
   Round 2 (planned): lane connectors through each box (turn:lanes or right lane -> right turn, left -> left) in the
   road graph, AI + GPS on them, one GPS instruction per box with a lane hint. Not yet: footway / pedestrian areas
   drawn over junctions (light grey patches), report_2026-11-21_16-14-14 still has a 0.44 m height kink 15 m ahead.

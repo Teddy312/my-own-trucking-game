@@ -261,6 +261,98 @@ def _leg_s(r, g):
     return (0.0, 1.0) if g["start"] else (float(s[-1]), -1.0)
 
 
+_SLOW_CACHE = {}
+
+
+def _slow_index(roads):
+    """STRtree over cycle paths / footways (centre lines) for crossings near junction mouths."""
+    key = id(roads)
+    if key not in _SLOW_CACHE:
+        idx = [i for i, r in enumerate(roads) if r["tags"].get("highway") in SLOW and len(r["c"]) >= 2]
+        lines = [LineString(roads[i]["c"]) for i in idx]
+        _SLOW_CACHE.clear()
+        _SLOW_CACHE[key] = (idx, lines, shapely.STRtree(lines) if lines else None)
+    return _SLOW_CACHE[key]
+
+
+_CARR = {}
+
+
+def _carriageway(r):
+    """The plain carriageway (centre line +- half the width): no corners, swept paving or shoulders."""
+    key = id(r)
+    if key not in _CARR:
+        _CARR[key] = LineString(r["c"]).buffer(r["width"] / 2, cap_style="flat") if len(r["c"]) >= 2 else Point(r["c"][0]).buffer(0.1)
+    return _CARR[key]
+
+
+def _chord(U, p, nrm, reach):
+    """Width of the surface U across p (the connected piece of the cross line through p)."""
+    line = LineString([p - nrm * reach, p + nrm * reach]).intersection(U)
+    if line.is_empty:
+        return 0.0
+    parts = getattr(line, "geoms", [line])
+    pt = Point(p)
+    for q in parts:
+        if q.distance(pt) < 0.05:
+            return q.length
+    return 0.0
+
+
+def stop_distance(roads, road_polys, g, src, signals=True):
+    """Distance from the node to the stop line / give-way line of leg g (Dutch practice):
+      1. where the leg's centre line leaves the crossing roads' plain carriageways (d0),
+      2. signals: further out to where the kerb is straight again - the corner rounding / swept paving
+         flare has ended (the surface across the leg is back to its own width + 0.6 m),
+      3. a cycle path / footway crossing the leg there: 1 m before it (the crossing lies in front),
+    never more than 15 m beyond d0. Returns None when the leg never leaves the junction (60 m)."""
+    r = roads[g["road"]]
+    other = [h for h in src if h != g["road"]]
+    if not other:
+        return 4.0
+    carr = shapely.union_all([_carriageway(roads[h]) for h in other])
+    d0 = _mouth(r, g, carr, start=0.5, limit=60.0)
+    if d0 is None:
+        return None
+    L = float(r["s"][-1])
+    d = d0 + 1.0
+    if signals:
+        U = shapely.union_all([road_polys[h] for h in src])
+        half = r["width"] / 2
+        p_far, t_far, _ = _leg_point(r, g, min(d0 + 30.0, L))
+        own = _chord(road_polys[g["road"]], p_far, np.array([t_far[1], -t_far[0]]), half + 25.0) or r["width"]
+        x = d0 + 1.0
+        while x < d0 + 15.0 and x < L - 1.0:
+            p, t, _ = _leg_point(r, g, x)
+            if _chord(U, p, np.array([t[1], -t[0]]), half + 25.0) <= own + 0.6:
+                break
+            x += 1.0
+        d = max(d, x)
+    # cycle path / footway crossing just outside: the stop line goes in front of it
+    idx, lines, tree = _slow_index(roads)
+    if tree is not None:
+        s0, sgn = _leg_s(r, g)
+        a = float(np.clip(s0 + sgn * max(d0 - 2.0, 0.0), 0.0, L))
+        b = float(np.clip(s0 + sgn * (d + 8.0), 0.0, L))
+        lo_, hi_ = sorted((a, b))
+        sel = (r["s"] > lo_) & (r["s"] < hi_)
+        seg = np.vstack([[np.interp(lo_, r["s"], r["c"][:, 0]), np.interp(lo_, r["s"], r["c"][:, 1])], r["c"][sel],
+                         [np.interp(hi_, r["s"], r["c"][:, 0]), np.interp(hi_, r["s"], r["c"][:, 1])]])
+        if hi_ - lo_ > 0.5 and len(seg) >= 2:
+            segl = LineString(seg)
+            for k in tree.query(segl, predicate="intersects"):
+                x = segl.intersection(lines[k])
+                for q in getattr(x, "geoms", [x]):
+                    if q.geom_type != "Point":
+                        continue
+                    sx = LineString(r["c"]).project(q)
+                    dc = abs(sx - s0)
+                    w = roads[idx[k]]["width"] / 2
+                    if d0 - 2.0 <= dc <= d + 8.0:
+                        d = max(d, dc + w + 1.0)
+    return float(min(d, d0 + 15.0))
+
+
 def _mouth(r, g, others_union, start=1.0, limit=60.0):
     """Distance from the node where the leg leaves the union of the other roads' surfaces."""
     d = start
@@ -387,8 +479,7 @@ def areas(junctions, roads, road_polys):
         mouths = []
         for k, g in legs:
             r = roads[g["road"]]
-            others = shapely.union_all([road_polys[i] for i in roads_in if i != g["road"]]) if len(roads_in) > 1 else None
-            d = _mouth(r, g, others) if others is not None else 4.0
+            d = stop_distance(roads, road_polys, g, roads_in, signals=sig)
             if d is None:
                 d = 20.0
             p, t, sp = _leg_point(r, g, d)
@@ -504,20 +595,13 @@ def marks(junctions, roads, road_polys, mark_z, spots=None, boxes=None):
             # where the leg leaves the other roads' surfaces at this junction (a junction area: all
             # its roads, the inner connectors included)
             src = J.get("surface_roads") or [h["road"] for h in legs]
-            others = [road_polys[h] for h in src if h != g["road"]]
-            if not others:
+            if not [h for h in src if h != g["road"]]:
                 continue
-            U = shapely.union_all(others)
-            d = 1.0
-            while d < 40.0:
-                p, t, sp = _leg_point(r, g, d)
-                if not U.contains(Point(p)):
-                    break
-                d += 1.0
-            if d >= 40.0:
+            d = stop_distance(roads, road_polys, g, src, signals=J["type"] == "signals")
+            if d is None or d >= 60.0:
                 report.skip("give-way / stop line", "leg never leaves the junction surfaces within 40 m", J["p"], road=g["road"])
                 continue
-            d += back if J["type"] != "signals" else sback
+            d += back if J["type"] != "signals" else 0.0
             p, t, sp = _leg_point(r, g, d)
             if box_tree is not None and "cluster" not in J and len(box_tree.query(Point(p), predicate="within")):
                 report.skip("give-way / stop line", "inside a neighbouring junction box", J["p"], road=g["road"])
