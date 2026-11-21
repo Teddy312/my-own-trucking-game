@@ -17,7 +17,7 @@ At the start of a session and before starting the next work-order item: db_list 
 updatedAt newer than the last check below, and search the project's chats (recent_chats / conversation_search
 "brainstorm") for new decisions. Fold changes into the work order in the project doc
 `claude/architecture-and-setup.md`, tell Jessie what changed, then update the date here.
-Last check: 2026-11-21 13:45 UTC (nothing new; Jessie: cyclists later, AI traffic then main menu; she is test-driving the map and will send B reports).
+Last check: 2026-11-21 21:10 UTC (board: nothing new; brainstorm chat: Jessie asked for a generator audit with Fable 5.2 instead of a rewrite -> done, project doc `claude/generator-audit.md`, proposed order waits for her go-ahead).
 
 ## Bug reports
 The user presses B in-game (not F8: the Godot editor uses F7-F9 to pause/stop the game). Reports land in
@@ -537,6 +537,20 @@ When the user reports a bug:
   other" rule test). Game: greenhouse Venlo roofs are clipped to the footprint per row (they covered the whole
   rotated rectangle: glass over roads, ditches and neighbours in L-shaped greenhouses). Debug: NLMAP_DUMP_BUILDINGS=
   <pkl> before resolve (buildings.replay(pkl, ahn) reruns it in ~30 s), NLMAP_BUILDINGS_WHERE=<json>.
+- Generator audit (2026-11-21, Fable 5.2; project doc `claude/generator-audit.md` = findings + proposed order; read it before
+  larger generator work). Confirmed, not fixed yet: (1) Builder._road_polygon buffers the OSM r["line"] for draped two-way /
+  minor roads while markings, heights, graph use the smoothed r["c"] (28 % of 52k roads > 0.5 m apart somewhere, 108 km;
+  checks.markings tolerates 0.6 m because of it); (2) r["rel"] / r["elev"] are set in finish() only, _profile_pass /
+  _grade_network change r["h"] afterwards (draped-vs-ribbon choice on stale heights: 4.4 km + 1.2 km of ramp; n/s not
+  refreshed after the lat_refs offset in _link_roads); (3) no single surface-height function: drape = highest class,
+  markings / graph / signs = own road (bump check 3 errors vs 162 sweep step errors on main roads); (4) heights = ~10
+  passes with 7 slope limits and 4 node-height definitions; (5) _level_crossings only knows centre lines crossing on
+  different layers (parallel / stacked roads missed). Where the errors are: 86 % of main-road sweep errors on 29 % of the
+  length (two-level crossings 39 %, built ramps/troughs 28 %, built-meets-draped seams 19 %); estimated decks near 16 %.
+  tools/audit/*.py re-measure this (causes.py = errors by kind of place, linec.py, stale.py, link.py; env AUDIT_PKL =
+  a NLMAP_DUMP_PROFILE pickle, AUDIT_SWEEP, AUDIT_PROBLEMS, AUDIT_BOT; run through /tmp/heavy.sh).
+  Branch gen-clearance (209f6c4, /home/claude/wt_clr: clearance for paths, skybridges as B_SKYBRIDGE) is NOT merged: it
+  overlaps with buildings.py (both lift skybridges: base_abs / R_LIFTED vs _raise_buildings) and changes finish().
 - Known limits: open North Sea missing (extractor skips natural=coastline), rail bridges are not raised
   (rails follow the AHN ground). AHN only covers the Rotterdam blocks above.
 
