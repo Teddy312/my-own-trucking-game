@@ -468,7 +468,9 @@
    "e": 422116.45,
    "n": 5750265.21,
    "heading": 263,
-   "h": 5.46
+   "h": 5.46,
+   "group": "junction",
+   "desc": "junction with overlapping roads, road markings and incorrectly placed traffic lights"
   },
   {
    "id": "report_2026-11-21_16-14-14",
@@ -477,7 +479,9 @@
    "e": 428813.14,
    "n": 5753660.43,
    "heading": 58,
-   "h": 3.48
+   "h": 3.48,
+   "group": "junction",
+   "desc": "overlapping roads and road markings"
   },
   {
    "id": "report_2026-11-21_16-15-20",
@@ -486,7 +490,9 @@
    "e": 429629.53,
    "n": 5753988.16,
    "heading": 54,
-   "h": 4.58
+   "h": 4.58,
+   "group": "junction",
+   "desc": "overlapping roads, road markings and incorrectly placed traffic lights"
   },
   {
    "id": "report_2026-11-21_16-16-02",
@@ -495,7 +501,526 @@
    "e": 429952.9,
    "n": 5754079.39,
    "heading": 105,
-   "h": 6.13
+   "h": 6.13,
+   "group": "junction",
+   "desc": "overlapping roads, road markings and incorrectly placed traffic lights"
+  },
+  {
+   "id": "report_2026-11-21_14-56-38",
+   "name": "Road is placed in the same spot as the highway with gaps",
+   "kind": "report",
+   "group": "overlap",
+   "desc": "Road is placed in the same spot as the highway with gaps",
+   "e": 433794.46,
+   "n": 5756365.88,
+   "heading": 344.0,
+   "h": 3.12
+  },
+  {
+   "id": "report_2026-11-21_14-59-36",
+   "name": "bridge posts through road",
+   "kind": "report",
+   "group": "other",
+   "desc": "bridge posts through road",
+   "e": 433792.04,
+   "n": 5756311.08,
+   "heading": 337.0,
+   "h": 3.88
+  },
+  {
+   "id": "report_2026-11-21_15-08-13",
+   "name": "steep slope",
+   "kind": "report",
+   "group": "slope",
+   "desc": "steep slope",
+   "e": 424600.1,
+   "n": 5755680.25,
+   "heading": 297.0,
+   "h": 3.23
+  },
+  {
+   "id": "report_2026-11-21_15-08-43",
+   "name": "tunnels puts wall on asphalt road",
+   "kind": "report",
+   "group": "other",
+   "desc": "tunnels puts wall on asphalt road",
+   "e": 424338.87,
+   "n": 5755765.36,
+   "heading": 282.0,
+   "h": -11.57
+  },
+  {
+   "id": "report_2026-11-21_15-18-22",
+   "name": "road paths are overlapping eachother",
+   "kind": "report",
+   "group": "overlap",
+   "desc": "road paths are overlapping eachother",
+   "e": 422984.22,
+   "n": 5757588.66,
+   "heading": 37.0,
+   "h": 4.88
+  },
+  {
+   "id": "report_2026-11-21_15-19-10",
+   "name": "This is a bike path with not enough clearance under the road",
+   "kind": "report",
+   "group": "clearance",
+   "desc": "This is a bike path with not enough clearance under the road",
+   "e": 426947.22,
+   "n": 5755161.44,
+   "heading": 144.0,
+   "h": 6.5
+  },
+  {
+   "id": "report_2026-11-21_15-20-34",
+   "name": "bike path and foot path collide with eachother",
+   "kind": "report",
+   "group": "overlap",
+   "desc": "bike path and foot path collide with eachother",
+   "e": 428720.88,
+   "n": 5748603.44,
+   "heading": 111.0,
+   "h": 7.4
+  },
+  {
+   "id": "report_2026-11-21_15-21-11",
+   "name": "footh paths don't have enough clearance and also overlap eachother",
+   "kind": "report",
+   "group": "clearance",
+   "desc": "footh paths don't have enough clearance and also overlap eachother",
+   "e": 430000.89,
+   "n": 5753873.88,
+   "heading": 258.0,
+   "h": 9.17
+  },
+  {
+   "id": "report_2026-11-21_15-21-43",
+   "name": "2 footpaths don't give enough clearance to eachother",
+   "kind": "report",
+   "group": "clearance",
+   "desc": "2 footpaths don't give enough clearance to eachother",
+   "e": 430030.28,
+   "n": 5753908.59,
+   "heading": 353.0,
+   "h": 8.44
+  },
+  {
+   "id": "report_2026-11-21_15-22-13",
+   "name": "This seems like some sort parking structure",
+   "kind": "report",
+   "group": "buildings",
+   "desc": "This seems like some sort parking structure",
+   "e": 430449.6,
+   "n": 5751458.1,
+   "heading": 24.0,
+   "h": 1.21
+  },
+  {
+   "id": "report_2026-11-21_15-22-57",
+   "name": "Not enough clearance",
+   "kind": "report",
+   "group": "clearance",
+   "desc": "Not enough clearance",
+   "e": 435792.74,
+   "n": 5749508.2,
+   "heading": 88.0,
+   "h": 9.98
+  },
+  {
+   "id": "report_2026-11-21_15-23-06",
+   "name": "not enough clearance",
+   "kind": "report",
+   "group": "clearance",
+   "desc": "not enough clearance",
+   "e": 435989.18,
+   "n": 5749779.04,
+   "heading": 58.0,
+   "h": 12.7
+  },
+  {
+   "id": "report_2026-11-21_15-23-42",
+   "name": "roads don't have enough clearance",
+   "kind": "report",
+   "group": "clearance",
+   "desc": "roads don't have enough clearance",
+   "e": 435993.71,
+   "n": 5749812.99,
+   "heading": 95.0,
+   "h": 13.46
+  },
+  {
+   "id": "report_2026-11-21_15-24-26",
+   "name": "road misaligned",
+   "kind": "report",
+   "group": "overlap",
+   "desc": "road misaligned",
+   "e": 414777.46,
+   "n": 5752366.33,
+   "heading": 48.0,
+   "h": 10.05
+  },
+  {
+   "id": "report_2026-11-21_15-24-35",
+   "name": "road misaligned",
+   "kind": "report",
+   "group": "overlap",
+   "desc": "road misaligned",
+   "e": 414806.85,
+   "n": 5752499.84,
+   "heading": 230.0,
+   "h": 7.89
+  },
+  {
+   "id": "report_2026-11-21_15-25-02",
+   "name": "road misaligned and doesn't have enough clearance",
+   "kind": "report",
+   "group": "clearance",
+   "desc": "road misaligned and doesn't have enough clearance",
+   "e": 428718.49,
+   "n": 5753635.61,
+   "heading": 102.0,
+   "h": 6.04
+  },
+  {
+   "id": "report_2026-11-21_15-25-16",
+   "name": "misaligned roads",
+   "kind": "report",
+   "group": "overlap",
+   "desc": "misaligned roads",
+   "e": 429545.79,
+   "n": 5755637.02,
+   "heading": 266.0,
+   "h": -0.08
+  },
+  {
+   "id": "report_2026-11-21_15-25-29",
+   "name": "misaligned road",
+   "kind": "report",
+   "group": "overlap",
+   "desc": "misaligned road",
+   "e": 430500.34,
+   "n": 5755015.89,
+   "heading": 224.0,
+   "h": 2.09
+  },
+  {
+   "id": "report_2026-11-21_15-25-41",
+   "name": "misaligned road",
+   "kind": "report",
+   "group": "overlap",
+   "desc": "misaligned road",
+   "e": 430505.11,
+   "n": 5755065.46,
+   "heading": 64.0,
+   "h": 2.46
+  },
+  {
+   "id": "report_2026-11-21_15-25-55",
+   "name": "misaligned road",
+   "kind": "report",
+   "group": "overlap",
+   "desc": "misaligned road",
+   "e": 435847.75,
+   "n": 5759201.21,
+   "heading": 53.0,
+   "h": -3.81
+  },
+  {
+   "id": "report_2026-11-21_15-26-45",
+   "name": "the kink is still here",
+   "kind": "report",
+   "group": "slope",
+   "desc": "the kink is still here",
+   "e": 428015.92,
+   "n": 5760154.26,
+   "heading": 322.0,
+   "h": -3.83
+  },
+  {
+   "id": "report_2026-11-21_15-27-04",
+   "name": "seems to be some sort of parking lot",
+   "kind": "report",
+   "group": "buildings",
+   "desc": "seems to be some sort of parking lot",
+   "e": 432025.48,
+   "n": 5747005.01,
+   "heading": 94.0,
+   "h": 3.74
+  },
+  {
+   "id": "report_2026-11-21_15-27-58",
+   "name": "too steep a slope and bridge pieces are overlapping eachother",
+   "kind": "report",
+   "group": "slope",
+   "desc": "too steep a slope and bridge pieces are overlapping eachother",
+   "e": 414616.83,
+   "n": 5752050.0,
+   "heading": 179.0,
+   "h": 14.0
+  },
+  {
+   "id": "report_2026-11-21_15-28-07",
+   "name": "too sleep of a slope",
+   "kind": "report",
+   "group": "slope",
+   "desc": "too sleep of a slope",
+   "e": 414684.56,
+   "n": 5752322.42,
+   "heading": 74.0,
+   "h": 28.0
+  },
+  {
+   "id": "report_2026-11-21_15-28-21",
+   "name": "bumpy road",
+   "kind": "report",
+   "group": "slope",
+   "desc": "bumpy road",
+   "e": 417825.98,
+   "n": 5749378.63,
+   "heading": 85.0,
+   "h": 5.61
+  },
+  {
+   "id": "report_2026-11-21_15-29-02",
+   "name": "too steep of a slope, and the bike path and foot path are overlapping the road",
+   "kind": "report",
+   "group": "slope",
+   "desc": "too steep of a slope, and the bike path and foot path are overlapping the road",
+   "e": 420231.3,
+   "n": 5753996.77,
+   "heading": 298.0,
+   "h": 8.71
+  },
+  {
+   "id": "report_2026-11-21_15-29-11",
+   "name": "steep slopes",
+   "kind": "report",
+   "group": "slope",
+   "desc": "steep slopes",
+   "e": 420360.43,
+   "n": 5753924.61,
+   "heading": 297.0,
+   "h": 5.17
+  },
+  {
+   "id": "report_2026-11-21_15-29-27",
+   "name": "the slope error is still here",
+   "kind": "report",
+   "group": "slope",
+   "desc": "the slope error is still here",
+   "e": 422329.38,
+   "n": 5755422.69,
+   "heading": 265.0,
+   "h": -0.24
+  },
+  {
+   "id": "report_2026-11-21_15-29-38",
+   "name": "too steep of a slope",
+   "kind": "report",
+   "group": "slope",
+   "desc": "too steep of a slope",
+   "e": 424594.04,
+   "n": 5755681.6,
+   "heading": 298.0,
+   "h": 0.5
+  },
+  {
+   "id": "report_2026-11-21_15-29-48",
+   "name": "too steep of a slope",
+   "kind": "report",
+   "group": "slope",
+   "desc": "too steep of a slope",
+   "e": 424759.5,
+   "n": 5755234.97,
+   "heading": 297.0,
+   "h": 6.98
+  },
+  {
+   "id": "report_2026-11-21_15-29-54",
+   "name": "too steep",
+   "kind": "report",
+   "group": "slope",
+   "desc": "too steep",
+   "e": 424775.21,
+   "n": 5755227.74,
+   "heading": 293.0,
+   "h": 10.07
+  },
+  {
+   "id": "report_2026-11-21_15-30-05",
+   "name": "too steep",
+   "kind": "report",
+   "group": "slope",
+   "desc": "too steep",
+   "e": 428025.06,
+   "n": 5760143.01,
+   "heading": 320.0,
+   "h": -1.33
+  },
+  {
+   "id": "report_2026-11-21_15-30-14",
+   "name": "too steep",
+   "kind": "report",
+   "group": "slope",
+   "desc": "too steep",
+   "e": 428794.37,
+   "n": 5760503.23,
+   "heading": 204.0,
+   "h": -7.09
+  },
+  {
+   "id": "report_2026-11-21_15-31-47",
+   "name": "2 building are placed through eachother",
+   "kind": "report",
+   "group": "buildings",
+   "desc": "2 building are placed through eachother",
+   "e": 407338.64,
+   "n": 5762916.85,
+   "heading": 27.0,
+   "h": 0.89
+  },
+  {
+   "id": "report_2026-11-21_15-32-58",
+   "name": "building is placed over roads, water and other buildings",
+   "kind": "report",
+   "group": "buildings",
+   "desc": "building is placed over roads, water and other buildings",
+   "e": 409976.23,
+   "n": 5761854.88,
+   "heading": 287.0,
+   "h": 0.18
+  },
+  {
+   "id": "report_2026-11-21_15-33-18",
+   "name": "building too close or on the road",
+   "kind": "report",
+   "group": "buildings",
+   "desc": "building too close or on the road",
+   "e": 411738.73,
+   "n": 5758672.42,
+   "heading": 234.0,
+   "h": 1.0
+  },
+  {
+   "id": "report_2026-11-21_15-33-29",
+   "name": "building placed over road",
+   "kind": "report",
+   "group": "buildings",
+   "desc": "building placed over road",
+   "e": 411745.36,
+   "n": 5758457.21,
+   "heading": 55.0,
+   "h": 1.24
+  },
+  {
+   "id": "report_2026-11-21_15-33-42",
+   "name": "building placed on road",
+   "kind": "report",
+   "group": "buildings",
+   "desc": "building placed on road",
+   "e": 412061.03,
+   "n": 5750937.86,
+   "heading": 292.0,
+   "h": 2.4
+  },
+  {
+   "id": "report_2026-11-21_15-34-24",
+   "name": "building placed on road",
+   "kind": "report",
+   "group": "buildings",
+   "desc": "building placed on road",
+   "e": 414579.51,
+   "n": 5761680.88,
+   "heading": 229.0,
+   "h": -0.39
+  },
+  {
+   "id": "report_2026-11-21_15-34-31",
+   "name": "building placed on road",
+   "kind": "report",
+   "group": "buildings",
+   "desc": "building placed on road",
+   "e": 415837.97,
+   "n": 5762813.04,
+   "heading": 276.0,
+   "h": -1.11
+  },
+  {
+   "id": "report_2026-11-21_15-34-40",
+   "name": "buildings placed on road",
+   "kind": "report",
+   "group": "buildings",
+   "desc": "buildings placed on road",
+   "e": 416517.93,
+   "n": 5754806.41,
+   "heading": 316.0,
+   "h": -0.64
+  },
+  {
+   "id": "report_2026-11-21_15-34-54",
+   "name": "building placed on road",
+   "kind": "report",
+   "group": "buildings",
+   "desc": "building placed on road",
+   "e": 417429.49,
+   "n": 5747307.97,
+   "heading": 298.0,
+   "h": -0.59
+  },
+  {
+   "id": "report_2026-11-21_15-35-05",
+   "name": "buildings placed on road",
+   "kind": "report",
+   "group": "buildings",
+   "desc": "buildings placed on road",
+   "e": 418580.84,
+   "n": 5761450.88,
+   "heading": 325.0,
+   "h": -0.78
+  },
+  {
+   "id": "report_2026-11-21_15-39-49",
+   "name": "i think this is meant to be a skybridge between 2 buildings instead of being pla",
+   "kind": "report",
+   "group": "buildings",
+   "desc": "i think this is meant to be a skybridge between 2 buildings instead of being placed on the ground",
+   "e": 431298.95,
+   "n": 5748285.69,
+   "heading": 13.0,
+   "h": -0.3
+  },
+  {
+   "id": "report_2026-11-21_15-49-50",
+   "name": "no road marks appear",
+   "kind": "report",
+   "group": "other",
+   "desc": "no road marks appear",
+   "e": 424539.26,
+   "n": 5749874.59,
+   "heading": 272.0,
+   "h": 0.05
+  },
+  {
+   "id": "report_2026-11-21_15-50-36",
+   "name": "wheel is floating above the road",
+   "kind": "report",
+   "group": "other",
+   "desc": "wheel is floating above the road",
+   "e": 425596.2,
+   "n": 5749399.92,
+   "heading": 283.0,
+   "h": -0.93
+  },
+  {
+   "id": "report_2026-11-21_15-51-08",
+   "name": "apshalt doesn't follow the road markings",
+   "kind": "report",
+   "group": "overlap",
+   "desc": "apshalt doesn't follow the road markings",
+   "e": 426665.47,
+   "n": 5757967.06,
+   "heading": 96.0,
+   "h": -4.89
   }
  ]
 }

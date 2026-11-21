@@ -4,7 +4,7 @@ extends Node
 ## settle upright on it; the road surface is sampled every metre along the heading (back..ahead,
 ## following the same deck) and must not kink by more than max_kink within 2 m; nothing may hang
 ## lower than `headroom` above it. Prints one "SPOT {json}" line per spot and "RESULT ok|FAIL n".
-## -- [spot id substring ...]
+## -- [spot id substring | group:<buildings|clearance|slope|overlap|junction|other> ...]
 var main: Node3D
 var spots: Array = []
 var i := -1
@@ -18,7 +18,8 @@ func _ready() -> void:
 	var doc = JSON.parse_string(FileAccess.get_file_as_string("res://tests/data/spots.json"))
 	var only: Array = Array(OS.get_cmdline_user_args())
 	for s in doc.spots:
-		if only.is_empty() or only.any(func(a: String) -> bool: return str(s.id).contains(a)):
+		if only.is_empty() or only.any(func(a: String) -> bool:
+				return str(s.get("group", "")) == a.substr(6) if a.begins_with("group:") else str(s.id).contains(a)):
 			spots.append(s)
 	main = load("res://scenes/main.tscn").instantiate()
 	add_child(main)
