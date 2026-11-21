@@ -36,7 +36,7 @@ import shapely
 import rules
 from shapely import LineString, Point
 
-SLOW = ("cycleway", "footway", "path", "steps", "pedestrian", "bridleway", "track")
+SLOW = rules.SLOW
 NOT_DRIVEN = SLOW + ("service",)
 
 

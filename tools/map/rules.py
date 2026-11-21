@@ -23,6 +23,10 @@ clamps = []                     # (class, key, osm value, used value, where) whe
 notes = []                      # (class, key, where (e, n), message, way id): other overrides worth a look
 
 
+
+# non-motor road classes (cycle / foot / path / track): one list for the whole generator
+SLOW = ("cycleway", "footway", "path", "steps", "pedestrian", "bridleway", "track")
+
 def load(path=None):
     global _R
     with open(path or DEFAULT_PATH, encoding="utf-8") as f:

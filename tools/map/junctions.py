@@ -27,7 +27,7 @@ from shapely import LineString, Point, Polygon
 import report
 import rules
 
-SLOW = ("cycleway", "footway", "path", "steps", "pedestrian", "bridleway", "track")
+SLOW = rules.SLOW
 
 
 def _J():

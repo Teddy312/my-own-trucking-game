@@ -1,0 +1,395 @@
+"""Small hand-made test maps for the map generator (audit 2026-11-21, step 2: the safety net).
+
+Each map is a few OSM ways in grid metres plus a synthetic height model (ground, and optionally a
+surface model that sees a bridge deck). The whole generator runs on it (load_region, Builder, the
+checking pass, one tile, the road graph) in seconds instead of a 20-35 minute Rotterdam build, and the
+result is compared with what the map must look like.
+
+    python3 tools/map/minimaps.py [name ...] [--keep DIR] [--list]
+
+Exit code 0 when every map passes. Add a map for every class of generator bug that gets fixed, so it
+can't come back unnoticed. Expectations:
+    errors      {problem kind: max count of errors}; kinds not listed must have 0 errors
+    checks      list of (description, function(B, problems) -> bool)
+"""
+import gzip
+import json
+import math
+import os
+import sys
+import tempfile
+import time
+import traceback
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import build_map as bm  # noqa: E402
+import checks  # noqa: E402
+import terrain as tm  # noqa: E402
+from pyproj import Transformer  # noqa: E402
+
+E0, N0 = 500_000.0, 5_750_000.0          # map origin (grid metres; lon 5.5 E, NL latitude)
+SIZE = 2000.0                            # synthetic height model extent
+_g2ll = Transformer.from_crs(tm.GRID_CRS, 4326, always_xy=True)
+
+
+# ---------------------------------------------------------------- synthetic input
+class SynthTerrain(tm.Terrain):
+    """Terrain with a ground function and optional surface-model additions (decks), no AHN files."""
+
+    def __init__(self, ground=lambda e, n: np.zeros_like(e), dsm_extra=None, unmeasured=None):
+        self.x0, self.y1 = E0 - 200.0, N0 + SIZE - 200.0
+        self.y0 = self.y1 - SIZE
+        nx = ny = int(SIZE / tm.RES)
+        cx = self.x0 + (np.arange(nx) + 0.5) * tm.RES
+        cy = self.y1 - (np.arange(ny) + 0.5) * tm.RES
+        E, N = np.meshgrid(cx, cy)
+        self.dtm = np.asarray(ground(E - E0, N - N0), np.float64)
+        self.dsm = self.dtm.copy()
+        self.valid = np.ones_like(self.dtm, bool)
+        if dsm_extra is not None:
+            add = np.asarray(dsm_extra(E - E0, N - N0), np.float64)
+            seen = add > 0
+            self.dsm[seen] = self.dtm[seen] + add[seen]
+            self.valid[seen] = False          # AHN has no ground measurement under a deck
+        if unmeasured is not None:
+            self.valid &= ~np.asarray(unmeasured(E - E0, N - N0), bool)
+        self._grid_cache = {}
+
+
+def _ll(pts):
+    pts = np.asarray(pts, float)
+    lon, lat = _g2ll.transform(pts[:, 0] + E0, pts[:, 1] + N0)
+    return [[float(a), float(b)] for a, b in zip(lon, lat)]
+
+
+class Osm:
+    """Collects OSM-like objects (way coordinates in metres relative to the map origin)."""
+
+    def __init__(self):
+        self.objs = []
+        self.nid = 1000
+
+    def way(self, pts, **tags):
+        self.nid += 1
+        self.objs.append({"t": "w", "id": self.nid, "oid": self.nid, "tags": {k.replace("__", ":"): str(v)
+                                                                             for k, v in tags.items()},
+                          "c": _ll(pts)})
+        return self.nid
+
+    def node(self, p, **tags):
+        self.nid += 1
+        self.objs.append({"t": "n", "id": self.nid, "oid": self.nid, "tags": dict(tags), "c": _ll([p])[0]})
+
+    def area(self, ring, **tags):
+        self.nid += 1
+        ring = list(ring) + [ring[0]]
+        self.objs.append({"t": "a", "id": self.nid, "oid": self.nid, "tags": {k.replace("__", ":"): str(v)
+                                                                             for k, v in tags.items()},
+                          "rings": [{"o": True, "c": _ll(ring)}]})
+
+    def write(self, path):
+        with gzip.open(path, "wt", encoding="utf-8") as f:
+            for o in self.objs:
+                f.write(json.dumps(o) + "\n")
+
+
+def line(*pts, step=None):
+    return [tuple(p) for p in pts]
+
+
+def arc(cx, cy, r, a0, a1, n=24):
+    return [(cx + r * math.cos(a), cy + r * math.sin(a)) for a in np.linspace(math.radians(a0), math.radians(a1), n)]
+
+
+# ---------------------------------------------------------------- helpers for expectations
+def road(B, osm_id_or_pred):
+    for r in B.R.roads:
+        if (callable(osm_id_or_pred) and osm_id_or_pred(r)) or r.get("id") == osm_id_or_pred:
+            return r
+    raise KeyError(osm_id_or_pred)
+
+
+def roads_where(B, pred):
+    return [r for r in B.R.roads if pred(r)]
+
+
+def h_at(r, e, n):
+    """Height of road r at its point nearest (e, n) (map-relative metres)."""
+    import shapely
+    ln = shapely.LineString(r["c"])
+    s = ln.project(shapely.Point(e + E0, n + N0))
+    return float(np.interp(s, r["s"], r["h"]))
+
+
+def max_grade(r, base=20.0):
+    s, h = np.asarray(r["s"]), np.asarray(r["h"])
+    if s[-1] < base:
+        return 0.0
+    u = np.arange(0.0, s[-1], 2.0)
+    hu = np.interp(u, s, h)
+    k = int(base / 2)
+    return float(np.max(np.abs(hu[k:] - hu[:-k]) / (u[k:] - u[:-k])))
+
+
+# ---------------------------------------------------------------- the maps
+MAPS = {}
+
+
+def minimap(fn):
+    MAPS[fn.__name__] = fn
+    return fn
+
+
+@minimap
+def t_junction():
+    """Flat T-junction of a two-way tertiary road and a residential street."""
+    o = Osm()
+    o.way(line((-300, 0), (0, 0), (300, 0)), highway="tertiary", name="Hoofdweg")
+    o.way(line((0, 0), (0, -250)), highway="residential", name="Zijstraat")
+    exp = {"errors": {},
+           "checks": [("one at-grade junction", lambda B, P: len(B.junctions) == 1),
+                      ("no built (ribbon) roads on flat ground", lambda B, P: not any(r["elev"] for r in B.R.roads))]}
+    return o, SynthTerrain(), exp
+
+
+@minimap
+def kinked_bend():
+    """A hand-drawn two-way road with a coarse, angular bend: asphalt, markings and the centre line the
+    graph uses must stay together (audit finding 1: the asphalt followed the raw OSM line)."""
+    o = Osm()
+    pts = [(-400, 0), (-100, 0), (-20, 10), (30, 45), (60, 110), (70, 400)]
+    o.way(line(*pts), highway="secondary", name="Dijkweg")
+
+    def asphalt_on_centreline(B, P):
+        import shapely
+        r = B.R.roads[0]
+        poly = B.road_polys[0]
+        half = r["width"] / 2
+        c = np.asarray(r["c"])
+        # every centre-line point at least half a width inside the asphalt (15 cm for the polygonal
+        # round caps at the ends; before the 2026-11-21 fix this bend was 1.1 m off)
+        d = shapely.distance(shapely.points(c), poly.exterior)
+        return bool(np.all(d > half - 0.15))
+    exp = {"errors": {},
+           "checks": [("asphalt follows the smoothed centre line", asphalt_on_centreline),
+                      ("no marking off the pavement", lambda B, P: not any(
+                          p["kind"] == "marking" and "off the pavement" in p["msg"] for p in P))]}
+    return o, SynthTerrain(), exp
+
+
+def _dual(o, y0, ref, x0=-600, x1=600, layer=None, bridge=None, gap=9.0, **extra):
+    t = dict(highway="motorway", ref=ref, lanes=2, oneway="yes")
+    t.update(extra)
+    if layer is not None:
+        t["layer"] = layer
+    if bridge:
+        t["bridge"] = bridge
+    a = o.way(line((x0, y0 - gap / 2), (x1, y0 - gap / 2)), **t)          # eastbound (right-hand traffic)
+    b = o.way(line((x1, y0 + gap / 2), (x0, y0 + gap / 2)), **t)          # westbound
+    return a, b
+
+
+def _viaduct(deck_seen):
+    o = Osm()
+    # secondary road below, along north-south
+    lo = o.way(line((0, -500), (0, 500)), highway="secondary", name="Onderweg")
+    # motorway: ramps on the ground, a bridge piece over the secondary
+    for y, d in ((-4.5, 1), (4.5, -1)):
+        xs = [-700, -60, 60, 700][::d]
+        t = dict(highway="motorway", ref="A99", lanes=2, oneway="yes")
+        o.way(line((xs[0], y), (xs[1], y)), **t)
+        o.way(line((xs[1], y), (xs[2], y)), bridge="yes", layer=1, **t)
+        o.way(line((xs[2], y), (xs[3], y)), **t)
+
+    def deck(e, n):
+        # the surface model sees the deck 7.5 m up over the span (and a ramp-shaped embankment isn't
+        # in the ground model: the generator has to build the ramps)
+        on = (np.abs(n) < 12) & (np.abs(e) < 60)
+        return np.where(on, 7.5, 0.0) if deck_seen else np.zeros_like(e)
+    exp = {"errors": {},
+           "checks": [("deck clears the road below (>= 5 m surface to surface)",
+                       lambda B, P: min(h_at(r, 0, r_y) for r, r_y in
+                                        ((road(B, lambda r: r["tags"].get("bridge") == "yes" and r["c"][0][1] < N0), -4.5),
+                                         (road(B, lambda r: r["tags"].get("bridge") == "yes" and r["c"][0][1] > N0), 4.5)))
+                       - h_at(road(B, lo), 0, 0) >= 5.0),
+                      ("motorway ramps within the rulebook grade (+0.5 %)",
+                       lambda B, P: max(max_grade(r) for r in roads_where(B, lambda r: r["cls"] == "motorway"))
+                       <= (bm.rules.rule("motorway", "max_grade") or (0, 0, 0.045))[2] + 0.005),
+                      ("road below stays on the ground", lambda B, P: abs(h_at(road(B, lo), 0, 0)) < 0.3)]}
+    return o, SynthTerrain(dsm_extra=deck), exp
+
+
+@minimap
+def viaduct_measured():
+    """Motorway viaduct over a secondary road, deck seen by the surface model."""
+    return _viaduct(True)
+
+
+@minimap
+def viaduct_new():
+    """The same viaduct built after the height survey: the surface model sees only the road below,
+    so the deck height must come from the rules (A24 Blankenburg, new A16)."""
+    return _viaduct(False)
+
+
+@minimap
+def slip_road_merge():
+    """An on-ramp joining a motorway carriageway: the pieces meet without a step, and the slip road
+    sits at the motorway's height where they share pavement."""
+    o = Osm()
+    t = dict(highway="motorway", ref="A98", oneway="yes")
+    o.way(line((-800, 0), (0, 0)), lanes=2, **t)
+    o.way(line((0, 0), (300, 0)), lanes=3, **t)
+    o.way(line((300, 0), (900, 0)), lanes=2, **t)
+    o.way(line((-500, -60), (-200, -25), (-60, -6), (0, 0)), highway="motorway_link", oneway="yes", lanes=1)
+    exp = {"errors": {}, "checks": [("no joint step > 0.3 m", lambda B, P: not any(p["kind"] == "joint" for p in P))]}
+
+    def ground(e, n):           # a gentle 1 m rise across the map, so the profiles aren't trivially flat
+        return 0.5 + 0.5 * np.tanh(e / 300.0)
+    return o, SynthTerrain(ground=ground), exp
+
+
+@minimap
+def roundabout():
+    """A single-lane roundabout with four two-way legs: made circular, legs meet it at one height."""
+    o = Osm()
+    ring = arc(0, 0, 18, 0, 360, 33)
+    ring = [(round(x, 2), round(y, 2)) for x, y in ring]
+    q = len(ring) // 4
+    for k in range(4):
+        part = ring[k * q:(k + 1) * q + 1] if k < 3 else ring[3 * q:]
+        o.way(line(*part), highway="tertiary", junction="roundabout", oneway="yes")
+    for k, (dx, dy) in enumerate(((1, 0), (0, 1), (-1, 0), (0, -1))):
+        p = ring[k * q]
+        o.way(line((dx * 300 + p[0] * 0, dy * 300 + p[1] * 0), p), highway="tertiary", name=f"Arm {k}")
+    exp = {"errors": {}, "checks": [("roundabout made circular", lambda B, P: len(B.rings) == 1)]}
+    return o, SynthTerrain(), exp
+
+
+@minimap
+def footbridge_over_road():
+    """A cycle bridge (layer 1) over a two-way road, with ramps up and down: path clearance, ramps at the
+    cycle grade, and the road below untouched."""
+    o = Osm()
+    lo = o.way(line((-400, 0), (400, 0)), highway="secondary", name="Rijweg")
+    o.way(line((0, -150), (0, -12)), highway="cycleway")
+    o.way(line((0, -12), (0, 12)), highway="cycleway", bridge="yes", layer=1)
+    o.way(line((0, 12), (0, 150)), highway="cycleway")
+
+    def deck(e, n):
+        return np.where((np.abs(e) < 2) & (np.abs(n) < 12), 5.2, 0.0)
+    exp = {"errors": {},
+           "checks": [("road below stays on the ground", lambda B, P: abs(h_at(road(B, lo), 0, 0)) < 0.3)]}
+    return o, SynthTerrain(dsm_extra=deck), exp
+
+
+@minimap
+def tunnel_under_canal():
+    """A two-way road in a tunnel under a 60 m canal: deep enough, ramps at the road grade."""
+    o = Osm()
+    o.way(line((0, -500), (0, -60)), highway="primary", name="Tunnelweg")
+    o.way(line((0, -60), (0, 60)), highway="primary", name="Tunnelweg", tunnel="yes", layer=-1)
+    o.way(line((0, 60), (0, 500)), highway="primary", name="Tunnelweg")
+    o.area([(-400, -30), (400, -30), (400, 30), (-400, 30)], natural="water", water="canal")
+    exp = {"errors": {},
+           "checks": [("tunnel floor >= 8 m under the water", lambda B, P: h_at(
+               road(B, lambda r: r["tags"].get("tunnel") == "yes"), 0, 0) <= 0.3 - 8.0),
+                      ("ramps within the rulebook grade (+0.5 %)", lambda B, P: max(
+                          max_grade(r) for r in roads_where(B, lambda r: r["cls"] == "primary"))
+                       <= (bm.rules.rule("primary", "max_grade") or (0, 0, 0.06))[2] + 0.005)]}
+    return o, SynthTerrain(ground=lambda e, n: np.full_like(e, 1.0)), exp
+
+
+@minimap
+def building_beside_road():
+    """Buildings drawn into the road surface are trimmed back (the road wins at ground level); a
+    skybridge (layer 1) over the street is lifted, not trimmed."""
+    o = Osm()
+    o.way(line((-300, 0), (300, 0)), highway="residential", name="Winkelstraat")
+    o.area([(-40, 2), (-10, 2), (-10, 20), (-40, 20)], building="yes")          # 1-2 m into the street
+    o.area([(20, -6), (30, -6), (30, 6), (20, 6)], building="yes", layer=1)       # skybridge across it
+    exp = {"errors": {}, "checks": [
+        ("no building on the road", lambda B, P: not any(p["kind"] == "building" for p in P)),
+        ("skybridge kept and lifted >= 4 m over the street", lambda B, P: any(
+            len(b) > 4 and float(b[3]) >= 4.0 and int(b[4][1]) & bm.R_LIFTED for b in B.R.buildings)),
+        ("the building drawn into the street is trimmed to the kerb", lambda B, P: min(
+            b[0].bounds[1] for b in B.R.buildings if b[0].bounds[0] < E0) - N0 >= 3.0)]}
+    return o, SynthTerrain(), exp
+
+
+# ---------------------------------------------------------------- runner
+def run(name, keep=None):
+    o, T, exp = MAPS[name]()
+    tmp = keep or tempfile.mkdtemp(prefix=f"minimap_{name}_")
+    os.makedirs(tmp, exist_ok=True)
+    src = os.path.join(tmp, name + ".ndjson.gz")
+    o.write(src)
+    t0 = time.time()
+    import contextlib
+    import io
+    log = io.StringIO()
+    with contextlib.redirect_stdout(log):
+        R = bm.load_region(src)
+        R.patches = {"ways": {}, "ignore": []}
+        B = bm.Builder(R, T)
+        ppath = os.path.join(tmp, name + ".problems.json")
+        checks.run(B, ppath)
+        tx, ty = bm.tile_of(E0, N0)
+        bm._B = B
+        B.build_tile(tx, ty)                    # one tile: catches crashes in the mesh stage
+        from road_graph import export as export_roads
+        export_roads(B, os.path.join(tmp, name + ".roads"), tx * bm.TILE, ty * bm.TILE)
+    with open(os.path.join(tmp, name + ".log"), "w") as f:
+        f.write(log.getvalue())
+    P = json.load(open(ppath))["problems"]
+    fails = []
+    errs = {}
+    for p in P:
+        if p["sev"] == "error":
+            errs[p["kind"]] = errs.get(p["kind"], 0) + 1
+    for k, n in errs.items():
+        if n > exp["errors"].get(k, 0):
+            first = next(p for p in P if p["kind"] == k and p["sev"] == "error")
+            fails.append(f"{n} {k} error(s), allowed {exp['errors'].get(k, 0)}: {first['msg']} "
+                         f"@ {first['e'] - E0:.0f},{first['n'] - N0:.0f}")
+    for desc, fn in exp["checks"]:
+        try:
+            ok = fn(B, P)
+        except Exception as ex:                  # noqa: BLE001
+            ok = False
+            desc += f" ({type(ex).__name__}: {ex})"
+        if not ok:
+            fails.append(desc)
+    return fails, time.time() - t0, tmp
+
+
+def main():
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    keep = sys.argv[sys.argv.index("--keep") + 1] if "--keep" in sys.argv else None
+    if keep in args:
+        args.remove(keep)
+    if "--list" in sys.argv:
+        for k, f in MAPS.items():
+            print(f"{k:24s} {f.__doc__.strip().splitlines()[0]}")
+        return 0
+    names = args or list(MAPS)
+    bad = 0
+    for n in names:
+        try:
+            fails, dt, where = run(n, os.path.join(keep, n) if keep else None)
+        except Exception:                        # noqa: BLE001
+            print(f"CRASH {n}\n{traceback.format_exc()}")
+            bad += 1
+            continue
+        print(f"{'ok  ' if not fails else 'FAIL'} {n:24s} {dt:5.1f}s" + ("" if not fails else "  (" + where + ")"))
+        for f in fails:
+            print(f"       - {f}")
+        bad += bool(fails)
+    print(f"RESULT {'ok' if not bad else 'FAIL'} {len(names) - bad} of {len(names)} maps")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -223,7 +223,7 @@ TUNNEL_CLEARANCE = 5.6     # road surface to tunnel roof
 TUNNEL_MIN_HEAD = 4.8      # the roof never comes lower than this above the road, even where the ground
                            # above dips (ditches, canals); it then shows a little above the ground
 PILLAR_SPACING = 35.0
-SLOW_CLS = ("cycleway", "footway", "path", "steps", "pedestrian", "bridleway", "track")
+SLOW_CLS = rules.SLOW
 WATER_NAP = 0.3            # river/harbour water level (m NAP)
 BIG_WATER = 200_000.0      # m²: larger water areas are at WATER_NAP
 GRADE = {"motorway": 0.04, "trunk": 0.04, "motorway_link": 0.05, "trunk_link": 0.05,
@@ -1340,6 +1340,8 @@ class Builder:
                     f = np.minimum.accumulate(f[::-1])[::-1] if at_end else np.minimum.accumulate(f)
                     off += amount * smoothstep(f)
                 r["c"] = r["c"] + r["n"] * off[:, None]
+                r["n"] = vertex_normals(r["c"])
+                r["s"] = cumdist(r["c"])
         self._separate_carriageways()
         self._merge_tapers()
 
@@ -1644,7 +1646,9 @@ class Builder:
         if len(c) < 2:
             return r["line"].buffer(r["width"] / 2, quad_segs=3)
         if not (r["cls"] in RANK and r["oneway"]) and not r["elev"]:
-            return r["line"].buffer(r["width"] / 2, quad_segs=3, cap_style="round")
+            # the smoothed centre line r["c"] (ends pinned to the OSM nodes), like the markings, the
+            # heights and the road graph: the raw OSM line drifted up to 2 m from them in bends
+            return LineString(c).buffer(r["width"] / 2, quad_segs=3, cap_style="round")
         left, right, _ = self._edges(r)
         return shapely.make_valid(Polygon(np.vstack([left, right[::-1]])))
 
@@ -2042,8 +2046,7 @@ class Builder:
                 continue
             # clearance a deck needs over that road: cycle/foot underpasses are low and are
             # often dug in a little (their own ground profile g is lower than the land beside)
-            slow = t2.get("highway") in ("cycleway", "footway", "path", "steps", "pedestrian",
-                                         "bridleway", "track")
+            slow = t2.get("highway") in SLOW_CLS
             need = 2.0 if slow else 3.5
             x = line.intersection(r2["line"])
             l2 = LineString(r2["c"])
@@ -2068,7 +2071,7 @@ class Builder:
                                       round(float(floor - out[k]), 1), [round(float(x)) for x in c[k]]))
         return np.maximum(out, floor)
 
-    SLOW = ("cycleway", "footway", "path", "steps", "pedestrian", "bridleway", "track")
+    SLOW = rules.SLOW
 
     def _level_crossings(self, line_tree, rail_tree):
         """Every point where two roads at different layers cross, or a road on a bridge crosses a
@@ -2604,6 +2607,16 @@ class Builder:
             print("     ", x, flush=True)
         self._profile_pass()
 
+    @staticmethod
+    def _set_rel(r):
+        """r["rel"] (height above its ground profile) and r["elev"] (built as a ribbon, not draped) from
+        the road's current heights. Call after anything that changes r["h"]: the draped-vs-built choice
+        and the LOW_RAMP split in _build_elevated read them."""
+        if len(r.get("h", ())) and len(r.get("g", ())) == len(r["h"]):
+            rel = np.asarray(r["h"]) - np.asarray(r["g"])
+            r["rel"] = rel
+            r["elev"] = bool(r.get("H", 0) != 0 or rel.max() > 0.3 or rel.min() < -0.3)
+
     def _grade_network(self, users, no_raise, margin):
         """Grade limit over the whole road network, not one piece at a time.
 
@@ -2860,6 +2873,14 @@ class Builder:
         rules.log_counts[("profile", "grade_limit", "roads")] += n_grade
         rules.log_counts[("profile", "smoothed", "roads")] += n_kink
         rules.log_counts[("profile", "dropped_to_ground", "roads")] += n_cap
+        # the profiles moved heights after finish() set rel / elev: refresh them (audit 2026-11-21:
+        # 4.4 km of ramp was draped and 1.2 km built on stale values)
+        n_flip = 0
+        for r in changed.values():
+            was = r.get("elev")
+            self._set_rel(r)
+            n_flip += was != r.get("elev")
+        rules.log_counts[("profile", "built_draped_flipped", "roads")] += n_flip
         print(f"  road profiles: {len(changed)} roads reshaped ({n_grade} grade-limited, {n_kink} smoothed, "
               f"{n_cap} dropped back to the ground), "
               f"shared nodes held ({time.time() - t0:.0f}s)", flush=True)
@@ -2922,7 +2943,7 @@ class Builder:
                 n_vert += len(run)
             if touched:
                 r["h"] = h
-                r["rel"] = h - r["g"]
+                self._set_rel(r)
                 n_roads += 1
         rules.log_counts[("profile", "merge_blend", "roads")] += n_roads
         print(f"  merges: {n_roads} slip roads blended into the road they split from / join "
@@ -4339,6 +4360,9 @@ def main():
     import checks
     print("Checking the map...", flush=True)
     checks.run(B, os.path.join(args.out_dir, args.name + ".problems.json"))
+    import scoreboard          # one score per build, compared with the previous build into this folder
+    scoreboard.after_checks(args.out_dir, args.name, os.path.join(args.out_dir, args.name + ".problems.json"),
+                            args.only)
     import signals
     signals.export(B, os.path.join(args.out_dir, args.name + ".signals.json"))
     index = []
