@@ -476,6 +476,9 @@ MARK_GROUND = 0.03          # build_map.GROUND_MARK
 TOL_Z = 0.25
 
 
+LINE_EVERY = 4
+
+
 def markings(B, add, tested, tested_many):
     """Marking quads (B.marks_by_tile + B.marks_meta): on the pavement, at the height of the surface
     there, lane/edge lines not running across another road outside junctions, give-way teeth
@@ -513,6 +516,12 @@ def markings(B, add, tested, tested_many):
         return
     Q = np.concatenate(Q)
     ROADI, SRC, EDGE, JIDX = (np.concatenate(x) for x in (ROADI, SRC, EDGE, JIDX))
+    # memory: lane/edge lines are continuous, so every LINE_EVERY-th quad finds the same problems
+    # (2.4 M quads on the Rotterdam map as shapely points on top of the builder ran out of 7 GB)
+    keep = (SRC != 0) | (np.arange(len(Q)) % LINE_EVERY == 0)
+    Q = Q[keep].astype(np.float32)
+    ROADI, SRC, EDGE, JIDX = ROADI[keep], SRC[keep], EDGE[keep], JIDX[keep]
+    del keep
     # junction marks: their road from the sign spots (q0 = first quad of each approach)
     spots = getattr(B, "sign_spots", [])
     q0 = np.array([sp.get("q0", -1) for sp in spots])
@@ -523,7 +532,7 @@ def markings(B, add, tested, tested_many):
     cen = Q[:, :, :2].mean(axis=1)
     zq = Q[:, :, 2].mean(axis=1)
     N = len(Q)
-    print(f"  checks: {N:,} marking quads", flush=True)
+    print(f"  checks: {N:,} marking quads (lane/edge lines: every {LINE_EVERY}th)", flush=True)
     srcname = ("line", "junction mark", "gore hatching", "splitter island")
     pts = shapely.points(cen)
     drv = [i for i, r in enumerate(roads) if len(r["c"]) >= 2 and not B.road_polys[i].is_empty]

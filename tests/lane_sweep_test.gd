@@ -300,17 +300,25 @@ func _add_probes() -> Array:
 			if ab.size.x < 0.02 and ab.size.z < 0.02:
 				continue
 			var gx: Transform3D = (mmi as Node3D).global_transform
+			# big open models (crane portals, pylons, pier caps over a road) as their real triangles:
+			# one box around them would block the lanes that pass between their legs
+			var big := not is_tree and ab.size.x * ab.size.y * ab.size.z > 40.0
+			var tri: Shape3D = _trimesh(mm.mesh) if big else null
 			for i in mm.instance_count:
 				var xf := gx * mm.get_instance_transform(i)
 				var sc := xf.basis.get_scale().abs()
 				var size := ab.size * sc
 				if size.x < 0.01 or size.y < 0.01 or size.z < 0.01:
 					continue
-				var bs := BoxShape3D.new()
-				bs.size = size
 				var cs := CollisionShape3D.new()
-				cs.shape = bs
-				cs.transform = Transform3D(xf.basis.orthonormalized(), xf * ab.get_center())
+				if tri != null and (sc - Vector3.ONE).abs().length() < 0.02:
+					cs.shape = tri
+					cs.transform = Transform3D(xf.basis.orthonormalized(), xf.origin)
+				else:
+					var bs := BoxShape3D.new()
+					bs.size = size
+					cs.shape = bs
+					cs.transform = Transform3D(xf.basis.orthonormalized(), xf * ab.get_center())
 				body.add_child(cs)
 				parts.append(part)
 		if parts.is_empty():
@@ -321,6 +329,18 @@ func _add_probes() -> Array:
 		add_child(body)
 		out.append(body)
 	return out
+
+
+var _tri_cache := {}
+
+
+func _trimesh(m: Mesh) -> Shape3D:
+	if not _tri_cache.has(m):
+		var sh := m.create_trimesh_shape()
+		if sh is ConcavePolygonShape3D:
+			(sh as ConcavePolygonShape3D).backface_collision = true
+		_tri_cache[m] = sh
+	return _tri_cache[m]
 
 
 # --- results -------------------------------------------------------------------------

@@ -124,14 +124,19 @@ def _free(B, p, r_skip=None, z=None, radius=0.2, height=3.0):
     return True
 
 
-def _beside(B, p, nrm, edge, r_skip, first=0.9, tries=(0.0, 0.8, 1.6, 2.6), z=None, what="signs"):
-    """Point beside the road edge on side nrm, moved out until it is free of road surfaces."""
-    for k, extra in enumerate(tries):
-        q = p + nrm * (edge + first + extra)
-        if _free(B, q, r_skip, z):
-            if k:
-                drivespace.count(what, "moved")
-            return q
+def _beside(B, p, nrm, edge, r_skip, first=0.9, tries=(0.0, 0.8, 1.6, 2.6), z=None, what="signs",
+            along=None, steps=(0.0,)):
+    """Point beside the road edge on side nrm, moved out until it is free of road surfaces. With
+    `along` (unit vector) it also tries points shifted by each of `steps` metres along it - signs at
+    a junction step back along the approach when the corner rounding covers the spot beside it."""
+    for st in steps:
+        base = p if along is None or not st else p + along * st
+        for k, extra in enumerate(tries):
+            q = base + nrm * (edge + first + extra)
+            if _free(B, q, r_skip, z):
+                if k or st:
+                    drivespace.count(what, "moved")
+                return q
     drivespace.count(what, "dropped")
     return None
 
@@ -153,7 +158,8 @@ def junction_signs(B, P, stops):
         p = sp["p"]
         z = sp["z"]
         if sp["kind"] == "signals":
-            q = _beside(B, p + t * 0.8, nrm, sp["hi"], sp["road"], 0.6, z=z, what="traffic lights")
+            q = _beside(B, p + t * 0.8, nrm, sp["hi"], sp["road"], 0.6, z=z, what="traffic lights",
+                        along=-t, steps=(0.0, 1.5, 3.0, -1.5, 4.5))
             if q is None:
                 report.skip("traffic lights", "no free spot beside the road", p, road=sp["road"])
                 continue
@@ -183,7 +189,8 @@ def junction_signs(B, P, stops):
             continue
         if r["cls"] == "service" and sp["kind"] != "roundabout":
             continue
-        q = _beside(B, p - t * 0.5, nrm, sp["hi"], sp["road"], z=z)
+        q = _beside(B, p - t * 0.5, nrm, sp["hi"], sp["road"], z=z, along=-t,
+                    steps=(0.0, 2.0, 4.0, 6.0, 8.0, 11.0, 15.0))
         if q is None:
             report.skip("give-way signs", "no free spot beside the road", p, road=sp["road"])
             continue
@@ -460,7 +467,9 @@ def power(B, P, feats, nodes):
                 nodes_ = ("Footings", "Tower", "Arms")
             base = np.array([p[0], p[1], float(zs[k]) - 0.1])
             # drive space: no pylon/pole standing in a road (the wires still span over)
-            if drivespace.get(B).clash(Point(*p).buffer(0.6 if minor else 2.0, quad_segs=2), base[2], base[2] + 20.0,
+            # footprint: the lattice base (Donau 8.4 m square, Wintrack poles 7.2 m apart) + 0.5 m
+            foot = 0.6 if minor else float(K[part]["dims"].get("base", K[part]["dims"].get("pole_spacing", 7.2))) * 0.72 + 0.5
+            if drivespace.get(B).clash(Point(*p).buffer(foot, quad_segs=2), base[2], base[2] + 20.0,
                                        kinds=(drivespace.MOTOR, drivespace.SLOW)):
                 drivespace.count("pylons", "dropped")
             else:

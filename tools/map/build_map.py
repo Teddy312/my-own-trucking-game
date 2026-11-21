@@ -3263,7 +3263,34 @@ class Builder:
         on_road = np.isin(np.arange(len(pts)), pi)
         self._embankments(pts, pp, h, on_road)
         yard_heights(yards, pts, h, on_road)
+        self._over_tunnels(pp, h)
         return h
+
+    def _over_tunnels(self, pp, h):
+        """The terrain over a tunnel stays above its roof (road + TUNNEL_MIN_HEAD + 0.3 m): where the
+        land above dips (ditches, low polder) the ground mesh otherwise ran through the tunnel (the
+        lane sweep found a 3.7 m 'ceiling' in the A4 tunnel)."""
+        if not hasattr(self, "_tun"):
+            idx = [k for k, r in enumerate(self.R.roads) if r.get("elev") and r.get("H", 0) < 0
+                   and len(r.get("s", ())) >= 2]
+            # 15 m margin: terrain triangles (20 m grid) straddling the tunnel edge dip into it too
+            self._tun = (idx, shapely.STRtree([self.road_polys[k].buffer(15.0, quad_segs=2) for k in idx])
+                         if idx else None)
+        idx, tree = self._tun
+        if tree is None or not len(pp):
+            return
+        pi, ti = tree.query(pp, predicate="within")
+        if not len(pi):
+            return
+        for j in np.unique(ti):
+            k = idx[j]
+            r = self.R.roads[k]
+            m = pi[ti == j]
+            sl = shapely.line_locate_point(self.road_lines[k], pp[m])
+            inside = (sl > 1.0) & (sl < self.road_lines[k].length - 1.0)   # not past the portals
+            m, sl = m[inside], sl[inside]
+            need = np.interp(sl, r["s"], r["h"]) + TUNNEL_MIN_HEAD + 0.3
+            h[m] = np.maximum(h[m], need)
 
     def _embankments(self, pts, pp, h, on_road):
         """Next to at-grade roads, where AHN measured no ground (sand bodies, embankments it

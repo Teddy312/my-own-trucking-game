@@ -229,7 +229,8 @@ def build(B):
                         centre + za * (length / 2) + oa * (d["beam"] / 2), centre + za * (-length / 2) + oa * (d["beam"] / 2)])
         wet = sum(B.water_geoms[k].intersection(hull).area for k in big
                   if B.water_geoms[k].intersects(hull)) if big else 0.0
-        if wet < 0.9 * hull.area:
+        if wet < 0.9 * hull.area or len(B.road_tree.query(hull, predicate="intersects")):
+            # (the lane sweep found a bow lying over the S101: the dry 10 % was a quay road)
             continue
         bow_dir = za if rng.random() < 0.5 else -za
         stern = centre - bow_dir * (length / 2 - d["stern_length"])
