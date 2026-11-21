@@ -2441,6 +2441,116 @@ class Builder:
             print("     ", x, flush=True)
         self._profile_pass()
 
+    def _grade_network(self, users, no_raise, margin):
+        """Grade limit over the whole road network, not one piece at a time.
+
+        The per-road pass below holds every shared OSM node at its height, so when two roads meet at
+        a node with a height jump (a slip road pinned by a road at another level, a footway node pinning
+        a viaduct to the street, a short piece between a raised deck and the at-grade road) one short
+        piece took all of it: 22 % on the A20, 48-76 % on short viaduct pieces. Here the nodes (road
+        ends + shared nodes) form a graph, edges = the road between consecutive nodes with the slope
+        limit of that road's class; the node heights become the midpoint of their upper and lower
+        slope-limited envelopes (min_j h_j + g d_ij and max_j h_j - g d_ij, multi-source Dijkstra), which
+        spreads a jump over the neighbouring pieces both ways and leaves smooth parts unchanged. Decks
+        over another road keep at least their height there (clearance), roads under a structure never
+        rise there. Returns {road: (s of its nodes, height change)} for the roads that changed."""
+        from scipy.sparse import csr_matrix
+        from scipy.sparse.csgraph import dijkstra
+        from junctions import _key
+        roads = self.R.roads
+        net_slack = float(rules.data().get("profile", {}).get("network_slack", 0.0))
+        node_of = {}
+        h_sum = defaultdict(float)
+        h_cnt = defaultdict(int)
+        lb = {}
+        ub = {}
+        per_road = {}
+        own_h = {}                                    # road -> its own heights at its nodes
+        guard_up = defaultdict(list)                  # upper road -> s of its crossings over something
+        for c_ in getattr(self, "_crossings", []):
+            guard_up[c_[0]].append(c_[3])
+        ea, eb, ew = [], [], []
+        for i, r in enumerate(roads):
+            if len(r.get("c", ())) < 2 or r["tags"].get("highway") in self.SLOW or r["s"][-1] < 1.0:
+                continue
+            co = r["line"].coords
+            ks = [0] + [k for k in range(1, len(co) - 1) if len(users.get(_key(co[k]), ())) > 1] + [len(co) - 1]
+            ln = LineString(r["c"])
+            sp = [0.0] + [ln.project(shapely.Point(co[k])) for k in ks[1:-1]] + [float(r["s"][-1])]
+            keys = [_key(co[k]) for k in ks]
+            # level crossings are private nodes of this road, so the change interpolated between two
+            # nodes can't lower a deck or raise the road below right where they cross
+            for sc in guard_up.get(i, ()):
+                keys.append(("up", i, round(float(sc), 1)))
+                sp.append(float(sc))
+            for sc in no_raise.get(i, ()):
+                keys.append(("lo", i, round(float(sc), 1)))
+                sp.append(float(sc))
+            order = np.argsort(sp, kind="stable")
+            keys = [keys[o] for o in order]
+            sp = [sp[o] for o in order]
+            ids = []
+            for key, sk in zip(keys, sp):
+                v = node_of.get(key)
+                if v is None:
+                    v = node_of[key] = len(node_of)
+                hv = float(np.interp(sk, r["s"], r["h"]))
+                h_sum[v] += hv
+                h_cnt[v] += 1
+                ids.append(v)
+                if any(abs(sk - sc) < 20.0 for sc in guard_up.get(i, ())):
+                    lb[v] = max(lb.get(v, -1e9), hv)
+                if any(abs(sk - sc) < 20.0 for sc in no_raise.get(i, ())) or r.get("H", 0) < 0:
+                    ub[v] = min(ub.get(v, 1e9), hv)
+                if r.get("H", 0) < 0:                 # tunnels keep their depth (cover, the water above)
+                    lb[v] = max(lb.get(v, -1e9), hv)
+            per_road[i] = (np.array(sp), ids)
+            own_h[i] = np.interp(sp, r["s"], r["h"])
+            # (a little above the limit: this pass spreads real jumps; ramps a bit over the limit are
+            # the per-road pass's job and stay where they are)
+            g = (rules.rule(r["cls"], "max_grade") or (0.07, 0.0, 0.08))[2] + net_slack
+            for a, b, sa, sb in zip(ids[:-1], ids[1:], sp[:-1], sp[1:]):
+                if a != b and sb - sa > 0.1:
+                    ea.append(a)
+                    eb.append(b)
+                    ew.append(g * (sb - sa))
+        n = len(node_of)
+        if not n or not ea:
+            return {}
+        h0 = np.array([h_sum[v] / h_cnt[v] for v in range(n)])
+        # super source n: edge to every node with its (shifted) potential
+        def envelope(pot, src=None):
+            src = np.arange(n) if src is None else np.asarray(src)
+            base = pot[src].min()
+            rows = np.r_[ea, eb, np.full(len(src), n)]
+            cols = np.r_[eb, ea, src]
+            data = np.r_[ew, ew, pot[src] - base + 1e-6]
+            G = csr_matrix((data, (rows, cols)), shape=(n + 1, n + 1))
+            d = dijkstra(G, directed=True, indices=n)
+            return d[:n] + base - 1e-6
+        upper = envelope(h0)                  # min_j h_j + g d_ij  (<= h0)
+        lower = -envelope(-h0)                # max_j h_j - g d_ij  (>= h0)
+        h1 = (upper + lower) / 2.0
+        for v, x in lb.items():
+            h1[v] = max(h1[v], x)
+        for v, x in ub.items():
+            h1[v] = min(h1[v], x)
+        # the held nodes (decks over a road, roads under a structure) pull their neighbours along at
+        # the slope limit, so holding one doesn't put the whole change into the pieces next to it
+        fixed = np.array(sorted(set(lb) | set(ub)), dtype=int)
+        if len(fixed):
+            up2 = envelope(h1, fixed)
+            lo2 = -envelope(-h1, fixed)
+            hf = h1[fixed].copy()
+            h1 = np.where(lo2 <= up2, np.clip(h1, lo2, up2), (lo2 + up2) / 2.0)
+            h1[fixed] = hf                    # held nodes stay held where two of them disagree
+        out = {}
+        for i, (sp, ids) in per_road.items():
+            d = h1[ids] - own_h[i]                    # every road meets the node at its new height
+            if np.abs(d).max() > 0.05:
+                out[i] = (sp, d)
+        return out
+
     def _profile_pass(self):
         """Road profiles first (work order step 0): after the heights are known, every drivable road
         gets a smooth, slope-limited profile, and the terrain follows it (at-grade road surfaces are
@@ -2457,6 +2567,13 @@ class Builder:
         from scipy.ndimage import gaussian_filter1d
         t0 = time.time()
         roads = self.R.roads
+        if os.environ.get("NLMAP_DUMP_PROFILE"):      # debug: the state this pass starts from (offline replay)
+            import pickle
+            with open(os.environ["NLMAP_DUMP_PROFILE"], "wb") as f:
+                pickle.dump({"roads": [{k: r[k] for k in ("c", "s", "h", "g", "cls", "tags", "oneway", "elev", "H",
+                                                          "id", "line", "width", "lanes", "pred", "succ") if k in r}
+                                       for r in roads],
+                             "crossings": getattr(self, "_crossings", [])}, f, protocol=5)
         P = rules.data().get("profile", {})
         sig = float(P.get("kink_sigma", 6.0))
         margin = float(P.get("grade_margin", 0.003))
@@ -2464,6 +2581,9 @@ class Builder:
         for c_ in getattr(self, "_crossings", []):
             if c_[1] >= 0:
                 no_raise[c_[1]].append(c_[4])
+        guard_up = defaultdict(list)                  # upper road -> s of its crossings over something
+        for c_ in getattr(self, "_crossings", []):
+            guard_up[c_[0]].append(c_[3])
         # OSM nodes shared by several drivable roads (junctions, crossings): every road keeps its
         # height there, so pieces still meet at one height
         from junctions import _key
@@ -2474,6 +2594,16 @@ class Builder:
                     users[_key(p)].add(i)
         changed = {}
         n_grade = n_kink = n_cap = 0
+        # 0. node heights: grade limit over the network (jumps at shared nodes spread over the pieces)
+        tn = time.time()
+        net = self._grade_network(users, no_raise, margin)
+        for i, (sp_, d_) in net.items():
+            r = roads[i]
+            r["h"] = r["h"] + np.interp(r["s"], sp_, d_)
+            changed[i] = r
+        rules.log_counts[("profile", "network_nodes", "roads")] += len(net)
+        print(f"  road profiles: network grade limit moved the nodes of {len(net)} roads "
+              f"({time.time() - tn:.0f}s)", flush=True)
         for i, r in enumerate(roads):
             if len(r.get("c", ())) < 2 or r["s"][-1] < 4.0 or r["tags"].get("highway") in ("steps", "elevator"):
                 continue
@@ -2509,6 +2639,9 @@ class Builder:
             structure = r.get("H", 0) != 0
             if structure:
                 h1 = np.clip(h1, h0 - 0.3, h0 + 0.3)
+                for sc in guard_up.get(i, ()):           # never lower a deck where it crosses something
+                    near = np.abs(u - sc) < 20.0
+                    h1[near] = np.maximum(h1[near], h0[near])
                 h2 = h1
             else:
                 # 2. grade limit, forward from the start and backward from the end
@@ -2535,9 +2668,25 @@ class Builder:
                 dp = np.interp(sp, u, h0) - np.interp(sp, u, h2)
                 h2 = h2 + np.interp(u, sp, dp)
             if i in no_raise:
+                # under a structure: never above the height the clearance rule left (h0) within 15 m of
+                # the crossing, and the approach comes down to it at the slope limit (a plain clamp made
+                # a step where the 15 m zone began)
+                ub = np.full(len(u), np.inf)
                 for sc in no_raise[i]:
                     near = np.abs(u - sc) < 15.0
-                    h2[near] = np.minimum(h2[near], h0[near])
+                    ub[near] = np.minimum(ub[near], h0[near])
+                if np.isfinite(ub).any():
+                    gl = ((rules.rule(r["cls"], "max_grade") or (0.07, 0.0, 0.08))[2] - margin) if not structure else 0.08
+                    du = np.diff(u)
+                    he = np.minimum(h2, ub)
+                    for k in range(1, len(u)):
+                        he[k] = min(he[k], he[k - 1] + gl * du[k - 1])
+                    for k in range(len(u) - 2, -1, -1):
+                        he[k] = min(he[k], he[k + 1] + gl * du[k])
+                    # the ends stay where the neighbouring pieces meet them (fade in over 8 m)
+                    wend = np.clip(np.minimum(u, L - u) / 8.0, 0.0, 1.0)
+                    wend = np.where(np.isfinite(ub), 1.0, wend)
+                    h2 = h2 + (he - h2) * wend
             h_orig = np.interp(u, s, r["h"])
             if np.abs(h2 - h_orig).max() < 0.02:
                 continue

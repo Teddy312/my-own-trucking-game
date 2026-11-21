@@ -229,6 +229,17 @@ When the user reports a bug:
   roads under a structure are never raised within 15 m of the crossing. Terrain follows automatically (draped
   vertices on roads take the road height). Checks on the Rotterdam map: bumps 63 -> ~12 errors (188 -> ~20 warns),
   slopes 74 -> ~28, joints and clearance unchanged.
+- Network grade pass (2026-11-21, Builder._grade_network, start of _profile_pass): the per-road pass holds every shared
+  OSM node, so a height jump at a node (slip road pinned at another level, footway node pinning a viaduct, short piece
+  between a deck and the street) went into one short piece (22-76 %). Now the nodes (road ends + shared nodes + every
+  level crossing as a private node of each road) form a graph with edges = road length x class max_grade (+ profile
+  network_slack, 0); node height = midpoint of the upper/lower slope-limited envelopes (multi-source Dijkstra from a
+  super source). Held: decks over a road (>= own height within 20 m of the crossing), roads under a structure (<= own
+  height), tunnels (both); the held nodes then pull their neighbours along at the slope limit (second envelope from
+  the held nodes only). Each road gets its change linearly between its nodes; structures never drop at a crossing in
+  the +-0.3 m smoothing. Report tiles: slope errors 28 -> 11, bumps 3 -> 0, joints 7 -> 1, clearance unchanged;
+  spot_test group:slope/overlap 18 -> 15 failing (A24 Blankenburg heuristic decks still 11-13 % where they had 8-13 m
+  jumps). Offline: NLMAP_DUMP_PROFILE=<pkl> dumps the pass input (/tmp/jx/prof_replay.py pattern, ~3 min).
 - Road graph v2 (.roads): + u8 width_dm, u8 lane_width_dm per edge (RoadGraph.width_of / lane_width_of; 0 on v1).
   v3 (2026-11-21): + u8 drive half-width per shape point after the names (RoadGraph.half_at, -1 on older maps).
 - Road profiles use the DSM where it is smooth along the road (|2nd difference| filtered < 0.25, so trees,
