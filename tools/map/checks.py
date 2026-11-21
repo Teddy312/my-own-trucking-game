@@ -268,18 +268,46 @@ def run(B, out_path=None):
         polys = np.array([b[0] for b in B.R.buildings], dtype=object)
         bi, ri = tree.query(polys, predicate="intersects")
         seen = set()
+        lifted = {k for k, b in enumerate(B.R.buildings) if len(b) > 4 and len(b[4]) > 1 and int(b[4][1]) & 0x80}
         for b_idx, r_idx in zip(bi, ri):
-            if b_idx in seen:
+            if b_idx in seen or b_idx in lifted:      # lifted over the road (buildings.resolve)
                 continue
             i = drive[r_idx]
             a = polys[b_idx].intersection(B.road_polys[i]).area
             if a > 4.0:
-                seen.add(b_idx)
                 c = polys[b_idx].centroid
                 r = roads[i]
                 e, n, h, hd = _at(r, lines[i].project(c))
+                if float(B.R.buildings[b_idx][1]) < h + 0.1:
+                    continue                    # the road runs on top of it (roof / deck parking)
+                seen.add(b_idx)
                 add("building", "error" if a > 20 else "warn", e, n, h, hd,
                     f"building on {_name(r)} ({a:.0f} m2)", (i,))
+    # -- buildings through each other (buildings.resolve trims the smaller; towers on podiums stay)
+    if B.R.buildings:
+        bl = B.R.buildings
+        polys = np.array([b[0] for b in bl], dtype=object)
+        import buildings as _bm
+        a_, c_, ar = _bm.overlap_pairs(polys, 4.0)
+        area = shapely.area(polys)
+        n_ov = 0
+        for x, y, v in zip(a_.tolist(), c_.tolist(), ar.tolist()):
+            if v <= 4.0:
+                continue
+            sm, bg = (x, y) if area[x] < area[y] else (y, x)
+            if v >= 0.9 * area[sm] and float(bl[sm][1]) > float(bl[bg][1]) + 2.0:
+                continue                    # tower on a podium
+            lx = len(bl[x]) > 4 and len(bl[x][4]) > 1 and int(bl[x][4][1]) & 0x80
+            ly = len(bl[y]) > 4 and len(bl[y][4]) > 1 and int(bl[y][4][1]) & 0x80
+            if bool(lx) != bool(ly):
+                continue                    # a lifted skybridge meeting a building
+            n_ov += 1
+            c = polys[sm].centroid
+            add("building", "warn", c.x, c.y, float(bl[sm][3]), 0.0,
+                f"buildings through each other ({v:.0f} m2)")
+        t_ = tests["buildings: no two through each other (> 4 m2)"]
+        t_[0] += len(polys)
+        t_[1] += n_ov
 
     def tested_many(name, n, bad, worst=0.0):
         t = tests[name]

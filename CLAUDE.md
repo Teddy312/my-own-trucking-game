@@ -465,8 +465,8 @@ When the user reports a bug:
   touched), no median rail where the median is < beam + 0.6 m, runs < 12 m dropped, ends get kit
   guardrail/TerminalIn/Out inside the run (none next to a structure or in a narrow median). Signs/lights (_free:
   0.2 m, 3 m tall), bus stops (1 m), fence/hedge/noise barrier chords (+0.25 m), pylons, props (lamps/hm posts
-  0.3 m), port cranes (legs; terminal service ways ignored), containers, chimneys/flares, buildings (>= 50 % of the
-  footprint on motor roads at road level, not building passages): skipped/moved/dropped. Build prints "drive
+  0.3 m), port cranes (legs; terminal service ways ignored), containers, chimneys/flares, buildings (now buildings.py,
+  see "Buildings vs roads"): skipped/moved/dropped. Build prints "drive
   space: <placer>: moved/cut/dropped ..."; env NLMAP_DRIVESPACE_WHERE=<file> dumps where (placer, what, e, n),
   NLMAP_DUMP_ROADS=<file> pickles roads + road_polys for offline probing. Trees were already cleared in 2D.
   Lane sweep leftovers on the test tiles are lane-drop tapers (graph lanes run on where the surface tapers) and
@@ -516,6 +516,27 @@ When the user reports a bug:
   Round 2 (planned): lane connectors through each box (turn:lanes or right lane -> right turn, left -> left) in the
   road graph, AI + GPS on them, one GPS instruction per box with a lane hint. Not yet: footway / pedestrian areas
   drawn over junctions (light grey patches), report_2026-11-21_16-14-14 still has a 0.44 m height kink 15 m ahead.
+- Buildings vs roads (2026-11-21, tools/map/buildings.py resolve(B), in Builder.__init__ right after the drive space,
+  replaces drivespace.filter_buildings; Jessie's "building on road" reports = spots group buildings). Rule: at ground
+  level the road wins. Loader keeps the whole outline (all outer rings minus inner rings; was only the first outer ring)
+  and a meta dict as 5th style element (buildings.meta_of: oid, building=, layer, min_height, building:min_level).
+  Per building vs the drive space of MOTOR roads in its height band: road surface >= 2.5 m above its ground = road on
+  its roof (roof parking without level tags, e.g. IKEA Barendrecht) -> top capped 0.25 m under it (meta top_abs, flat
+  roof); passage/covered/bridge over it -> kept; elevated (layer >= 1, min_level, min_height, building=bridge) with
+  a road centre line >= 3 m through it -> lifted to road + free height (meta base_abs, >= 3 m tall, roof byte flag
+  R_LIFTED 0x80 -> building_gen.gd draws an underside, no plinth); layer < 0 under a road -> dropped; else trimmed:
+  footprint minus (road surfaces + 0.5 m kerb), pieces < 6 m2 or narrower than 1.5 m (2A/P) go, < 40 % left ->
+  dropped. Then water (minus piers/quays; houseboats exempt), then building vs building (> 1 m2: the bigger wins, the
+  smaller is trimmed / dropped; a smaller one >= 2 m taller and >= 90 % inside = tower on a podium, both stay), then
+  holes are split into hole-free pieces (tile section 9 takes one ring). _fit_buildings_under_bridges honours
+  base_abs/top_abs. Loader drops service/footway/steps/corridor/pedestrian/platform ways with indoor=yes or a level
+  != 0 without bridge/tunnel (deck/rooftop parking aisles drawn on the ground). Rotterdam: 499,412 -> 497,646;
+  trimmed by roads 6,362 (89,000 m2), small sheds / thin outlines at roads dropped 1,960, mostly on the road 34,
+  capped 31, lifted 26 (+10 min_height), water trimmed 398 / dropped 266, building vs building trimmed 3,115 /
+  dropped 51, courtyards split 333; ~26 s. checks "building": 84 errors / 875 warnings -> 0 / 3 (+ new "through each
+  other" rule test). Game: greenhouse Venlo roofs are clipped to the footprint per row (they covered the whole
+  rotated rectangle: glass over roads, ditches and neighbours in L-shaped greenhouses). Debug: NLMAP_DUMP_BUILDINGS=
+  <pkl> before resolve (buildings.replay(pkl, ahn) reruns it in ~30 s), NLMAP_BUILDINGS_WHERE=<json>.
 - Known limits: open North Sea missing (extractor skips natural=coastline), rail bridges are not raised
   (rails follow the AHN ground). AHN only covers the Rotterdam blocks above.
 

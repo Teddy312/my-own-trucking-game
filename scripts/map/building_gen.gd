@@ -49,7 +49,8 @@ static func build(p: PackedByteArray, style: PackedByteArray) -> Dictionary:
 		var st := {"kind": GENERIC, "roof": FLAT, "levels": 0, "seed": i * 37, "rh": 0.0}
 		if has_style:
 			var so := 4 + i * 28
-			st = {"kind": style[so], "roof": style[so + 1], "levels": style[so + 2], "seed": style[so + 3],
+			st = {"kind": style[so], "roof": style[so + 1] & 0x7f, "lifted": (style[so + 1] & 0x80) != 0,
+				"levels": style[so + 2], "seed": style[so + 3],
 				"rh": style.decode_float(so + 4), "c": Vector2(style.decode_float(so + 8), style.decode_float(so + 12)),
 				"hl": style.decode_float(so + 16), "hw": style.decode_float(so + 20), "ang": style.decode_float(so + 24)}
 		_building(b, w, coll, poly, bases[i], heights[i], cols[i], st, has_style, i)
@@ -66,7 +67,8 @@ static func _building(b: TileBuilder._Buf, w: TileBuilder._Buf, coll: PackedVect
 	var seed: int = st.seed
 	var flat := roof == FLAT or not styled
 	var parapet := 0.35 if flat and styled and kind in [APARTMENTS, OFFICE, GENERIC, INDUSTRIAL] and top - base > 4.0 else 0.0
-	var plinth := 0.55 if styled and kind in [HOUSE, APARTMENTS, OFFICE, GENERIC, CHURCH] else 0.0
+	var lifted: bool = st.get("lifted", false)    # base above the ground (skybridge, store over its car park)
+	var plinth := 0.55 if styled and not lifted and kind in [HOUSE, APARTMENTS, OFFICE, GENERIC, CHURCH] else 0.0
 	var plinth_col := PLINTH_CONCRETE if kind in [APARTMENTS, OFFICE] else PLINTH_BRICK
 	var wall_top := top + parapet
 	for k in cnt:
@@ -103,6 +105,15 @@ static func _building(b: TileBuilder._Buf, w: TileBuilder._Buf, coll: PackedVect
 			b.quad(t0, t1, r1, r0, -nrm, col.darkened(0.25))
 		if styled and w.v.size() < MAX_WINDOW_TRIS * 3:
 			_openings(w, p0, p1, nrm, base, top, kind, int(st.levels), seed + index * 13 + k)
+	if lifted:              # underside, seen from the road below
+		var ut := Geometry2D.triangulate_polygon(poly)
+		var uc := col.darkened(0.35)
+		for k in range(0, ut.size(), 3):
+			var u0 := poly[ut[k]]
+			var u1 := poly[ut[k + 1]]
+			var u2 := poly[ut[k + 2]]
+			b.tri(Vector3(u0.x, base, u0.y), Vector3(u2.x, base, u2.y), Vector3(u1.x, base, u1.y), Vector3.DOWN, uc)
+			coll.append_array([Vector3(u0.x, base, u0.y), Vector3(u2.x, base, u2.y), Vector3(u1.x, base, u1.y)])
 	# roof
 	if flat or kind == TANK:
 		var tri := Geometry2D.triangulate_polygon(poly)
@@ -132,7 +143,7 @@ static func _building(b: TileBuilder._Buf, w: TileBuilder._Buf, coll: PackedVect
 			var r2 := poly[tri[k + 2]]
 			b.tri(Vector3(r0.x, top, r0.y), Vector3(r1.x, top, r1.y), Vector3(r2.x, top, r2.y), Vector3.UP, rc)
 		if styled and kind == GREENHOUSE and st.has("c"):
-			_greenhouse_roof(b, top, col, st)
+			_greenhouse_roof(b, poly, top, col, st)
 		elif styled:
 			_rooftop(b, poly, top, kind, seed, st)
 		return
@@ -210,15 +221,18 @@ static func _pitched(b: TileBuilder._Buf, top: float, col: Color, st: Dictionary
 		b.tri(f[0], f[1], f[2], -n, under)
 
 
-## Venlo greenhouse roof: rows of small glass gables (3.2 m wide, 0.9 m high) along the long axis,
-## drawn over the flat roof on the roof rectangle.
-static func _greenhouse_roof(b: TileBuilder._Buf, top: float, col: Color, st: Dictionary) -> void:
+## Venlo greenhouse roof: rows of small glass gables (3.2 m wide, 0.9 m high) along the long axis of
+## the roof rectangle, each row clipped to the footprint (L-shaped / notched greenhouses used to get
+## glass over the roads, ditches and buildings inside their rectangle).
+static func _greenhouse_roof(b: TileBuilder._Buf, poly: PackedVector2Array, top: float, col: Color, st: Dictionary) -> void:
 	var c2: Vector2 = st.c
 	var a := Vector2(cos(st.ang), sin(st.ang))
 	var pp := Vector2(-a.y, a.x)
 	var hl: float = st.hl
 	var hw: float = st.hw
 	var n := maxi(1, int(round(2.0 * hw / 3.2)))
+	if n > 400:
+		return
 	var span := 2.0 * hw / float(n)
 	var glass := col.lightened(0.18)
 	var glass2 := col.lightened(0.05)
@@ -229,23 +243,56 @@ static func _greenhouse_roof(b: TileBuilder._Buf, top: float, col: Color, st: Di
 		var v0 := -hw + span * float(k)
 		var v1 := v0 + span
 		var vm := (v0 + v1) * 0.5
+		# the parts of this row whose ridge line and both eaves lie inside the footprint
+		var ivs := _inside_u(poly, c2, a, pp, hl, vm)
+		ivs = _and_u(ivs, _inside_u(poly, c2, a, pp, hl, v0 + 0.05))
+		ivs = _and_u(ivs, _inside_u(poly, c2, a, pp, hl, v1 - 0.05))
 		var y1 := top + 0.9
-		var l0: Vector3 = P.call(-hl, v0, top + 0.01)
-		var l1: Vector3 = P.call(hl, v0, top + 0.01)
-		var m0: Vector3 = P.call(-hl, vm, y1)
-		var m1: Vector3 = P.call(hl, vm, y1)
-		var r0: Vector3 = P.call(-hl, v1, top + 0.01)
-		var r1: Vector3 = P.call(hl, v1, top + 0.01)
-		var n1 := (l1 - l0).cross(m0 - l0).normalized()
-		if n1.y < 0.0:
-			n1 = -n1
-		var n2 := (r1 - r0).cross(m0 - r0).normalized()
-		if n2.y < 0.0:
-			n2 = -n2
-		b.quad(l0, l1, m1, m0, n1, glass)
-		b.quad(r0, r1, m1, m0, n2, glass2)
-		b.tri(l0, r0, m0, Vector3(-a.x, 0, -a.y), glass2)
-		b.tri(l1, r1, m1, Vector3(a.x, 0, a.y), glass2)
+		for iv in ivs:
+			var u0: float = iv.x
+			var u1: float = iv.y
+			if u1 - u0 < 1.0:
+				continue
+			var l0: Vector3 = P.call(u0, v0, top + 0.01)
+			var l1: Vector3 = P.call(u1, v0, top + 0.01)
+			var m0: Vector3 = P.call(u0, vm, y1)
+			var m1: Vector3 = P.call(u1, vm, y1)
+			var r0: Vector3 = P.call(u0, v1, top + 0.01)
+			var r1: Vector3 = P.call(u1, v1, top + 0.01)
+			var n1 := (l1 - l0).cross(m0 - l0).normalized()
+			if n1.y < 0.0:
+				n1 = -n1
+			var n2 := (r1 - r0).cross(m0 - r0).normalized()
+			if n2.y < 0.0:
+				n2 = -n2
+			b.quad(l0, l1, m1, m0, n1, glass)
+			b.quad(r0, r1, m1, m0, n2, glass2)
+			b.tri(l0, r0, m0, Vector3(-a.x, 0, -a.y), glass2)
+			b.tri(l1, r1, m1, Vector3(a.x, 0, a.y), glass2)
+
+
+## u intervals (Vector2(u0, u1), along a from c2) where the line at offset v (along pp) is inside poly.
+static func _inside_u(poly: PackedVector2Array, c2: Vector2, a: Vector2, pp: Vector2, hl: float, v: float) -> Array:
+	var line := PackedVector2Array([c2 + a * (-hl - 1.0) + pp * v, c2 + a * (hl + 1.0) + pp * v])
+	var out := []
+	for seg in Geometry2D.intersect_polyline_with_polygon(line, poly):
+		if seg.size() < 2:
+			continue
+		var s0 := (seg[0] - c2).dot(a)
+		var s1 := (seg[seg.size() - 1] - c2).dot(a)
+		out.append(Vector2(minf(s0, s1), maxf(s0, s1)))
+	return out
+
+
+static func _and_u(x: Array, y: Array) -> Array:
+	var out := []
+	for p in x:
+		for q in y:
+			var lo := maxf(p.x, q.x)
+			var hi := minf(p.y, q.y)
+			if hi > lo:
+				out.append(Vector2(lo, hi))
+	return out
 
 
 ## Air-conditioning units / stair housings on big flat roofs.

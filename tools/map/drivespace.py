@@ -299,35 +299,4 @@ def get(B):
 
 
 PASSAGE = ("building_passage",)
-
-
-def filter_buildings(B, frac=0.5):
-    """Drop buildings that clearly stand inside a road's drive space at road level: at least `frac`
-    of the footprint on motor roads whose surface lies within the building's height band (not
-    building passages / covered roads, not bridges over it - those are cut to fit later)."""
-    blds = B.R.buildings
-    if not blds:
-        return
-    ds = B.ds
-    polys = np.array([b[0] for b in blds], dtype=object)
-    if len(blds[0]) >= 5:            # after _fit_buildings_under_bridges: (poly, top y, colour, base y, style)
-        top = np.array([float(b[1]) for b in blds])
-        g = np.array([float(b[3]) for b in blds]) + 0.3
-    else:                            # (poly, height, colour, style)
-        cen = shapely.get_coordinates(shapely.centroid(polys))
-        g = B.T.raster(cen[:, 0], cen[:, 1])
-        top = g + np.array([float(b[1]) for b in blds])
-    gi, rj, ov, _, _ = ds.clash_many(polys, g - 0.3, top, kinds=(MOTOR,))
-    if not len(gi):
-        return
-    area = shapely.area(polys)
-    tot = np.zeros(len(blds))
-    for b, j, o in zip(gi, rj, ov):
-        t = ds.roads[j]["tags"]
-        if t.get("tunnel") in PASSAGE or t.get("covered") == "yes" or ds.roads[j].get("H", 0) > 0:
-            continue
-        tot[b] += o
-    drop = tot >= frac * np.maximum(area, 1e-6)
-    if drop.any():
-        B.R.buildings = [b for k, b in enumerate(blds) if not drop[k]]
-        count("buildings", "dropped", int(drop.sum()))
+# buildings: see buildings.resolve (trim / drop / lift against the drive space; PASSAGE is used there)

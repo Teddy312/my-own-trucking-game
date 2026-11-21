@@ -72,6 +72,7 @@ import junctions  # noqa: E402
 import swept  # noqa: E402
 import infra  # noqa: E402
 import drivespace  # noqa: E402
+import buildings  # noqa: E402
 import report  # noqa: E402
 _tr = Transformer.from_crs(4326, GRID_CRS, always_xy=True)
 
@@ -303,6 +304,8 @@ INDUSTRIAL_TYPES = {"industrial", "warehouse", "hangar", "manufacture", "storage
 # building kinds + roof shapes (tile section 9, read by scripts/map/tile_builder.gd)
 B_GENERIC, B_HOUSE, B_APARTMENTS, B_INDUSTRIAL, B_OFFICE, B_GREENHOUSE, B_CHURCH, B_TANK, B_SHED, B_FARM = range(10)
 R_FLAT, R_GABLED, R_HIPPED, R_PYRAMIDAL = range(4)
+INDOOR_CLS = ("service", "footway", "path", "steps", "corridor", "pedestrian", "platform")
+R_LIFTED = 0x80       # roof byte flag: base above the ground (lifted over a road): draw an underside
 P_LAMP, P_HM, P_LAMP_MW = 0, 1, 2   # P_LAMP_MW: 12 m motorway lamp (road kit lamp_motorway)
 HOUSE_TYPES = {"house", "detached", "semidetached_house", "terrace", "bungalow"}
 SHED_TYPES = {"garage", "garages", "shed", "carport", "roof", "hut", "kiosk", "toilets", "cabin"}
@@ -827,19 +830,25 @@ def _load_area(R, o, t):
     if "building" in t or t.get("man_made") in ("storage_tank", "silo"):
         if t.get("building") in ("no", "roof", "construction") or t.get("location") == "underground":
             return
-        outer = next((r for r in o["rings"] if r["o"]), None)
-        if outer is None or len(outer["c"]) < 4:
-            return
-        p = Polygon(proj(outer["c"])).simplify(0.25)
-        if not p.is_valid:
-            p = shapely.make_valid(p)
-            p = max(polys_of(p), key=lambda q: q.area, default=None)
-            if p is None:
+        # the whole outline: every outer ring minus the inner rings (courtyards with roads, water or
+        # other buildings in them); buildings.resolve splits holes / parts into hole-free pieces
+        if sum(1 for r in o["rings"] if r["o"]) == 1 and len(o["rings"]) == 1:
+            if len(o["rings"][0]["c"]) < 4:
                 return
-        if p.area < 6:
+            g = Polygon(proj(o["rings"][0]["c"]))
+        else:
+            g = _poly_from_rings(o["rings"])
+        if g is None:
             return
-        h, col = building_style(t, p.area, o["oid"])
-        kind = building_kind(t, p.area, h)
+        g = g.simplify(0.25)
+        if not g.is_valid:
+            g = shapely.make_valid(g)
+        parts = [q for q in polys_of(g) if q.area >= 6]
+        if not parts:
+            return
+        area = sum(q.area for q in parts)
+        h, col = building_style(t, area, o["oid"])
+        kind = building_kind(t, area, h)
         roof, rh = building_roof(t, kind)
         if rh is not None and t.get("height"):
             h = max(2.6, h - rh)                 # tagged height includes the roof
@@ -847,8 +856,9 @@ def _load_area(R, o, t):
         levels = int(lv) if lv else max(1, int(round(h / 3.0)))
         if kind == B_GREENHOUSE:
             col = (0.70, 0.78, 0.80, 1.0)
-        R.buildings.append((shapely.orient_polygons(Polygon(p.exterior)), h, col,
-                            (kind, roof, min(levels, 60), rh)))
+        meta = buildings.meta_of(o["id"], t)
+        for q in parts:
+            R.buildings.append((shapely.orient_polygons(q), h, col, (kind, roof, min(levels, 60), rh, meta)))
         return
     if is_water_area(t):
         g = _poly_from_rings(o["rings"])
@@ -879,6 +889,10 @@ def _load_way(R, o, t):
             return
         if hw in ("footway", "path", "steps", "bridleway") and t.get("tunnel") in ("yes", "building_passage"):
             return
+        if hw in INDOOR_CLS and (t.get("indoor") == "yes" or t.get("location") == "indoor" or (
+                parse_float(t.get("level"), 0.0) != 0.0 and t.get("bridge") in (None, "no")
+                and t.get("tunnel") in (None, "no"))):
+            return      # inside a building / on a parking deck or roof: not built (buildings.py)
         line = LineString(proj(o["c"]))
         if line.length < 0.5:
             return
@@ -948,7 +962,10 @@ class Builder:
         # drive space (tools/map/drivespace.py): nothing may be placed inside a road's drive space
         drivespace.stats.clear()
         self.ds = drivespace.DriveSpace(self)
-        drivespace.filter_buildings(self)
+        if os.environ.get("NLMAP_DUMP_BUILDINGS"):    # debug: offline replays of buildings.resolve
+            buildings.dump(self, os.environ["NLMAP_DUMP_BUILDINGS"])
+        # buildings vs roads / water / each other (tools/map/buildings.py): at ground level the road wins
+        buildings.resolve(self)
         self.rail_polys = [l.buffer(1.7, quad_segs=1, cap_style="flat") for l in R.rails]
         self.rail_tree = shapely.STRtree(self.rail_polys) if self.rail_polys else None
         self.extra_tree = shapely.STRtree(R.land_extra) if R.land_extra else None
@@ -1656,7 +1673,11 @@ class Builder:
                         shared[a].append((d / nd, ln.length))
         out, n_pitch = [], 0
         for k, (poly, top, col, base, st) in enumerate(blds):
-            kind, roof, levels, rh = st
+            kind, roof, levels, rh = st[:4]
+            bmeta = st[4] if len(st) > 4 and isinstance(st[4], dict) else {}
+            lifted = "base_abs" in bmeta
+            if lifted or "top_abs" in bmeta:
+                roof = R_FLAT           # skybridges / decks: flat, with an underside (roof byte bit 0x80)
             rect = poly.minimum_rotated_rectangle
             rc = np.asarray(rect.exterior.coords)[:4]
             e1, e2 = rc[1] - rc[0], rc[2] - rc[1]
@@ -1692,7 +1713,8 @@ class Builder:
             ang = math.atan2(ax[1], ax[0])
             g = blds[find(k)][0].centroid
             gseed = (int(abs(g.x) * 7 + abs(g.y) * 13)) & 255
-            out.append((poly, top, col, base, (kind, roof, levels, rh, cx, cy, hl, hw, ang, gseed)))
+            out.append((poly, top, col, base, (kind, roof | (R_LIFTED if lifted else 0), levels, rh, cx, cy, hl, hw,
+                                               ang, gseed)))
         self.R.buildings = out
         print(f"  building roofs: {n_pitch:,} pitched of {len(out):,}", flush=True)
 
@@ -1858,6 +1880,12 @@ class Builder:
         for k, (poly, h, col, style) in enumerate(self.R.buildings):
             base = float(mn[k]) - 0.3
             top = float(mean[k]) + h
+            bm = style[4] if len(style) > 4 and isinstance(style[4], dict) else {}
+            if "base_abs" in bm:          # lifted (buildings.resolve): over a road / min_height
+                base = max(base, float(bm["base_abs"]))
+                top = max(top, base + buildings.LIFT_MIN_H)
+            if "top_abs" in bm:           # carries a road on its roof (buildings.resolve)
+                top = min(top, float(bm["top_abs"]))
             if k in hits:
                 c = poly.centroid
                 deck = min(float(np.interp(self.road_lines[j].project(c), roads[j]["s"], roads[j]["h"]))
@@ -1869,7 +1897,7 @@ class Builder:
                         continue
                     top = limit
                     cut += 1
-                    style = (style[0], R_FLAT, style[2], None)
+                    style = (style[0], R_FLAT, style[2], None) + tuple(style[4:])
             kept.append((poly, top, col, base, style))
         self.R.buildings = kept
         print(f"  buildings under bridges: {cut} lowered, {dropped} removed", flush=True)
