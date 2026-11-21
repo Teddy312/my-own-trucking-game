@@ -6,7 +6,9 @@ extends RefCounted
 ## Builder._building_roofs), and a separate, distance-limited mesh of windows and doors.
 ## Pure: runs on the tile worker thread.
 
-enum { GENERIC, HOUSE, APARTMENTS, INDUSTRIAL, OFFICE, GREENHOUSE, CHURCH, TANK, SHED, FARM }
+enum { GENERIC, HOUSE, APARTMENTS, INDUSTRIAL, OFFICE, GREENHOUSE, CHURCH, TANK, SHED, FARM, SKYBRIDGE }
+## SKYBRIDGE (build_map B_SKYBRIDGE): held above the ground (skybridge over a street, min_height):
+## ribbon windows, no doors, a closed underside.
 enum { FLAT, GABLED, HIPPED, PYRAMIDAL }
 
 const ROOF_GRAVEL := Color(0.435, 0.427, 0.408)
@@ -131,6 +133,14 @@ static func _building(b: TileBuilder._Buf, w: TileBuilder._Buf, coll: PackedVect
 			var r1 := poly[tri[k + 1]]
 			var r2 := poly[tri[k + 2]]
 			b.tri(Vector3(r0.x, top, r0.y), Vector3(r1.x, top, r1.y), Vector3(r2.x, top, r2.y), Vector3.UP, rc)
+			if kind == SKYBRIDGE:      # closed underside, seen from the road below
+				var u0 := Vector3(r0.x, base, r0.y)
+				var u1 := Vector3(r1.x, base, r1.y)
+				var u2 := Vector3(r2.x, base, r2.y)
+				b.tri(u0, u2, u1, Vector3.DOWN, col.darkened(0.35))
+				coll.append_array([u0, u2, u1])
+		if kind == SKYBRIDGE:
+			return
 		if styled and kind == GREENHOUSE and st.has("c"):
 			_greenhouse_roof(b, top, col, st)
 		elif styled:
@@ -325,7 +335,7 @@ static func _openings(w: TileBuilder._Buf, p0: Vector2, p1: Vector2, nrm: Vector
 	var count := int((length - 0.6) / spacing)
 	if count == 0 and length > 1.8:
 		count = 1
-	var ribbon := kind == OFFICE and fh < 5.0
+	var ribbon := (kind == OFFICE and fh < 5.0) or kind == SKYBRIDGE
 	var frame := FRAME_WHITE if kind in [HOUSE, APARTMENTS] or (seed % 3 == 0) else FRAME_DARK
 	var ww := 1.15 if kind == HOUSE else 1.4
 	var wh := minf(1.35, fh * 0.55)

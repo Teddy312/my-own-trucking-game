@@ -88,32 +88,7 @@ def run(B, out_path=None):
             t[1] += 1
             t[2] = max(t[2], worst)
 
-    for iu, jl, pt, su, sl, need, need_norm in getattr(B, "_crossings", []):
-        ru = roads[iu]
-        if ru["H"] == 0 and (jl < 0 or roads[jl]["H"] >= 0):
-            continue        # layers differ but neither is a bridge/tunnel: they cross at grade, no clash
-        hu = float(np.interp(su, ru["s"], ru["h"]))
-        if jl >= 0:
-            rl = roads[jl]
-            hl = float(np.interp(sl, rl["s"], rl["h"]))
-            below = _name(rl)
-        else:
-            hl = float(B.T.raster(np.array([pt[0]]), np.array([pt[1]]))[0])
-            below = "railway"
-        room = hu - hl
-        tested("clearance (free height + deck)", room < need - 0.1, need - room)
-        if room < need - 0.1:
-            short = need - room
-            # surfaces closer than ~2.5 m: the road below runs into the deck
-            sev = "error" if room < 4.2 and jl >= 0 and roads[jl]["tags"].get("highway") not in SLOW else (
-                "error" if room < 2.3 else "warn")
-            if jl >= 0:
-                e, n, h, hd = _at(roads[jl], sl)       # stand on the road below, looking along it
-            else:
-                e, n, h, hd = _at(ru, su)
-            add("clearance", sev, e, n, h, hd,
-                f"{_name(ru)} over {below}: {room:.1f} m between the surfaces, needs {need:.0f} m",
-                (iu, jl) if jl >= 0 else (iu,))
+    clearance(B, add, tested)
 
     # -- joints: connected pieces must meet at one height
     at_vertex = defaultdict(list)
@@ -265,7 +240,9 @@ def run(B, out_path=None):
              and r["tags"].get("tunnel") in (None, "no") and r["tags"].get("covered") in (None, "no")]
     if drive and B.R.buildings:
         tree = shapely.STRtree([B.road_polys[i] for i in drive])
-        polys = np.array([b[0] for b in B.R.buildings], dtype=object)
+        # (skybridges / buildings on min_height, kind 10 = build_map.B_SKYBRIDGE, stand over the road)
+        polys = np.array([b[0] if len(b) < 5 or b[4][0] != 10 else Point(0, 0).buffer(0.01)
+                          for b in B.R.buildings], dtype=object)
         bi, ri = tree.query(polys, predicate="intersects")
         seen = set()
         for b_idx, r_idx in zip(bi, ri):
@@ -334,6 +311,51 @@ MAIN_CLS = ("motorway", "trunk", "primary", "secondary",
 JUNCTION_R = 30.0            # overlap this close to a node both roads share belongs to that junction
 MERGE_R = 150.0              # slip road + main road sharing a node: the merge taper / gore
 
+
+
+def _layer_kind(r):
+    """'road' or 'path' (cycle / foot / steps ...) for the clearance tests by layer pair."""
+    return "path" if r["tags"].get("highway") in SLOW else "road"
+
+
+def clearance(B, add, tested):
+    """Clearance at every level crossing (the rule in _compute_heights should have fixed these):
+    structures (bridge over / tunnel under) and ramps (an untagged way on another layer that the
+    heights lifted off the ground) over roads, paths and railways. One rule test per layer pair."""
+    roads = B.R.roads
+    n = 0
+    for iu, jl, pt, su, sl, need, need_norm in getattr(B, "_crossings", []):
+        ru = roads[iu]
+        hu = float(np.interp(su, ru["s"], ru["h"]))
+        if jl >= 0:
+            rl = roads[jl]
+            hl = float(np.interp(sl, rl["s"], rl["h"]))
+            below = _name(rl)
+        else:
+            hl = float(B.T.raster(np.array([pt[0]]), np.array([pt[1]]))[0])
+            below = "railway"
+        room = hu - hl
+        structural = ru["H"] != 0 or (jl >= 0 and roads[jl]["H"] < 0)
+        lifted = hu - float(np.interp(su, ru["s"], ru["g"])) > 0.5 or (
+            jl >= 0 and float(np.interp(sl, roads[jl]["s"], roads[jl]["g"])) - hl > 0.5)
+        if not structural and not lifted:
+            continue        # layers differ but both lie on their ground there: an at-grade crossing
+        pair = f"{_layer_kind(ru)} over {_layer_kind(roads[jl]) if jl >= 0 else 'rail'}"
+        tested("clearance (free height + deck)", room < need - 0.1, need - room)
+        tested(f"clearance {pair}", room < need - 0.1, need - room)
+        if room < need - 0.1:
+            n += 1
+            # surfaces closer than ~2.5 m: the road below runs into the deck
+            sev = "error" if room < 4.2 and jl >= 0 and roads[jl]["tags"].get("highway") not in SLOW else (
+                "error" if room < 2.3 else "warn")
+            if jl >= 0:
+                e, n_, h, hd = _at(roads[jl], sl)       # stand on the road below, looking along it
+            else:
+                e, n_, h, hd = _at(ru, su)
+            add("clearance", sev, e, n_, h, hd,
+                f"{_name(ru)} over {below}: {room:.1f} m between the surfaces, needs {need:.1f} m ({pair})",
+                (iu, jl) if jl >= 0 else (iu,))
+    return n
 
 def _nkey(p):
     return (round(p[0], 1), round(p[1], 1))

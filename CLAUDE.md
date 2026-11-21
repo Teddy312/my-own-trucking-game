@@ -505,6 +505,44 @@ When the user reports a bug:
   Round 2 (planned): lane connectors through each box (turn:lanes or right lane -> right turn, left -> left) in the
   road graph, AI + GPS on them, one GPS instruction per box with a lane hint. Not yet: footway / pedestrian areas
   drawn over junctions (light grey patches), report_2026-11-21_16-14-14 still has a 0.44 m height kink 15 m ahead.
+- Clearance for every layer (2026-11-21, Jessie's clearance reports 15-19-10 .. 15-25-02 + skybridge 15-39-49):
+  _compute_heights: steps/elevators are never decks (H 0, ramps at the steps' grade: rulebook steps max_grade.normal
+  0.5); cycle/foot tunnels sit free height + light deck + clearance.slow_tunnel_cover (0.4) below the ground (~3.5 m,
+  was a road tunnel's 8 m); footbridge / cycle-tunnel ramps spread only over path vertices (propagate(blocked=
+  nonslow_v)) and a path tunnel doesn't fix the height of a road node it ends on, so they no longer lift / sink the
+  roads they meet (elevated ways 13.0k -> 9.6k); a path ending on a road node blends to that road's height. Rule loop:
+  a heuristic deck under a measured / locked one is lowered (whole heuristic group, or a cone on its own deck; kept
+  >= its ground + 0.3, join_decks treats it as fixed) - the Erasmusbrug north footbridges sat inside its deck; a
+  deck over another structure is raised even when the lower one is raised (only ramps below are left to ceilings);
+  path tunnels go deeper even under a dipping road; an untagged way on a higher layer lifted > 0.5 m off the ground
+  (ramp to a footbridge whose bridge way starts too late) gives the way below a ceiling (ramp_ceil, dropped again
+  when the ramp comes down). Ceilings under fixed structures / ramps may dig a path in up to clearance.dig_slow
+  (2 m; roads dig_road 0: a dug road stepped at the next junction), carried along the network (csrc_dig), and win
+  over the end blend onto a deck (Beukelsbrug: the quay cycle path climbed into the road bridge 20 m before its own
+  cycle bridge). Rail crossings: railway=tram uses rulebook free_height "tram" (4.6 / 4.2) via R.rail_kinds.
+  checks.clearance (own function): structures and lifted ramps (h > g + 0.5 on either side), rule-test rows per
+  layer pair "clearance road|path over road|path|rail". NLMAP_DUMP_HEIGHTS=<file> pickles the inputs of
+  _compute_heights (roads after ground profiles, rails, water, patches, buildings); NLMAP_DEBUG_WAYS=<ids> prints
+  each vertex's height source; offline loop = Builder.__new__ + those attrs + _compute_heights + checks.clearance
+  (~1 min). Rotterdam (offline, same input): clearance fails 46 -> 18 (path/path 23 -> 9, road/path 9 -> 1,
+  road/road 8 -> 1); road joints 7 -> 4 errors; path joints (not a check kind) 19 -> 38 errors, mostly path
+  structures meeting roads they no longer drag along (Maastunnel cycle tube shafts, Overblaak). Left: ramps whose
+  bridge tag is on the wrong piece over roads (no dig for roads), A15/A16 Ridderkerk stack (66 m heuristic piece
+  between measured decks), path-under-path data at Nieuwe Passage / Erasmusbrug steps. --only build of the report
+  tiles: checks clearance 17 errors (rule tests path/path 9, path/road 5, road/path 1, road/road 1, path/rail 1),
+  joints 3 / 3. spot_test report_2026-11-21: 28 -> 26 of 51 fail (15-19-10, 15-20-34, 15-23-06 pass; 15-21-11,
+  15-22-57, 15-25-02 lost their headroom failure, kinks left; 15-21-43 now tilts on the steeper steps).
+  Paths drawn once: _drawn_by_other leaves out segments of a built cycle/foot path lying on a higher-ranked road's
+  surface within 0.8 m in height (shared paths / sidewalks mapped on bridges; ~11k segments) - no z-fighting.
+  Skybridges: buildings with min_height / building:min_level (3 m a level) / building=bridge / layer >= 1 are kept
+  in R.raised_buildings (out of the corner / swept-path / drive-space obstacle lists); Builder._raise_buildings
+  (after _fit_buildings_under_bridges) puts a skybridge's underside at the highest road / path / rail under it +
+  its rulebook free height + 0.3 (layer-only buildings only when a road centre line runs through them for >= 2 m,
+  roads cover >= 25 % and it is <= 15 m tall; tunnels / building passages don't count), min_height ones at that
+  height; top = tagged height, else one storey (3.2 m). Kind B_SKYBRIDGE (10): building_gen.gd draws ribbon
+  windows, no doors, and a closed underside (+ collision). checks "building on road" skips kind 10. Rotterdam:
+  34 skybridges, 14 min_height, 180 layer >= 1 left on the ground. Path report spots carry "headroom": 2.5 (a
+  path's free height, not a truck's).
 - Known limits: open North Sea missing (extractor skips natural=coastline), rail bridges are not raised
   (rails follow the AHN ground). AHN only covers the Rotterdam blocks above.
 
