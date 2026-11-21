@@ -604,7 +604,14 @@ When the user reports a bug:
   the bot events). Whole test pack: ~6.5 min, 3.1 M boxes, 12,400 lane-km. Baseline 2026-11-20 (old pack): 964
   errors (434 obstacles, 335 steps, 167 no-surface, 28 headroom). Found + fixed so far: road graph heights drifted
   > 1 m on vertical curves (road_graph._simplify now keeps the profile within 0.1 m); tunnel roofs followed dips
-  in the ground above (TUNNEL_MIN_HEAD 4.8 m). /tmp/heavy.sh = shared flock for builds + Godot runs (agents).
+  in the ground above (TUNNEL_MIN_HEAD 4.8 m) and the terrain itself ran through tunnels where the land dips
+  (Builder._over_tunnels keeps ground >= road + 5.1 m within 15 m of a tunnel, not past its portals).
+  After the drive-space rule + these fixes (full build 2026-11-21): 888 errors; motorway/trunk 502 -> 292 (obstacles
+  232 -> 177, steps 139 -> 94, no-surface 112 -> 10, headroom 19 -> 8). Big kit models (> 40 m3 AABB: crane portals,
+  pylons, pier caps) are probed with their real triangles. Left: 0.5-1 m contacts on primary/secondary (lane drops /
+  roads without shoulders where the box meets the road's own edge wall - check the sweep's lane model first), surface
+  steps (slip road vs main road profiles before gores, overlapping roads), city underpasses (Rochussenstraat, N218).
+  /tmp/heavy.sh = shared flock for builds + Godot runs (agents). Full cloud build: ~35 min with --jobs 2.
 - Ctrl+U = scripts/debug/debug_ruler.gd: road/lane width from the v2 road graph, the truck's distance to the road
   edge and centre line, a 1 m-tick bar across the road 12 m ahead with the truck's 2.55 m marked. view_shot arg `ruler`.
 
