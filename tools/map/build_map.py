@@ -936,6 +936,7 @@ class Builder:
               f"{len(self.rings)} roundabouts made circular", flush=True)
         self.road_tree = shapely.STRtree(self.road_polys)
         self.road_lines = np.array([LineString(r["c"]) if len(r["c"]) >= 2 else r["line"] for r in R.roads])
+        self._blend_merges()          # needs road_polys + road_lines; before anything uses the heights
         # drive space (tools/map/drivespace.py): nothing may be placed inside a road's drive space
         drivespace.stats.clear()
         self.ds = drivespace.DriveSpace(self)
@@ -1712,7 +1713,7 @@ class Builder:
             seg = np.hypot(*np.diff(edge, axis=0).T)
             return edge, nrm * (1 if side > 0 else -1), z, rel, np.concatenate([[0.0], np.cumsum(seg)])
 
-        def place(edge, nrm, z, rel, s, ss, off, kind, values=None, urban=False):
+        def place(edge, nrm, z, rel, s, ss, off, kind, values=None, urban=False, struct=False):
             nonlocal n_lamp, n_hm
             px = np.interp(ss, s, edge[:, 0])
             py = np.interp(ss, s, edge[:, 1])
@@ -1724,6 +1725,11 @@ class Builder:
             prel = np.interp(ss, s, rel)
             pos = np.column_stack([px + nx * off, py + ny * off])
             ok = np.abs(prel) < 0.3
+            if struct:
+                # on a viaduct / in a trough: on the parapet at the road edge, raised so the plate
+                # shows above it (real hectometre plates are mounted on the barrier there)
+                ok[:] = True
+                pz = pz + 0.5
             pts = shapely.points(pos)
             pi, gi = self.road_tree.query(pts, predicate="within")
             ok[pi] = False
@@ -1753,7 +1759,21 @@ class Builder:
 
         for i, r in enumerate(roads):
             cls = r["cls"]
-            if len(r["c"]) < 2 or r["H"] != 0:
+            if len(r["c"]) < 2:
+                continue
+            if r["H"] != 0:
+                # bridges / tunnels: hectometre posts on the parapet, no lamps (structures carry their own)
+                if i in hm_by_road and r["H"] > 0:
+                    for side in (-1, 1):
+                        pts = [h for h in hm_by_road[i] if (h[3] or -1) == side or (r["oneway"] and side < 0)]
+                        if not pts:
+                            continue
+                        edge, nrm, z, rel, s = frame(r, side)
+                        if s[-1] < 2.0:
+                            continue
+                        el = LineString(edge)
+                        ss = np.array([el.project(shapely.Point(h[0], h[1])) for h in pts])
+                        place(edge, nrm, z, rel, s, ss, 0.2, P_HM, values=[h[2] for h in pts], struct=True)
                 continue
             lit = r["tags"].get("lit")
             # hectometre posts
@@ -1767,7 +1787,13 @@ class Builder:
                         continue
                     el = LineString(edge)
                     ss = np.array([el.project(shapely.Point(h[0], h[1])) for h in pts])
-                    place(edge, nrm, z, rel, s, ss, 1.4, P_HM, values=[h[2] for h in pts])
+                    vals = np.array([h[2] for h in pts])
+                    on_built = np.abs(np.interp(ss, s, rel)) >= 0.3
+                    if (~on_built).any():
+                        place(edge, nrm, z, rel, s, ss[~on_built], 1.4, P_HM, values=list(vals[~on_built]))
+                    if on_built.any():       # built ramp parts (walls / parapets): on the edge
+                        place(edge, nrm, z, rel, s, ss[on_built], 0.2, P_HM, values=list(vals[on_built]),
+                              struct=True)
             elif not hecto and cls == "motorway" and r["oneway"]:
                 edge, nrm, z, rel, s = frame(r)
                 if s[-1] >= 10.0:
@@ -2509,6 +2535,70 @@ class Builder:
         print(f"  road profiles: {len(changed)} roads reshaped ({n_grade} grade-limited, {n_kink} smoothed, "
               f"{n_cap} dropped back to the ground), "
               f"shared nodes held ({time.time() - t0:.0f}s)", flush=True)
+
+    def _blend_merges(self):
+        """Slip roads (and other one-way pieces) that split off / merge into a bigger one-way road
+        share its pavement up to the gore, but had their own height profile there: up to ~0.9 m
+        apart, so the terrain (which takes the bigger road's height) creased, the lane sweep found
+        steps and the slip road's edge line floated or sank. Where a vertex of the smaller road lies
+        on the bigger road's surface it takes that road's height; past the gore the difference fades
+        out over 40 m (never touching the far end). Differences over 2 m are real levels: left alone."""
+        roads = self.R.roads
+        n_roads = n_vert = 0
+        for j, r in enumerate(roads):
+            if r["cls"] not in RANK or not r["oneway"] or len(r.get("c", ())) < 3:
+                continue
+            partners = set(r.get("nbrs", ())) - {r.get("pred"), r.get("succ"), j}
+            c, s = r["c"], r["s"]
+            h = r["h"].copy()
+            touched = False
+            for i in partners:
+                o = roads[i]
+                if o["cls"] not in RANK or len(o.get("s", ())) < 2 or RANK[o["cls"]] < RANK[r["cls"]]:
+                    continue
+                if RANK[o["cls"]] == RANK[r["cls"]] and o["lanes"] <= r["lanes"]:
+                    continue                      # equal roads: the one with more lanes leads
+                poly = self.road_polys[i]
+                if poly is None or poly.is_empty:
+                    continue
+                inside = shapely.contains_xy(poly, c[:, 0], c[:, 1])
+                if not inside.any():
+                    continue
+                # which end of r touches o: blend from that end
+                at_start = bool(inside[0]) or (not inside[-1] and np.argmax(inside) < len(inside) / 2)
+                order = np.arange(len(c)) if at_start else np.arange(len(c))[::-1]
+                run = []
+                for k in order:
+                    if not inside[k]:
+                        break
+                    run.append(k)
+                if not run:
+                    continue
+                run = np.array(run)
+                proj = shapely.line_locate_point(self.road_lines[i], shapely.points(c[run]))
+                tgt = np.interp(proj, o["s"], o["h"])
+                delta = tgt - h[run]
+                if np.abs(delta).max() < 0.02 or np.abs(delta).max() > 2.0:
+                    continue
+                h[run] = tgt
+                # fade the last difference out beyond the overlap
+                k_last = run[-1]
+                d_last = float(delta[-1])
+                dist = np.abs(s - s[k_last])
+                beyond = (s > s[k_last]) if at_start else (s < s[k_last])
+                room = (s[-1] - s[k_last]) if at_start else s[k_last]
+                L = min(40.0, max(room - 1.0, 1.0))
+                w = np.where(beyond, smoothstep(1.0 - np.clip(dist / L, 0.0, 1.0)), 0.0)
+                h = h + d_last * w
+                touched = True
+                n_vert += len(run)
+            if touched:
+                r["h"] = h
+                r["rel"] = h - r["g"]
+                n_roads += 1
+        rules.log_counts[("profile", "merge_blend", "roads")] += n_roads
+        print(f"  merges: {n_roads} slip roads blended into the road they split from / join "
+              f"({n_vert} vertices on its surface)", flush=True)
 
     # ---- 3D structures --------------------------------------------------------------
     def _build_elevated(self):

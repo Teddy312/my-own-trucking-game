@@ -10,6 +10,8 @@ Written next to the tile pack as <name>.roads (little endian), read by scripts/n
          version 2 adds after speed: u8 width_dm (paved width incl. shoulders), u8 lane_width_dm
   points f32[n_points*3]  (x, y, h) shape of each edge from a to b (both ends included)
   names  utf-8 JSON array of road names ("A15", "Europaweg", ...); name 0 = ""
+  version 3 appends u8[n_points] drive half-width per point in 0.1 m: half the width of the lanes
+         as built (lane-drop tapers and slip-road gore points included; shoulders excluded)
 """
 import json
 import re
@@ -64,15 +66,31 @@ def truck_allowed(t):
     return True
 
 
-def _slice(c, h, s, s0, s1):
-    """Points of polyline c (heights h, cumulative s) between s0 and s1, ends interpolated."""
+def _slice(c, h, s, s0, s1, hw=None):
+    """Points of polyline c (heights h, cumulative s) between s0 and s1, ends interpolated; with hw
+    (drive half-width per vertex) a 4th column."""
     k0 = np.searchsorted(s, s0, side="right")
     k1 = np.searchsorted(s, s1, side="left")
     xs = np.r_[s0, s[k0:k1], s1]
-    pts = np.column_stack([np.interp(xs, s, c[:, 0]), np.interp(xs, s, c[:, 1]), np.interp(xs, s, h)])
+    cols = [np.interp(xs, s, c[:, 0]), np.interp(xs, s, c[:, 1]), np.interp(xs, s, h)]
+    if hw is not None:
+        cols.append(np.interp(xs, s, hw))
+    pts = np.column_stack(cols)
     keep = np.r_[True, np.hypot(*np.diff(pts[:, :2], axis=0).T) > 0.05]
     keep[-1] = True
     return pts[keep]
+
+
+def drive_half(B, r):
+    """Half the width of r's lanes as built, per vertex of r["c"] (lane-drop tapers, gore fades)."""
+    n = len(r["c"])
+    if B is not None and "half" in r:
+        hh = np.broadcast_to(np.asarray(r["half"], float), (n,)).copy()
+        if "fade" in r:
+            hh = hh * np.asarray(r["fade"], float)
+        return np.minimum(hh, r["width"] / 2)
+    lw = float(rules.normal(r["cls"], "lane_width", 3.0) or 3.0)
+    return np.full(n, min(r["lanes"] * lw / 2, r["width"] / 2))
 
 
 def _simplify(p, tol=0.3, htol=0.1):
@@ -87,6 +105,7 @@ def _simplify(p, tol=0.3, htol=0.1):
     keep[0] = keep[-1] = True
     d = np.r_[0.0, np.cumsum(np.hypot(*np.diff(p[:, :2], axis=0).T))]
     z = p[:, 2]
+    w = p[:, 3] if p.shape[1] > 3 else None
     stack = []
     idx = np.nonzero(keep)[0]
     stack.extend(zip(idx[:-1], idx[1:]))
@@ -96,6 +115,8 @@ def _simplify(p, tol=0.3, htol=0.1):
             continue
         t = (d[a + 1:b] - d[a]) / max(d[b] - d[a], 1e-6)
         err = np.abs(z[a + 1:b] - (z[a] + (z[b] - z[a]) * t))
+        if w is not None:
+            err = np.maximum(err, np.abs(w[a + 1:b] - (w[a] + (w[b] - w[a]) * t)))
         k = int(np.argmax(err))
         if err[k] > htol:
             m = a + 1 + k
@@ -121,7 +142,7 @@ def export(B, path, base_e, base_n):
     node_id, nodes = {}, []
     names = [""]
     name_id = {"": 0}
-    edges, points = [], []
+    edges, points, halfw = [], [], []
     npts = 0
 
     def node(p, hgt):
@@ -138,6 +159,7 @@ def export(B, path, base_e, base_n):
         co = np.asarray(r["line"].coords)
         so = np.r_[0.0, np.cumsum(np.hypot(*np.diff(co, axis=0).T))]
         c, h, s = r["c"], r["h"], r["s"]
+        hw = drive_half(B, r)
         scale = s[-1] / max(so[-1], 1e-6)
         cuts = [k for k in range(len(co)) if k == 0 or k == len(co) - 1 or use[key(co[k])] >= 2]
         rev = t.get("oneway") == "-1"
@@ -149,7 +171,7 @@ def export(B, path, base_e, base_n):
             names.append(nm)
         spd = speed_of(t, r["cls"])
         for k0, k1 in zip(cuts[:-1], cuts[1:]):
-            p = _slice(c, h, s, so[k0] * scale, so[k1] * scale)
+            p = _slice(c, h, s, so[k0] * scale, so[k1] * scale, hw)
             if len(p) < 2:
                 continue
             p = _simplify(p)
@@ -165,6 +187,8 @@ def export(B, path, base_e, base_n):
             edges.append((a, b, npts, len(p), flags, DRIVABLE.index(r["cls"]), min(r["lanes"], 255),
                           min(spd, 255), name_id[nm], length,
                           int(np.clip(round(r["width"] * 10), 0, 255)), int(np.clip(round(lane_w * 10), 0, 255))))
+            halfw.append(np.clip(np.round(p[:, 3] * 10), 0, 255).astype(np.uint8))
+            p = p[:, :3]
             q = p.copy()
             q[:, 0] -= base_e
             q[:, 1] -= base_n
@@ -187,18 +211,19 @@ def export(B, path, base_e, base_n):
     big = np.bincount(roots).argmax()
     keep_node = roots == big
     new_id = np.cumsum(keep_node) - 1
-    kept_edges, kept_pts, off = [], [], 0
-    for e, p in zip(edges, points):
+    kept_edges, kept_pts, kept_hw, off = [], [], [], 0
+    for e, p, w in zip(edges, points, halfw):
         if not keep_node[e[0]]:
             continue
         kept_edges.append((int(new_id[e[0]]), int(new_id[e[1]]), off) + e[3:])
         kept_pts.append(p)
+        kept_hw.append(w)
         off += len(p)
     nodes = np.asarray(nodes, np.float32)[keep_node]
     pts = np.concatenate(kept_pts) if kept_pts else np.zeros((0, 3), np.float32)
     nb = json.dumps(names, ensure_ascii=False).encode("utf-8")
     with open(path, "wb") as f:
-        f.write(b"NLRG" + struct.pack("<IddIIII", 2, base_e, base_n, len(nodes), len(kept_edges), len(pts), len(nb)))
+        f.write(b"NLRG" + struct.pack("<IddIIII", 3, base_e, base_n, len(nodes), len(kept_edges), len(pts), len(nb)))
         f.write(nodes.tobytes())
         E = list(zip(*kept_edges)) if kept_edges else [[]] * 12
         for col in (0, 1, 2, 3, 8):
@@ -208,6 +233,7 @@ def export(B, path, base_e, base_n):
             f.write(np.asarray(E[col], np.uint8).tobytes())
         f.write(pts.astype(np.float32).tobytes())
         f.write(nb)
+        f.write((np.concatenate(kept_hw) if kept_hw else np.zeros(0, np.uint8)).tobytes())
     total = sum(e[-1] for e in kept_edges) / 1000
     print(f"  road graph: {len(nodes):,} nodes, {len(kept_edges):,} edges, {total:,.0f} km, "
           f"{len(pts):,} shape points ({len(edges) - len(kept_edges)} edges outside the main network)", flush=True)

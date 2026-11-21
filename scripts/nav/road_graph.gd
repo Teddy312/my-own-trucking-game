@@ -34,6 +34,7 @@ var e_speed: PackedByteArray
 var e_width: PackedByteArray       # paved width in dm (version 2+, else empty)
 var e_lane_w: PackedByteArray      # lane width in dm (version 2+)
 var pts: PackedFloat32Array        # x, y, h
+var pt_half: PackedByteArray       # per point: half the width of the lanes as built, 0.1 m (version 3+)
 var names: Array = []
 var out_refs: Array = []           # per node: Array of refs leaving it
 var _grid := {}                    # Vector2i -> Array of edges
@@ -72,6 +73,8 @@ static func load_file(path: String) -> RoadGraph:
 		g.e_lane_w = f.get_buffer(n)
 	g.pts = f.get_buffer(npts * 12).to_float32_array()
 	g.names = JSON.parse_string(f.get_buffer(names_len).get_string_from_utf8())
+	if version >= 3:
+		g.pt_half = f.get_buffer(npts)
 	g._index()
 	return g
 
@@ -136,6 +139,18 @@ func shape(ref: int) -> PackedVector3Array:
 	for k in n:
 		out[k] = point(p0 + (k if ref & 1 == 0 else n - 1 - k))
 	return out
+
+
+## Half the width of the lanes as built at shape point i (narrower at lane-drop tapers and slip-road
+## gore tips); -1 when the map is older than graph version 3.
+func half_at(i: int) -> float:
+	return pt_half[i] * 0.1 if i < pt_half.size() else -1.0
+
+
+## Point indices of an edge's shape in travel direction (pairs with shape()).
+func shape_index(ref: int, k: int) -> int:
+	var e := ref >> 1
+	return e_p0[e] + (k if ref & 1 == 0 else e_np[e] - 1 - k)
 
 
 func name_of(e: int) -> String:

@@ -32,6 +32,7 @@ var problems: Array = []
 var stats := {"samples": 0, "lane_km": 0.0, "cells": 0}
 var t_start := 0
 var probes: Array = []
+var _off_now := 0.0            # lane centre offset (m right of the road centre line) being swept
 
 
 func _ready() -> void:
@@ -142,7 +143,8 @@ func _sweep_cell() -> void:
 			for lane in per_dir:
 				# metres right of the centre line
 				var off := ((per_dir - 1) * 0.5 - lane) * lw if oneway else (lane + 0.5) * lw
-				_sweep_line(e, e * 2 + dir, lane, sh, off, rect, q)
+				_off_now = off
+				_sweep_line(e, e * 2 + dir, lane, sh, off, rect, q, per_dir, oneway)
 	stats.cells += 1
 	for b in probes:
 		b.queue_free()
@@ -152,7 +154,7 @@ func _sweep_cell() -> void:
 
 
 func _sweep_line(e: int, ref: int, lane: int, sh: PackedVector3Array, off: float, rect: Rect2,
-		q: PhysicsShapeQueryParameters3D) -> void:
+		q: PhysicsShapeQueryParameters3D, per_dir := 1, oneway := true) -> void:
 	var d := step * 0.5
 	var seg := 0
 	var acc := 0.0
@@ -170,8 +172,16 @@ func _sweep_line(e: int, ref: int, lane: int, sh: PackedVector3Array, off: float
 		var h := a.z + (b.z - a.z) * t
 		var dir2 := Vector2(b.x - a.x, b.y - a.y) / maxf(L, 1e-6)
 		var right := Vector2(dir2.y, -dir2.x)
-		x += right.x * off
-		y += right.y * off
+		var o := off
+		# graph v3: lanes share the half-width as built here (tapers, gore tips)
+		var ha := graph.half_at(graph.shape_index(ref, seg))
+		if ha >= 0.0:
+			var hw := ha + (graph.half_at(graph.shape_index(ref, seg + 1)) - ha) * t
+			var lw_here := (2.0 * hw / per_dir) if oneway else (hw / per_dir)
+			o = ((per_dir - 1) * 0.5 - lane) * lw_here if oneway else (lane + 0.5) * lw_here
+			_off_now = o
+		x += right.x * o
+		y += right.y * o
 		if rect.has_point(Vector2(x, y)):
 			_probe(e, ref, lane, x, y, h, dir2, (b.z - a.z) / maxf(L, 1e-6), q)
 		d += step
@@ -186,6 +196,19 @@ func _probe(e: int, ref: int, lane: int, x: float, y: float, h: float, dir2: Vec
 		_hit("no_surface", e, ref, lane, x, y, h, dir2, 0.0,
 			"no road surface within 1.2 m of the road graph height %.1f" % h)
 		return
+	# the lane must have road surface under both sides of the box: at lane drops / tapers the graph
+	# keeps its lane count to the end of the piece while the built road narrows (the box would run
+	# into the road's own parapet) - those samples count as "narrow", not as obstacles
+	var rgt2 := Vector2(dir2.y, -dir2.x)
+	for sgn: float in [-1.0, 1.0]:
+		var ex := x + rgt2.x * sgn * (BOX_W * 0.5 - 0.1)
+		var ey := y + rgt2.y * sgn * (BOX_W * 0.5 - 0.1)
+		var se := _surface(ex, ey, surf, 0.6)
+		if is_nan(se):
+			stats["narrow"] = int(stats.get("narrow", 0)) + 1
+			_hit("narrow", e, ref, lane, x, y, surf, dir2, 0.0,
+				"the road surface ends under the %s side of the lane (lane drop / taper, or the road is built narrower than its lanes)" % ("left" if sgn < 0 else "right"))
+			return
 	# box frame: +Z along the lane (pitched with the grade), +Y up
 	var fwd := Vector3(dir2.x, grade, -dir2.y).normalized()
 	var basis := Basis.looking_at(-fwd, Vector3.UP)
@@ -209,7 +232,10 @@ func _probe(e: int, ref: int, lane: int, x: float, y: float, h: float, dir2: Vec
 			what = "a low obstacle %.1f m high (guardrail? kerb? wall top?)" % hrel
 		else:
 			what = "a wall / column / building face (contact at %.1f m)" % hrel
-		_hit(kind, e, ref, lane, x, y, surf, dir2, hrel, what)
+		# where on the box: + = right of the lane centre; also from the road's centre line
+		var rgt := Vector3(dir2.y, 0.0, dir2.x)          # grid right (dy, -dx) in local x/z (z = -n)
+		var side := (p - centre).dot(rgt)
+		_hit(kind, e, ref, lane, x, y, surf, dir2, hrel, what, side, _off_now)
 	q.collision_mask = PROBE_LAYER
 	var rk := _space().get_rest_info(q)
 	if rk:
@@ -228,8 +254,8 @@ func _is_water_bed(r: Dictionary) -> bool:
 	return c != null and c is Node and (c as Node).is_in_group("water_bed")
 
 
-## Road surface below (x, y) nearest the graph height h (within 1.2 m), else NAN.
-func _surface(x: float, y: float, h: float) -> float:
+## Road surface below (x, y) nearest the graph height h (within tol), else NAN.
+func _surface(x: float, y: float, h: float, tol := 1.2) -> float:
 	var p := map.grid_to_local(x, y, h + 3.0)
 	var bottom := map.grid_to_local(x, y, h - 3.0)
 	var best := NAN
@@ -241,14 +267,14 @@ func _surface(x: float, y: float, h: float) -> float:
 		if not r:
 			break
 		var yy: float = (r.position as Vector3).y - map.grid_to_local(0, 0, 0).y
-		if not _is_water_bed(r) and absf(yy - h) < 1.2 and (is_nan(best) or absf(yy - h) < absf(best - h)):
+		if not _is_water_bed(r) and absf(yy - h) < tol and (is_nan(best) or absf(yy - h) < absf(best - h)):
 			best = yy
 		p = r.position + Vector3.DOWN * 0.05
 	return best
 
 
 func _hit(kind: String, e: int, ref: int, lane: int, x: float, y: float, h: float, dir2: Vector2,
-		hrel: float, what: String) -> void:
+		hrel: float, what: String, side := 0.0, lane_off := 0.0) -> void:
 	# merge with a hit of the same kind that ends near here (the same obstacle seen by the next box,
 	# a neighbouring lane, or a run along the lane)
 	for k in range(problems.size() - 1, maxi(-1, problems.size() - 60), -1):
@@ -264,13 +290,15 @@ func _hit(kind: String, e: int, ref: int, lane: int, x: float, y: float, h: floa
 			return
 	var cls := graph.cls_of(e)
 	var main_road := graph.e_cls[e] <= 6
-	var sev := "error" if main_road and kind != "tree" else "warn"
+	var sev := "error" if main_road and kind != "tree" and kind != "narrow" else "warn"
 	var heading := fmod(rad_to_deg(atan2(dir2.x, dir2.y)) + 360.0, 360.0)
 	var p := {"kind": "sweep_" + kind, "sev": sev, "e": snappedf(x, 0.1), "n": snappedf(y, 0.1),
 		"h": snappedf(h, 0.01), "heading": snappedf(heading, 0.1), "ways": [],
 		"msg": "%s: %s (%s, lane %d)" % [graph.name_of(e) if graph.name_of(e) != "" else cls, what, cls, lane],
 		"road": graph.name_of(e), "cls": cls, "hrel": snappedf(hrel, 0.01), "count": 1,
-		"lanes": ["%d:%d" % [ref, lane]], "length": step, "_le": x, "_ln": y, "_lr": ref * 64 + lane}
+		"lanes": ["%d:%d" % [ref, lane]], "length": step, "side": snappedf(side, 0.01),
+		"from_centre": snappedf(lane_off + side, 0.01), "width": snappedf(graph.width_of(e), 0.1),
+		"n_lanes": int(graph.e_lanes[e]), "oneway": graph.e_flags[e] & RoadGraph.ONEWAY != 0, "_le": x, "_ln": y, "_lr": ref * 64 + lane}
 	problems.append(p)
 
 

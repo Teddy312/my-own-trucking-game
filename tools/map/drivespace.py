@@ -105,7 +105,11 @@ class DriveSpace:
         c = r["c"]
         for p, t in ((co[0], c[0] - c[1]), (co[-1], c[-1] - c[-2])):      # t points away from the road
             t = t / max(float(np.hypot(*t)), 1e-9)
-            for j in self.ends.get((round(p[0], 1), round(p[1], 1)), ()):
+            at = [j for j in self.ends.get((round(p[0], 1), round(p[1], 1)), ()) if j != i]
+            if len(at) != 1:
+                continue      # a split / merge / junction: the branches are different roads (their
+                              # walls and rails must be cut out of each other's lanes)
+            for j in at:
                 o = self.roads[j]
                 if j in out or o["cls"] != r["cls"]:
                     continue
