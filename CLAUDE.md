@@ -625,6 +625,11 @@ When the user reports a bug:
   motorway/trunk 292 -> 115. Left: individual spots (interchange ramps at the Hartelkruis, the A16 decks meeting at
   433818,5756253, low ceilings where ramps cross), parallel roads overlapping (N210 busway, A13 service road),
   Terbregseplein stack, city troughs side by side (Rochussenstraat).
+  Bot full run (routes=56 trailer minutes=2000, ~2 h in the cloud; minutes = simulated time): 2,724 events (stuck 2,190,
+  bump 291, offroad 163, fell 67, 13 timeouts). Falls/bumps are 22-41 % within 30-60 m of sweep errors / lane drops
+  (real map spots); stucks only 3-5 % (mostly the bot's centreline pure-pursuit with a trailer pinned against parapets
+  - needs lane-level paths, planned with the AI traffic work). The bot now uses the v3 half-widths for its lane
+  (8 routes: bumps 29 -> 18, stuck 25 -> 19).
   /tmp/heavy.sh = shared flock for builds + Godot runs (agents). Full cloud build: ~35 min with --jobs 2.
 - Ctrl+U = scripts/debug/debug_ruler.gd: road/lane width from the v2 road graph, the truck's distance to the road
   edge and centre line, a 1 m-tick bar across the road 12 m ahead with the truck's 2.55 m marked. view_shot arg `ruler`.

@@ -146,6 +146,8 @@ func _build_path(refs: PackedInt32Array, sa: Dictionary, sb: Dictionary) -> void
 		if lw <= 0.0:
 			lw = 3.3
 		var lanes: int = maxi(1, graph.e_lanes[e])
+		var oneway: bool = graph.e_flags[e] & RoadGraph.ONEWAY != 0
+		var per_dir: int = lanes if oneway else maxi(1, lanes / 2)
 		var off := lanes * lw * 0.5 - lw * 0.5
 		var spd := float(graph.e_speed[e]) if graph.e_speed[e] > 0 else 50.0
 		spd = minf(spd, 80.0) / 3.6
@@ -156,7 +158,12 @@ func _build_path(refs: PackedInt32Array, sa: Dictionary, sb: Dictionary) -> void
 			var b := sh[mini(i + 1, sh.size() - 1)]
 			var d := Vector2(b.x - a.x, b.y - a.y).normalized()
 			var right := Vector2(d.y, -d.x)
-			path.append(Vector2(sh[i].x, sh[i].y) + right * off)
+			var o := off
+			var hw := graph.half_at(graph.shape_index(ref, i))
+			if hw > 0.0:          # graph v3: the lanes as built here (tapers, gore tips)
+				var lw_here := (2.0 * hw / per_dir) if oneway else (hw / per_dir)
+				o = hw - lw_here * 0.5
+			path.append(Vector2(sh[i].x, sh[i].y) + right * o)
 			hz.append(sh[i].z)
 			lim.append(spd)
 	# start / end where the companies are
