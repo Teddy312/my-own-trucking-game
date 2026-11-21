@@ -42,6 +42,8 @@ var cost_ms := 0.0               # smoothed time per physics tick spent on traff
 var _decide_dt := 0.0
 var _grid := {}                  # Vector2i cell -> Array of [vehicle, Vector2 pos]
 var _upcoming := {}              # ref -> Array of [vehicle, dist to its start, lane on it, ref before, lane before]
+var _turn_cache := {}            # Vector2i(ref, next ref) -> indicator side (1 left, -1 right, 0)
+var _time := 0.0
 const LOOK := 230.0              # how far ahead vehicles plan / look for leaders and merges
 
 
@@ -384,8 +386,13 @@ func _physics_tick(delta: float) -> void:
 	if _zip.size() > 300:
 		_prune_zip()
 	var obstacles := _player_obstacles()
+	_time += ddt
 	for v in vehicles:
 		_step(v, ddt, obstacles)
+		v.indicator = _signal(v)
+		v.braking = v.acc < -0.7 or (v.speed < 0.5 and v.acc <= 0.05)
+		var on := v.indicator != 0 and fmod(_time + float(v.id % 97) * 0.0131, 0.8) < 0.45
+		v.set_lamps(v.indicator, on, v.braking)
 	_move_all(delta)
 
 
@@ -547,6 +554,81 @@ func _advance(v: TrafficVehicle, delta: float) -> bool:
 		_extend_path(v)
 		L = _geom(v.ref).len
 	return true
+
+
+## Indicator for v: the first turn on its planned path within signalling distance (stopping at a
+## junction it goes straight over), or the turn it is just making. Roundabouts: none going in,
+## right for the exit (only once it is close). Slip roads: towards the slip road when it leaves,
+## left when merging onto the main road.
+func _signal(v: TrafficVehicle) -> int:
+	if v.prev_ref >= 0 and v.s < 12.0:
+		var now := _turn_side(v.prev_ref, v.ref)
+		if now != 0:
+			return now
+	var reach := clampf(v.speed * 4.0 + 25.0, 30.0, 90.0)
+	var dist: float = _geom(v.ref).len - v.s
+	var prev := v.ref
+	for r in v.path:
+		if dist > reach:
+			break
+		var side := _turn_side(prev, r)
+		if side != 0:
+			var rb_exit := (graph.e_flags[prev >> 1] & RoadGraph.ROUNDABOUT) != 0
+			return side if not rb_exit or dist < 25.0 else 0
+		if _choices(prev) >= 2:
+			break
+		dist += _geom(r).len
+		prev = r
+	return 0
+
+
+func _choices(ref: int) -> int:
+	var n := 0
+	for r: int in graph.out_refs[graph.to_node(ref)]:
+		if r != (ref ^ 1):
+			n += 1
+	return n
+
+
+static func _is_link(cls: int) -> bool:
+	return cls in [1, 3, 5, 7, 9]
+
+
+func _turn_side(a: int, b: int) -> int:
+	var key := Vector2i(a, b)
+	if _turn_cache.has(key):
+		return _turn_cache[key]
+	var side := 0
+	var rb_a := (graph.e_flags[a >> 1] & RoadGraph.ROUNDABOUT) != 0
+	var rb_b := (graph.e_flags[b >> 1] & RoadGraph.ROUNDABOUT) != 0
+	var din := _dir_end(a)
+	var dout := _dir_start(b)
+	var cross := din.x * dout.y - din.y * dout.x       # grid x east, y north: > 0 = to the left
+	var ca := int(graph.e_cls[a >> 1])
+	var cb := int(graph.e_cls[b >> 1])
+	if rb_a or rb_b:
+		side = -1 if rb_a and not rb_b else 0
+	elif _choices(a) >= 2:
+		if din.dot(dout) < 0.9 and absf(cross) > 0.42:          # > ~25 deg: a turn
+			side = 1 if cross > 0.0 else -1
+		else:
+			# a fork: signal when this branch is the one leaving the straight line (exit, split)
+			var best := -INF
+			var alt := Vector2.ZERO
+			for r: int in graph.out_refs[graph.to_node(a)]:
+				if r == (a ^ 1) or r == b:
+					continue
+				var d := _dir_start(r)
+				if din.dot(d) > best:
+					best = din.dot(d)
+					alt = d
+			if alt != Vector2.ZERO and best > din.dot(dout) and alt.dot(dout) < 0.996:
+				var c2 := alt.x * dout.y - alt.y * dout.x
+				side = 1 if c2 > 0.0 else -1
+	elif _is_link(ca) and not _is_link(cb) and cb <= 4:
+		side = 1                                             # merging from a slip road
+	_turn_cache[key] = side
+	return side
 
 
 func _prune_zip() -> void:

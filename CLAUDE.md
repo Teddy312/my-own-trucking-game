@@ -576,8 +576,18 @@ When the user reports a bug:
   tinted per vehicle with a cached material, TrafficVehicle.paint_material) and a "Fixed" mesh (LowPoly material).
   TrafficVehicle.build_model(name, colour); variant/trailer kind/trailer colour picked from the vehicle id (pick()).
   Preview: tests/traffic_shot.tscn -- out.png [yaw pitch dist] [cars|trucks|one:<model>] [rear].
-- Not yet: lane changes/overtaking, traffic lights, cyclists (cycleways aren't in the road graph), indicators,
-  AI reacting to a moving player beside them. Main menu with live traffic is next.
+- AI lamps (2026-11-21): TrafficVehicle.lamp_meshes(key, fixed mesh) copies the model's own lamp triangles by vertex
+  colour (kit PALETTE amber / tail / light; 6 mm out along the normal) into lit overlays: left (+X) / right amber,
+  brake = tail. Ends without a real amber lamp (area > 0.004 m2 facing that way, within 0.5 m of the end: cars, van
+  front) get the outer 45 % of their tail / white lamp as amber. Amber above 2.2 m (roof markers) doesn't blink.
+  Works for every model, tractor config and trailer kind; add_lamps(parent, key, mesh, offset), v.set_lamps(ind,
+  blink, brake). TrafficManager._signal: first turn on the path within clamp(v x 4 + 25, 30, 90) m (stops at a
+  junction it goes straight over), kept 12 m into the turn; _turn_side (cached per ref pair): > ~25 deg at a node
+  with a choice; forks: towards the branch leaving the straightest line (exits, splits); slip road -> main road =
+  left; roundabouts: nothing entering, right for the exit only within 25 m. Brake lamps: acc < -0.7 or standing.
+  traffic_test prints indicating/braking counts; traffic_shot arg `lamps` lights them (even = left, odd = right).
+- Not yet: lane changes/overtaking, traffic lights, AI reacting to a moving player beside them. Cyclists moved to a
+  later step (Jessie 2026-11-21; cycleways aren't in the road graph). Then the main menu with live traffic.
 
 ## Test spots, bot, ruler (2026-11-20, steps 3-5 + 0c)
 - tests/spot_test.tscn [-- id substrings]: 46 fixed spots in tests/data/spots.json (kind tricky = known hard places,

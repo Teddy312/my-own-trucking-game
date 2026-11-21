@@ -61,12 +61,17 @@ func _physics_process(delta: float) -> void:
 	if fmod(t, 10.0) < delta:
 		var moving := 0
 		var avg := 0.0
+		var ind := [0, 0, 0]
 		for v in tr.vehicles:
 			avg += v.speed
+			if v.indicator == 1 or v.indicator == -1:
+				ind[0 if v.indicator == 1 else 1] += 1
+			if v.braking:
+				ind[2] += 1
 			if v.speed > 2.0:
 				moving += 1
-		print("t=%4.0f  vehicles %d / %d  moving %d  avg %.0f km/h  min gap %.1f m" % [t, tr.vehicles.size(), tr.target_count(),
-			moving, avg / maxf(1, tr.vehicles.size()) * 3.6, min_gap])
+		print("t=%4.0f  vehicles %d / %d  moving %d  avg %.0f km/h  min gap %.1f m  indicating L %d R %d  braking %d" % [t, tr.vehicles.size(), tr.target_count(),
+			moving, avg / maxf(1, tr.vehicles.size()) * 3.6, min_gap, ind[0], ind[1], ind[2]])
 	if t > 70.0:
 		Input.action_release("handbrake")
 		var moving := 0

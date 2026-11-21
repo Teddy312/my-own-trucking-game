@@ -48,6 +48,8 @@ func _ready() -> void:
 	if one != "":
 		var m := TrafficVehicle.trailer_model(one.substr(8), cols[7]) if one.begins_with("trailer_") else TrafficVehicle.build_model(one, cols[0])
 		add_child(m)
+		if not one.begins_with("trailer_"):
+			_lit(m, one, TrafficVehicle.model_meshes(one)[1], Vector3.ZERO, 0)
 		var big := not one.begins_with("car")
 		focus = Vector3(0, 1.6 if big else 0.8, 0)
 		if dist == 0.0:
@@ -64,10 +66,13 @@ func _ready() -> void:
 			var t := TrafficVehicle.tractor_model(cols[1 + i], 3 + i * 5)
 			t.position = Vector3(x, 0, 0)
 			add_child(t)
+			var tk := TrafficVehicle.tractor_key(3 + i * 5)
+			_lit(t, "tractor:" + tk, TrafficVehicle._tractors[tk][1], Vector3(0, 0, JobManager.FIFTH_WHEEL.z + TrafficVehicle.KINGPIN_BEHIND), i)
 			var kp := TrafficVehicle.TRACTOR_LEN * 0.0 - TrafficVehicle.KINGPIN_BEHIND
 			var trl := TrafficVehicle.trailer_model(tl[i], [Color(0.93, 0.93, 0.91), Color(0.12, 0.25, 0.55)][i])
 			trl.position = Vector3(x, 0, kp - (TrafficVehicle.TRAILER_LEN * 0.5 - TrafficVehicle.TRAILER_FRONT))
 			add_child(trl)
+			_lit(trl, "trailer:" + tl[i], TrafficVehicle._trailers[tl[i]][1], Vector3(0, 0, TrafficVehicle.TRAILER_LEN * 0.5 - TrafficVehicle.TRAILER_FRONT), i)
 		x -= 5.0
 		var rf := TrafficVehicle.trailer_model("tank", Color(0.93, 0.93, 0.91))
 		rf.position = Vector3(x, 0, -6.5)
@@ -81,6 +86,7 @@ func _ready() -> void:
 			var m := TrafficVehicle.build_model(names[i], cols[i])
 			m.position = Vector3(-i * 2.8, 0, 0)
 			add_child(m)
+			_lit(m, names[i], TrafficVehicle.model_meshes(names[i])[1], Vector3.ZERO, i)
 		focus = Vector3(-5.6, 0.9, 0)
 		if dist == 0.0:
 			dist = 17.0
@@ -91,6 +97,15 @@ func _ready() -> void:
 	add_child(cam)
 	var dir := Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch))
 	cam.look_at_from_position(focus + dir * dist, focus, Vector3.UP)
+
+
+## "lamps" argument: brake lamps on, even vehicles indicating left, odd ones right.
+func _lit(root: Node3D, key: String, mesh: Mesh, offset: Vector3, i: int) -> void:
+	if not "lamps" in OS.get_cmdline_user_args():
+		return
+	var g := TrafficVehicle.add_lamps(root, key, mesh, offset)
+	for n: Node3D in g[i % 2] + g[2]:
+		n.visible = true
 
 
 func _process(_d: float) -> void:
