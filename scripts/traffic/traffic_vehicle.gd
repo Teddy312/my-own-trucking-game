@@ -36,6 +36,7 @@ const KINGPIN_AXLE := 7.6      # same geometry as the player's trailer (Trailer.
 const TRAILER_FRONT := 1.6
 const TRAILER_LEN := 13.6
 var yielding := false          # waiting to give way at the end of this edge
+var at_light := false          # a stop line is on this edge ahead (signals decide, not give-way rules)
 var waiting := 0.0             # seconds standing still
 var gap_time := 1.4            # s, desired time gap (IDM T)
 # lamps: overlays of the model's own lamp faces (amber = indicators, tail red = brake), see add_lamps

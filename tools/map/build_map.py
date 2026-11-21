@@ -8,6 +8,7 @@ Output (out_dir):
   <name>.nlmap   binary pack: header + tile index + zlib-compressed tile blobs
   <name>.json    manifest: tile list, bounds, spawn point
   <name>.problems.json  checking pass (checks.py): problems with coordinates, Ctrl+N in-game
+  <name>.signals.json   traffic signals (signals.py): stop lines, phase groups, head positions
 
 Coordinates
   World grid = ETRS89 Transverse Mercator, central meridian 5.5 E (terrain.GRID_CRS), metres;
@@ -3957,6 +3958,8 @@ def main():
     import checks
     print("Checking the map...", flush=True)
     checks.run(B, os.path.join(args.out_dir, args.name + ".problems.json"))
+    import signals
+    signals.export(B, os.path.join(args.out_dir, args.name + ".signals.json"))
     index = []
     t0 = time.time()
     totals = defaultdict(int)

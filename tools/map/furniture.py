@@ -151,7 +151,8 @@ def _size(r):
 def junction_signs(B, P, stops):
     roads = B.R.roads
     stop_tree = shapely.STRtree([Point(*s) for s in stops]) if stops else None
-    for sp in getattr(B, "sign_spots", []):
+    B.signal_heads = {}          # sign spot index -> [(E, N, y, yaw)] of each signal head (signals.export)
+    for si, sp in enumerate(getattr(B, "sign_spots", [])):
         r = roads[sp["road"]]
         t = sp["t"]
         nrm = np.array([t[1], -t[0]])
@@ -164,6 +165,13 @@ def junction_signs(B, P, stops):
                 report.skip("traffic lights", "no free spot beside the road", p, road=sp["road"])
                 continue
             base = np.array([*q, z])
+            heads = B.signal_heads.setdefault(si, [])
+            ax_ = np.array([-t[1], t[0]])
+            yaw_ = infra.yaw_of(t)
+
+            def head(lx, ly):
+                hp = base[:2] + ax_ * lx
+                heads.append((float(hp[0]), float(hp[1]), float(z + ly), float(yaw_)))
             inbound = max(1, r["lanes"] if r["oneway"] else max(1, r["lanes"] // 2))
             sp_ = _speed(r) or 50
             if inbound >= 2 or sp_ >= 70:
@@ -177,14 +185,17 @@ def junction_signs(B, P, stops):
                     lx = mx - (sp["hi"] - lw * (k + 0.5))
                     for nd in ("Housing", "LampRed", "LampAmber", "LampGreen"):
                         P.put(f"traffic_light_arm/{nd}", base, t, lx, 4.53, 0)
+                    head(lx, 4.53)
                 for nd in ("Housing", "LampRed", "LampAmber", "LampGreen"):
                     P.put(f"traffic_light/{nd}", base, t, 0, 2.3, 0)
+                head(0, 2.3)
                 P.stats["traffic_light_arm"] += 1
             else:
                 P.put("traffic_light/Base", base, t, 0, 0, 0)
                 P.put("traffic_light/Pole", base, t, 0, 0, 0, (1, 2.3 + 0.9, 1))
                 for nd in ("Housing", "LampRed", "LampAmber", "LampGreen"):
                     P.put(f"traffic_light/{nd}", base, t, 0, 2.3, 0)
+                head(0, 2.3)
                 P.stats["traffic_light"] += 1
             continue
         if r["cls"] == "service" and sp["kind"] != "roundabout":

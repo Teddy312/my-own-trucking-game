@@ -12,6 +12,7 @@ var nav: Navigator
 var jobs: JobManager
 var saves: SaveManager
 var traffic: TrafficManager
+var lights: TrafficLights
 
 
 func _ready() -> void:
@@ -57,6 +58,10 @@ func _ready() -> void:
 			traffic.enabled = get_tree().current_scene == self or OS.get_cmdline_user_args().has("--traffic")
 			add_child(traffic)
 			map.origin_shifted.connect(traffic.on_origin_shifted)
+			lights = TrafficLights.load_for(MapWorld.MAP_DIR, str((world as MapWorld).pack.manifest.roads), roads, map)
+			if lights:
+				add_child(lights)
+				traffic.lights = lights
 
 	cam = TruckCamera.new()
 	cam.name = "Camera"

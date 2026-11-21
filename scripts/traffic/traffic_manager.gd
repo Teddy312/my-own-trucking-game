@@ -25,6 +25,8 @@ var graph: RoadGraph
 var streamer: MapStreamer
 var truck: Truck
 var jobs: JobManager             # to see the player's trailer
+var lights: TrafficLights        # traffic signals (null on maps without them)
+var ignore_player := false       # tests: the truck is parked out of the way and isn't an obstacle
 var vehicles: Array[TrafficVehicle] = []
 var enabled := true
 var initial_min := 120.0         # first fill (start / teleport): this close, later spawns stay out of sight
@@ -430,6 +432,8 @@ func _clear_around_player(r: float) -> void:
 ## The player's truck (and trailer) as obstacles: [graph pos, heading, half length, speed].
 func _player_obstacles() -> Array:
 	var out := []
+	if ignore_player:
+		return out
 	var parts: Array = [[truck, PLAYER_LEN]]
 	if jobs and jobs.trailer:
 		parts.append([jobs.trailer, Trailer.LENGTH])
@@ -508,9 +512,37 @@ func _step(v: TrafficVehicle, delta: float, obstacles: Array) -> bool:
 			if d < gap:
 				gap = d
 				lead_v = maxf(0.0, ob[3])
+	# traffic lights: stop at a red (or an amber it can still stop for) on this edge or the path ahead
+	var signalled := false
+	if lights:
+		var sd := 0.0                      # distance from v to the start of the ref being checked
+		var r := v.ref
+		var k := -1
+		while sd - v.s < 120.0 and sd - v.s < gap:
+			for st: Array in lights.stops_on(r):
+				var d: float = sd + float(st[0]) - v.s
+				if k == -1:
+					signalled = true          # approaching, or just past, a stop line: no give-way here
+				if d < -1.0:
+					continue
+				var light := lights.state(int(st[1]), int(st[2]))
+				var stop := light == TrafficLights.RED or (light == TrafficLights.AMBER and d > v.speed * v.speed / 6.0 + 2.0)
+				if stop and d > -0.5:
+					var dd := d - v.length * 0.5 - 1.0
+					if dd < gap:
+						gap = maxf(dd, 0.0)
+						lead_v = 0.0
+			sd += _geom(r).len
+			k += 1
+			if k >= v.path.size():
+				break
+			r = v.path[k]
+	if lights and not signalled and v.prev_ref >= 0 and v.s < 40.0 and lights.has_stops(v.prev_ref):
+		signalled = true                   # crossing the junction on its inner connectors
+	v.at_light = signalled
 	# give way: coming off a smaller road into a junction, or onto a roundabout
 	var to_end := L - v.s
-	v.yielding = to_end < 30.0 and v.next_ref >= 0 and _must_yield(v)
+	v.yielding = to_end < 30.0 and v.next_ref >= 0 and not signalled and _must_yield(v)
 	if v.yielding:
 		var d := to_end - 4.0 - v.length * 0.5
 		if d < gap:

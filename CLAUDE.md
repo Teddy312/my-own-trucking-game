@@ -586,7 +586,22 @@ When the user reports a bug:
   with a choice; forks: towards the branch leaving the straightest line (exits, splits); slip road -> main road =
   left; roundabouts: nothing entering, right for the exit only within 25 m. Brake lamps: acc < -0.7 or standing.
   traffic_test prints indicating/braking counts; traffic_shot arg `lamps` lights them (even = left, odd = right).
-- Not yet: lane changes/overtaking, traffic lights, AI reacting to a moving player beside them. Cyclists moved to a
+- Traffic lights (2026-11-21): build_map writes map_data/<name>.signals.json (tools/map/signals.py, also with --only:
+  copy just that file when testing) from the sign spots of kind "signals" (stop line middle p, direction t, lo/hi) +
+  the head frames furniture.junction_signs records (B.signal_heads: E, N, y, kit yaw); signal nodes within 45 m = one
+  intersection, approaches parallel/opposite within 35 deg = one phase group (Rotterdam: 492 intersections, 3,767
+  approaches, 7,211 heads). Game: scripts/traffic/traffic_lights.gd (TrafficLights.load_for, node "TrafficLights" in
+  main, main.lights / traffic.lights): fixed-time per intersection (green 16 s + 3 s per extra lane, amber 3, all-red 2;
+  a crossing with one group gets a 10 s all-red phase; offset from the id), approaches matched to graph refs once
+  (stops_on(ref) -> [s, junction, group]; 3,711 matched). AI (_step): stop line on this ref or the path within 120 m
+  -> leader at it on red, or on amber when d > v^2/6 + 2; no give-way rules on a signalled approach or within 40 m
+  past one (v.at_light). Lamps: three MultiMeshes (red/amber/green, unshaded) of the kit LampRed/Amber/Green mesh
+  6 mm in front of the dark discs, for heads within 500 m, redrawn when a nearby state changes (+ every 1 s).
+  tests/lights_test.tscn [-- junction id] [seconds=150]: busiest junction (truck frozen 40 m up, traffic.ignore_player):
+  crossings on green, queue at red, no stop line crossed > 2.5 s into red (2026-11-21: 157 / 15 / 0).
+  New class_name scripts need `godot --headless --import` once before headless tests find them.
+- Not yet: lane changes/overtaking, AI reacting to a moving player beside them, conflicting turns at lights (left
+  turners don't wait for oncoming traffic), player red-light fines. Cyclists moved to a
   later step (Jessie 2026-11-21; cycleways aren't in the road graph). Then the main menu with live traffic.
 
 ## Test spots, bot, ruler (2026-11-20, steps 3-5 + 0c)
