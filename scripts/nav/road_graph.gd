@@ -75,8 +75,78 @@ static func load_file(path: String) -> RoadGraph:
 	g.names = JSON.parse_string(f.get_buffer(names_len).get_string_from_utf8())
 	if version >= 3:
 		g.pt_half = f.get_buffer(npts)
+	g._weld_joints()
 	g._index()
 	return g
+
+
+const WELD_BLEND := 25.0          # m over which a road end is bent onto its junction point
+const WELD_MAX := 12.0            # gaps larger than this are left alone (not the same place)
+
+## Road pieces don't always meet: the generator shifts carriageways apart and smooths each way on its own,
+## so a piece can end metres beside the next (15 % of joints > 0.3 m, ~1,700 > 2.5 m on Rotterdam). AI
+## traffic, GPS and the bot follow these lines, so they jumped sideways there. Per node the end point of
+## the biggest road (class, then lanes) is the junction point; every other end bends onto it over
+## WELD_BLEND m (the big road's own surface is where traffic really is at that point).
+var welded := 0
+
+func _weld_joints() -> void:
+	var best_e := PackedInt32Array()
+	best_e.resize(node_count)
+	best_e.fill(-1)
+	for e in edge_count:
+		for v in [e_a[e], e_b[e]]:
+			var b := best_e[v]
+			if b < 0 or e_cls[e] < e_cls[b] or (e_cls[e] == e_cls[b] and e_lanes[e] > e_lanes[b]):
+				best_e[v] = e
+	var target := PackedVector3Array()
+	target.resize(node_count)
+	for v in node_count:
+		var b := best_e[v]
+		if b < 0:
+			target[v] = Vector3(nodes[v * 3], nodes[v * 3 + 1], nodes[v * 3 + 2])
+			continue
+		var k := e_p0[b] if e_a[b] == v else e_p0[b] + e_np[b] - 1
+		target[v] = point(k)
+		nodes[v * 3] = target[v].x
+		nodes[v * 3 + 1] = target[v].y
+		nodes[v * 3 + 2] = target[v].z
+	for e in edge_count:
+		var p0 := e_p0[e]
+		var np := e_np[e]
+		if np < 2:
+			continue
+		var d0 := target[e_a[e]] - point(p0)
+		var d1 := target[e_b[e]] - point(p0 + np - 1)
+		var use0 := Vector2(d0.x, d0.y).length() > 0.02 and Vector2(d0.x, d0.y).length() < WELD_MAX
+		var use1 := Vector2(d1.x, d1.y).length() > 0.02 and Vector2(d1.x, d1.y).length() < WELD_MAX
+		if not use0 and not use1:
+			continue
+		welded += 1
+		# distance along the piece for each point, then blend both end corrections in
+		var along := PackedFloat32Array()
+		along.resize(np)
+		var acc := 0.0
+		for k in np:
+			if k > 0:
+				var a := point(p0 + k - 1)
+				var b := point(p0 + k)
+				acc += Vector2(b.x - a.x, b.y - a.y).length()
+			along[k] = acc
+		var total := acc
+		var blend := minf(WELD_BLEND, total * 0.5) if use0 and use1 else minf(WELD_BLEND, total)
+		blend = maxf(blend, 0.01)
+		for k in np:
+			var off := Vector3.ZERO
+			if use0:
+				off += d0 * maxf(0.0, 1.0 - along[k] / blend)
+			if use1:
+				off += d1 * maxf(0.0, 1.0 - (total - along[k]) / blend)
+			if off != Vector3.ZERO:
+				var i := (p0 + k) * 3
+				pts[i] += off.x
+				pts[i + 1] += off.y
+				pts[i + 2] += off.z
 
 
 func _index() -> void:

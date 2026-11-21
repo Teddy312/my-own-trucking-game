@@ -600,6 +600,17 @@ When the user reports a bug:
   tests/lights_test.tscn [-- junction id] [seconds=150]: busiest junction (truck frozen 40 m up, traffic.ignore_player):
   crossings on green, queue at red, no stop line crossed > 2.5 s into red (2026-11-21: 157 / 15 / 0).
   New class_name scripts need `godot --headless --import` once before headless tests find them.
+- Smooth AI steering (2026-11-21): bodies were posed with the polyline segment direction at s (jumps at every shape
+  point) and the lane offset along it (sideways jumps). Now TrafficManager._pose(v, s, wheelbase): rear and front axle
+  points on the centreline (_centre_at: back onto prev_ref, on along the path, straight on past a U-turn), heading =
+  rear -> front, offset along that heading, body turned slightly into offset changes (v.off_slope); semis pose the
+  tractor the same way (TRACTOR_WHEELBASE 3.8). Dead-end U-turns swing round to the left over a half circle of radius
+  = offset. RoadGraph._weld_joints (at load, ~50 ms): road pieces didn't meet (15 % of joints > 0.3 m apart, ~1,700
+  > 2.5 m: carriageway shifts / per-way smoothing) - per node the end of the biggest road (class, lanes) is the
+  junction point, other ends bend onto it over 25 m (gaps > 12 m left alone; none on Rotterdam); node positions
+  follow. Helps GPS, minimap, bot too. traffic_test checks heading steps (change of the per-tick yaw change > 2 deg):
+  5,075 -> 24 in 1.2 M vehicle-ticks, worst 180 -> 5 deg; `--yaw-debug` prints where. v.age = seconds since spawn
+  (lights_test ignores vehicles younger than 6 s: spawned already moving near a stop line).
 - Not yet: lane changes/overtaking, AI reacting to a moving player beside them, conflicting turns at lights (left
   turners don't wait for oncoming traffic), player red-light fines. Cyclists moved to a
   later step (Jessie 2026-11-21; cycleways aren't in the road graph). Then the main menu with live traffic.

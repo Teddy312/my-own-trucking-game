@@ -14,6 +14,7 @@ var ref := 0                   # edge * 2 + dir
 var s := 0.0                   # m along the edge in travel direction
 var lane := 0                  # 0 = rightmost lane of its direction
 var offset := 0.0              # current lateral offset (m, + = right of the centreline)
+var off_slope := 0.0           # smoothed change of offset per metre driven (turns the body into a shift)
 var speed := 0.0
 var cs: CollisionShape3D
 var guard := 0                 # physics ticks with collision off after a jump (spawn, origin shift)
@@ -30,6 +31,7 @@ var trl_axle := Vector2.INF    # trailer middle axle, graph coords
 
 const SEMI_FRONT := 8.25       # rig: front of the cab ahead of the rig centre (s), 16.5 m combination
 const TRACTOR_LEN := 6.4
+const TRACTOR_WHEELBASE := 3.8
 const TRACTOR_AHEAD := 5.05    # tractor centre ahead of the rig centre
 const KINGPIN_BEHIND := 1.3    # kingpin behind the tractor centre
 const KINGPIN_AXLE := 7.6      # same geometry as the player's trailer (Trailer.AXLES_Z[1])
@@ -38,12 +40,25 @@ const TRAILER_LEN := 13.6
 var yielding := false          # waiting to give way at the end of this edge
 var at_light := false          # a stop line is on this edge ahead (signals decide, not give-way rules)
 var waiting := 0.0             # seconds standing still
+var age := 0.0                 # seconds since it spawned
 var gap_time := 1.4            # s, desired time gap (IDM T)
 # lamps: overlays of the model's own lamp faces (amber = indicators, tail red = brake), see add_lamps
 var indicator := 0             # -1 right, 0 off, 1 left, 2 hazard (same as Truck.indicator)
 var braking := false
 var _lamps: Array = [[], [], []]   # MeshInstance3Ds: left indicators, right indicators, brake lamps
 var _lamp_state := -1
+
+
+## Axle distance used to pose the body on its lane (rear and front axle both on the line).
+static func wheelbase(k: Kind) -> float:
+	match k:
+		Kind.VAN:
+			return 3.4
+		Kind.RIGID:
+			return 5.2
+		Kind.SEMI:
+			return TRACTOR_WHEELBASE
+	return 2.6
 
 
 static func dims(k: Kind) -> Vector3:

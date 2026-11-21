@@ -572,9 +572,14 @@ func _advance(v: TrafficVehicle, delta: float) -> bool:
 	if v.speed <= 0.0 and v.acc < 0.0:
 		v.acc = 0.0
 	v.waiting = v.waiting + delta if v.speed < 0.3 else 0.0
+	v.age += delta
 	v.s += v.speed * delta
 	# lane offset moves smoothly to its target (lane counts change along the road)
+	var off0 := v.offset
 	v.offset = move_toward(v.offset, lane_offset(v.ref, v.lane), 1.2 * delta)
+	var ds := v.speed * delta
+	var slope := (v.offset - off0) / ds if ds > 0.01 else 0.0
+	v.off_slope = lerpf(v.off_slope, slope, clampf(delta * 4.0, 0.0, 1.0))
 	var L: float = _geom(v.ref).len
 	while v.s >= L:
 		if v.next_ref < 0:
@@ -732,6 +737,65 @@ func _must_yield(v: TrafficVehicle) -> bool:
 	return false
 
 
+## Centreline point (graph x, y, h) d metres from the start of v.ref along v's route: negative d runs
+## back onto the edge it came from, d past the end runs on along the planned path.
+func _centre_at(v: TrafficVehicle, d: float) -> Vector3:
+	if d < 0.0:
+		if v.prev_ref >= 0 and v.prev_ref != (v.ref ^ 1):
+			var lp: float = _geom(v.prev_ref).len
+			return sample(v.prev_ref, maxf(0.0, lp + d))[0]
+		var s0: Array = sample(v.ref, 0.0)
+		var dir0: Vector2 = s0[1]
+		var p0: Vector3 = s0[0]
+		return Vector3(p0.x + dir0.x * d, p0.y + dir0.y * d, p0.z)
+	var ref := v.ref
+	var i := 0
+	while d > _geom(ref).len and i < v.path.size():
+		if v.path[i] == (ref ^ 1):
+			break                       # U-turn ahead: carry straight on (the turn arc is in _pose)
+		d -= _geom(ref).len
+		ref = v.path[i]
+		i += 1
+	var L: float = _geom(ref).len
+	if d > L:
+		var se: Array = sample(ref, L)
+		var de: Vector2 = se[1]
+		var pe: Vector3 = se[0]
+		return Vector3(pe.x + de.x * (d - L), pe.y + de.y * (d - L), pe.z)
+	return sample(ref, d)[0]
+
+
+## Pose like a real vehicle: rear and front axle both on the centreline, heading = rear -> front.
+## (The polyline's own segment direction jumps at every shape point: that made AI cars turn in steps.)
+## Returns [Vector2 centre, float h, Vector2 dir, float grade]; centre includes the lane offset.
+func _pose(v: TrafficVehicle, s: float, wheelbase: float) -> Array:
+	var half := wheelbase * 0.5
+	var r := _centre_at(v, s - half)
+	var f := _centre_at(v, s + half)
+	var dir := Vector2(f.x - r.x, f.y - r.y)
+	if dir.length() < 0.05:
+		dir = sample(v.ref, clampf(s, 0.0, _geom(v.ref).len))[1]
+	dir = dir.normalized()
+	# a lane change / lane-offset shift turns the body a little into the move
+	var lat := clampf(v.off_slope, -0.2, 0.2)
+	var right := Vector2(dir.y, -dir.x)
+	var c := Vector2((r.x + f.x) * 0.5, (r.y + f.y) * 0.5) + right * v.offset
+	dir = (dir + right * lat).normalized()
+	# U-turn at a dead end: swing round to the left over a half circle (was a 180 deg flip on the spot)
+	if v.prev_ref == (v.ref ^ 1) and v.offset > 0.3:
+		var arc := PI * v.offset
+		if s < arc:
+			var phi := PI * clampf(s / arc, 0.0, 1.0)
+			var c0: Vector3 = sample(v.ref, 0.0)[0]
+			var cs: Vector3 = sample(v.ref, maxf(s, 0.0))[0]
+			var d_old := -dir
+			var right_old := Vector2(d_old.y, -d_old.x)
+			c = Vector2(cs.x, cs.y) + right_old.rotated(phi) * v.offset
+			dir = d_old.rotated(phi)
+			return [c, c0.z, dir, 0.0]
+	return [c, (r.z + f.z) * 0.5, dir, (f.z - r.z) / maxf(wheelbase, 0.1)]
+
+
 ## Lane position and direction d metres along v's route from its edge start (continues onto the
 ## planned path past the end of the current edge): [Vector3 graph pos (x, y, h), Vector2 dir].
 func _sample_route(v: TrafficVehicle, d: float) -> Array:
@@ -757,12 +821,10 @@ func _grid_xf(q: Vector2, h: float, dir: Vector2, dh: float) -> Transform3D:
 ## Articulated semi: the body is the tractor (ahead of the rig centre), the trailer's axle follows
 ## the kingpin at a fixed distance, so in a turn it cuts inside like a real trailer.
 func _place_semi(v: TrafficVehicle) -> void:
-	var a: Array = _sample_route(v, v.s + TrafficVehicle.TRACTOR_AHEAD)
-	var b: Array = _sample_route(v, v.s + TrafficVehicle.TRACTOR_AHEAD - 3.0)
-	var tp: Vector3 = a[0]
-	var dir := (Vector2(tp.x, tp.y) - Vector2((b[0] as Vector3).x, (b[0] as Vector3).y)).normalized()
-	if dir == Vector2.ZERO:
-		dir = a[1]
+	var pose := _pose(v, v.s + TrafficVehicle.TRACTOR_AHEAD, TrafficVehicle.TRACTOR_WHEELBASE)
+	var tc2: Vector2 = pose[0]
+	var tp := Vector3(tc2.x, tc2.y, float(pose[1]))
+	var dir: Vector2 = pose[2]
 	var kp := Vector2(tp.x, tp.y) - dir * TrafficVehicle.KINGPIN_BEHIND
 	if v.trl_axle == Vector2.INF or v.trl_axle.distance_to(kp) > TrafficVehicle.KINGPIN_AXLE + 5.0:
 		v.trl_axle = kp - dir * TrafficVehicle.KINGPIN_AXLE          # spawn / jump: lined up
@@ -772,7 +834,7 @@ func _place_semi(v: TrafficVehicle) -> void:
 	v.trl_axle = kp - ut * TrafficVehicle.KINGPIN_AXLE
 	var tc := kp + ut * (TrafficVehicle.TRAILER_FRONT - TrafficVehicle.TRAILER_LEN * 0.5)
 	var hr: Vector3 = sample(v.ref, maxf(0.0, v.s - 3.0))[0]
-	var xt := _grid_xf(Vector2(tp.x, tp.y), tp.z, dir, ((b[0] as Vector3).z - tp.z) / -3.0)
+	var xt := _grid_xf(Vector2(tp.x, tp.y), tp.z, dir, float(pose[3]))
 	var xr := _grid_xf(tc, lerpf(tp.z, hr.z, 0.7), ut, 0.0)
 	if not v.is_inside_tree():
 		v.transform = xt
@@ -791,16 +853,11 @@ func _place(v: TrafficVehicle) -> void:
 	if v.trailer != null:
 		_place_semi(v)
 		return
-	var smp: Array = sample(v.ref, v.s)
-	var p: Vector3 = smp[0]
-	var dir: Vector2 = smp[1]
-	var back: Array = sample(v.ref, maxf(0.0, v.s - 3.0))
-	var ahead: Array = sample(v.ref, v.s + 3.0)
-	var dh := (ahead[0] as Vector3).z - (back[0] as Vector3).z
-	var right := Vector2(dir.y, -dir.x)
-	var q := Vector2(p.x, p.y) + right * v.offset
-	var pos := streamer.grid_to_local(q.x + graph.base_e, q.y + graph.base_n, p.z + 0.02)
-	var fwd := Vector3(dir.x, dh / 6.0, -dir.y).normalized()
+	var pose := _pose(v, v.s, TrafficVehicle.wheelbase(v.kind))
+	var q: Vector2 = pose[0]
+	var dir: Vector2 = pose[2]
+	var pos := streamer.grid_to_local(q.x + graph.base_e, q.y + graph.base_n, float(pose[1]) + 0.02)
+	var fwd := Vector3(dir.x, float(pose[3]), -dir.y).normalized()
 	var xf := Transform3D(Basis.looking_at(-fwd, Vector3.UP), pos)
 	if not v.is_inside_tree():
 		v.transform = xf                  # before it enters the world (the manager sits at the origin)

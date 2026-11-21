@@ -11,6 +11,10 @@ var n_phys := 0
 var min_gap := INF
 var queued_behind := 0
 var last_dmg := 0.0
+var yaw_last := {}       # vehicle id -> [yaw, yaw change last tick]
+var yaw_ticks := 0
+var yaw_jumps := 0       # ticks where the heading jumped (> 2 deg more than the tick before)
+var yaw_max := 0.0
 
 
 func _ready() -> void:
@@ -29,6 +33,26 @@ func _physics_process(delta: float) -> void:
 	t += delta
 	Input.action_press("handbrake")
 	var tr: TrafficManager = main.traffic
+	# smooth steering: the heading change per tick should itself change gradually (no steps)
+	for v in tr.vehicles:
+		if v.guard > 0:
+			yaw_last.erase(v.id)
+			continue
+		var fw: Vector3 = v.global_basis.z
+		var yaw := atan2(fw.x, fw.z)
+		if yaw_last.has(v.id):
+			var dy := wrapf(yaw - float(yaw_last[v.id][0]), -PI, PI)
+			if t > 5.0:
+				yaw_ticks += 1
+				var jerk := absf(dy - float(yaw_last[v.id][1]))
+				yaw_max = maxf(yaw_max, jerk)
+				if jerk > deg_to_rad(2.0):
+					yaw_jumps += 1
+					if OS.get_cmdline_user_args().has("--yaw-debug") and yaw_jumps <= 40:
+						print("   YAW %.1f deg id %d kind %d v %.1f s %.1f/%.1f ref %d prev %d uturn %s path0 %d off %.2f slope %.3f" % [rad_to_deg(jerk), v.id, v.kind, v.speed, v.s, tr._geom(v.ref).len, v.ref, v.prev_ref, str(v.prev_ref == (v.ref ^ 1)), v.next_ref, v.offset, v.off_slope])
+			yaw_last[v.id] = [yaw, dy]
+		else:
+			yaw_last[v.id] = [yaw, 0.0]
 	if main.truck.damage.total() > last_dmg:
 		last_dmg = main.truck.damage.total()
 		for v in tr.vehicles:
@@ -87,6 +111,7 @@ func _physics_process(delta: float) -> void:
 		_check(min_gap > -0.5, "no vehicles overlap in a lane (min gap %.1f m)" % min_gap)
 		_check(main.truck.damage.total() == 0.0, "nobody drove into the parked truck (damage %.2f, %d waiting behind it)" % [main.truck.damage.total(), near_stopped])
 		print("   (whole physics frame avg %.2f ms, max %.1f ms)" % [sum_phys / maxf(1, n_phys), max_phys])
+		_check(float(yaw_jumps) / maxf(1, yaw_ticks) < 0.002, "smooth steering: %d heading steps > 2 deg in %d vehicle-ticks (worst %.1f deg)" % [yaw_jumps, yaw_ticks, rad_to_deg(yaw_max)])
 		_check(main.traffic.cost_ms < 2.5, "traffic cost %.2f ms per physics tick (%d vehicles)" % [main.traffic.cost_ms, main.traffic.vehicles.size()])
 		print("RESULT ok" if fails.is_empty() else "RESULT FAIL " + "; ".join(fails))
 		get_tree().quit(0 if fails.is_empty() else 1)

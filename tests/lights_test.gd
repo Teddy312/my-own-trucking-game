@@ -86,10 +86,10 @@ func _physics_process(delta: float) -> void:
 						n_green += 1
 					elif now == TrafficLights.AMBER:
 						n_amber += 1
-					elif lights.state_at(int(st[1]), int(st[2]), lights._time - 2.5) == TrafficLights.RED:
+					elif v.age > 6.0 and lights.state_at(int(st[1]), int(st[2]), lights._time - 2.5) == TrafficLights.RED:
 						n_red += 1         # red for more than 2.5 s already: not a late amber
 						var p: Vector3 = tr.sample(v.ref, v.s)[0]
-						print("   RED crossed by %s kind %d at %.1f m/s, E %.0f N %.0f" % [v.name, v.kind, v.speed, p.x + tr.graph.base_e, p.y + tr.graph.base_n])
+						print("   RED crossed by %s kind %d at %.1f m/s, age %.0f s, E %.0f N %.0f" % [v.name, v.kind, v.speed, v.age, p.x + tr.graph.base_e, p.y + tr.graph.base_n])
 		for st: Array in lights.stops_on(v.ref):
 			if int(st[1]) == ji and v.speed < 0.5 and float(st[0]) - f < 60.0 and float(st[0]) - f > -1.0:
 				waiting += 1
