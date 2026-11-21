@@ -460,6 +460,42 @@
    "n": 5758273.69,
    "h": -5.25,
    "heading": 313.0
+  },
+  {
+   "id": "report_2026-11-21_16-12-32",
+   "name": "Junction box: slip road / signals (Spijkenisse side)",
+   "kind": "report",
+   "e": 422116.45,
+   "n": 5750265.21,
+   "heading": 263,
+   "h": 5.46
+  },
+  {
+   "id": "report_2026-11-21_16-14-14",
+   "name": "Junction box: overlapping roads + markings",
+   "kind": "report",
+   "e": 428813.14,
+   "n": 5753660.43,
+   "heading": 58,
+   "h": 3.48
+  },
+  {
+   "id": "report_2026-11-21_16-15-20",
+   "name": "Junction box: big signalised crossing",
+   "kind": "report",
+   "e": 429629.53,
+   "n": 5753988.16,
+   "heading": 54,
+   "h": 4.58
+  },
+  {
+   "id": "report_2026-11-21_16-16-02",
+   "name": "Junction box: big signalised crossing (2)",
+   "kind": "report",
+   "e": 429952.9,
+   "n": 5754079.39,
+   "heading": 105,
+   "h": 6.13
   }
  ]
 }

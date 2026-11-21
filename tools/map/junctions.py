@@ -252,6 +252,199 @@ def corners(junctions, roads, road_polys, buildings=()):
     return n_done
 
 
+# ---------------------------------------------------------------- junction areas
+def _leg_s(r, g):
+    """s of the junction node on the leg's road and +1 / -1 = direction away from it along s."""
+    s = r["s"]
+    if "mid" in g:
+        return float(s[g["mid"]]), (1.0 if g["fwd"] else -1.0)
+    return (0.0, 1.0) if g["start"] else (float(s[-1]), -1.0)
+
+
+def _mouth(r, g, others_union, start=1.0, limit=60.0):
+    """Distance from the node where the leg leaves the union of the other roads' surfaces."""
+    d = start
+    while d < limit:
+        p, _, _ = _leg_point(r, g, d)
+        if not others_union.contains(Point(p)):
+            return d
+        d += 1.0
+    return None
+
+
+def areas(junctions, roads, road_polys):
+    """Group the OSM junction nodes of one intersection into one junction area.
+
+    A big Dutch crossing (two dual carriageways, turn lanes, slip lanes) is several OSM nodes linked by
+    short connector pieces; drawing every piece's lane lines, stop lines and signs on its own is what
+    made the mess (lines running through the box, stop lines and light masts on the inner pieces).
+    Nodes are joined when a drivable road links them within link_signals m and both are signalised, or
+    within link m when that connector is one-way (turn / slip lane) or runs between the carriageways of
+    dual roads at both ends; a cluster never grows beyond max_span m (no chains along a street). Per cluster:
+      internal  = road pieces (or the part of a through road) between two of its nodes,
+      legs      = the real approaches/exits: every other leg of its nodes,
+      poly      = inner connectors + each leg's own surface up to its mouth (where it leaves the other
+                  surfaces) + the core between the nodes: one junction box (islands and verges stay out).
+    Roundabouts and their rings are left to their own templates. Sets J["cluster"] on every junction
+    that is part of a multi-node cluster or signalised. Returns the list of clusters.
+    """
+    A = _J().get("area", {})
+    link = float(A.get("link", 35.0))
+    link_sig = float(A.get("link_signals", 55.0))
+    jkey = {_key(J["p"]): k for k, J in enumerate(junctions)}
+    parent = list(range(len(junctions)))
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    # junction nodes along each road, by s
+    on_road = defaultdict(list)
+    for k, J in enumerate(junctions):
+        if J["type"] == "roundabout":
+            continue
+        for g in J["legs"]:
+            r = roads[g["road"]]
+            s0, _ = _leg_s(r, g)
+            on_road[g["road"]].append((s0, k))
+    internal_legs = set()          # (junction idx, leg idx)
+    span = float(A.get("max_span", 100.0))
+    pos = {k: [np.asarray(J["p"][:2], float)] for k, J in enumerate(junctions)}
+
+    def dual(k, skip_road):
+        """Node k has a one-way leg other than skip_road (a dual carriageway or a slip lane meets it)."""
+        return any(roads[g["road"]]["oneway"] and g["road"] != skip_road and
+                   roads[g["road"]]["cls"] not in ("service", "residential", "living_street", "unclassified")
+                   for g in junctions[k]["legs"])
+
+    def join(a, b):
+        ra, rb = find(a), find(b)
+        if ra == rb:
+            return True
+        P = np.array(pos[ra] + pos[rb])
+        if np.hypot(*(P.max(axis=0) - P.min(axis=0))) > span:
+            return False                 # would chain into a long strip of separate junctions
+        parent[ra] = rb
+        pos[rb] = pos[ra] + pos[rb]
+        return True
+    for k, J in enumerate(junctions):
+        if J["type"] == "roundabout":
+            continue
+        for li, g in enumerate(J["legs"]):
+            i = g["road"]
+            r = roads[i]
+            if r["tags"].get("junction") in ("roundabout", "circular") or r["cls"] in ("motorway", "trunk"):
+                continue
+            s0, sgn = _leg_s(r, g)
+            best = None
+            for s1, k2 in on_road[i]:
+                if k2 == k:
+                    continue
+                d = (s1 - s0) * sgn
+                if d > 0.5 and (best is None or d < best[0]):
+                    best = (d, k2)
+            if best is None:
+                continue
+            k2 = best[1]
+            both_sig = J["type"] == "signals" and junctions[k2]["type"] == "signals"
+            # one intersection: two signalised nodes close together, or a short connector that is a
+            # turn / slip lane (one-way) or runs between the two carriageways of a dual road
+            if both_sig and best[0] <= link_sig:
+                ok = True
+            elif best[0] <= link and (r["oneway"] or (dual(k, i) and dual(k2, i))):
+                ok = True
+            else:
+                ok = False
+            if ok and join(k, k2):
+                internal_legs.add((k, li))
+    groups = defaultdict(list)
+    for k, J in enumerate(junctions):
+        if J["type"] != "roundabout":
+            groups[find(k)].append(k)
+    out = []
+    for members in groups.values():
+        sig = any(junctions[k]["type"] == "signals" for k in members)
+        if len(members) < 2 and not sig:
+            continue                     # a plain T / cross: its own template is fine
+        cid = len(out)
+        legs = []
+        roads_in = set()
+        internal = set()
+        for k in members:
+            for li, g in enumerate(junctions[k]["legs"]):
+                roads_in.add(g["road"])
+                if (k, li) in internal_legs:
+                    internal.add(g["road"])
+                else:
+                    legs.append((k, g))
+        # a road with internal legs at both ends (or between two members) is internal as a whole when
+        # it has no external leg left
+        ext_roads = {g["road"] for _, g in legs}
+        whole = {i for i in internal if i not in ext_roads}
+        U = shapely.union_all([road_polys[i] for i in roads_in])
+        pts = [junctions[k]["p"][:2] for k in members]
+        mouths = []
+        for k, g in legs:
+            r = roads[g["road"]]
+            others = shapely.union_all([road_polys[i] for i in roads_in if i != g["road"]]) if len(roads_in) > 1 else None
+            d = _mouth(r, g, others) if others is not None else 4.0
+            if d is None:
+                d = 20.0
+            p, t, sp = _leg_point(r, g, d)
+            nrm = np.array([t[1], -t[0]])
+            half = r["width"] / 2
+            pts += [p + nrm * half, p - nrm * half]
+            mouths.append((k, g, d))
+        # the box: inner connectors whole, each leg's own surface up to its mouth (kerb corners included:
+        # they are part of the bigger road's surface near the node), and the core between the nodes.
+        # (A convex hull of the mouths bulged past short legs and swallowed their stop lines.)
+        parts = [road_polys[i] for i in whole]
+        for k, g, d in mouths:
+            r = roads[g["road"]]
+            s0, sgn = _leg_s(r, g)
+            s1 = float(np.clip(s0 + sgn * d, 0.0, r["s"][-1]))
+            a, b = sorted((s0, s1))
+            sel = (r["s"] > a) & (r["s"] < b)
+            line = np.vstack([[np.interp(a, r["s"], r["c"][:, 0]), np.interp(a, r["s"], r["c"][:, 1])],
+                              r["c"][sel],
+                              [np.interp(b, r["s"], r["c"][:, 0]), np.interp(b, r["s"], r["c"][:, 1])]])
+            if len(line) >= 2 and b - a > 0.2:
+                zone = LineString(line).buffer(r["width"] / 2 + 15.0, cap_style="flat")
+                parts.append(road_polys[g["road"]].intersection(zone))
+        core = shapely.MultiPoint([tuple(map(float, junctions[k]["p"][:2])) for k in members]).convex_hull.buffer(1.0)
+        parts.append(core.intersection(U))
+        poly = shapely.union_all([q for q in parts if not q.is_empty])
+        if poly.is_empty or poly.area < 4.0:
+            continue
+        for k in members:
+            junctions[k]["cluster"] = cid
+        out.append({"id": cid, "members": members, "legs": legs, "mouths": mouths, "roads": roads_in,
+                    "internal": whole, "poly": poly, "signals": sig,
+                    "p": np.mean([junctions[k]["p"][:2] for k in members], axis=0)})
+    rules.log_counts[("junction", "area", "clusters")] += len(out)
+    rules.log_counts[("junction", "area", "multi-node")] += sum(1 for c in out if len(c["members"]) > 1)
+    return out
+
+
+def cluster_junctions(clusters, junctions, rank, roads):
+    """Junction dicts for marks(): one per cluster (its external legs, major = biggest road among
+    them, signals if any member is), plus every junction that isn't in a cluster."""
+    out = [J for J in junctions if "cluster" not in J]
+    for c in clusters:
+        L = []
+        for k, g in c["legs"]:
+            g2 = dict(g)
+            g2["node_p"] = junctions[k]["p"]      # the OSM node this leg leaves from
+            L.append(g2)
+        top = max((rank.get(roads[g["road"]]["cls"], 0) for g in L), default=0)
+        for g in L:
+            g["major"] = rank.get(roads[g["road"]]["cls"], 0) == top
+        typ = "signals" if c["signals"] else "priority"
+        out.append({"p": c["p"], "legs": L, "type": typ, "cluster": c["id"], "surface_roads": c["roads"]})
+    return out
+
+
 def _leg_point(r, g, d):
     """(point, unit direction towards the junction, s on the road) at distance d from the junction."""
     c, s = r["c"], r["s"]
@@ -283,7 +476,7 @@ def _inbound(r, g):
     return towards_end != rev
 
 
-def marks(junctions, roads, road_polys, mark_z, spots=None):
+def marks(junctions, roads, road_polys, mark_z, spots=None, boxes=None):
     """Give-way triangles across the inbound lanes of minor approaches (priority junctions) and of
     every roundabout entry; a stop line at signalised junctions. Returns quads (N, 4, 3).
     spots (list): gets one dict per marked approach for the signs / traffic lights (furniture.py):
@@ -295,6 +488,7 @@ def marks(junctions, roads, road_polys, mark_z, spots=None):
     sw, sback = float(S.get("width", 0.3)), float(S.get("back", 1.5))
     quads = []
     n_teeth = n_stop = 0
+    box_tree = shapely.STRtree([b.buffer(-1.0) for b in boxes]) if boxes else None
     for J in junctions:
         legs = J["legs"]
         for g in legs:
@@ -307,8 +501,10 @@ def marks(junctions, roads, road_polys, mark_z, spots=None):
                     continue
             if not _inbound(r, g) or r["cls"] in ("service",) and J["type"] != "roundabout":
                 continue
-            # where the leg leaves the other roads' surfaces at this junction
-            others = [road_polys[h["road"]] for h in legs if h["road"] != g["road"]]
+            # where the leg leaves the other roads' surfaces at this junction (a junction area: all
+            # its roads, the inner connectors included)
+            src = J.get("surface_roads") or [h["road"] for h in legs]
+            others = [road_polys[h] for h in src if h != g["road"]]
             if not others:
                 continue
             U = shapely.union_all(others)
@@ -323,6 +519,9 @@ def marks(junctions, roads, road_polys, mark_z, spots=None):
                 continue
             d += back if J["type"] != "signals" else sback
             p, t, sp = _leg_point(r, g, d)
+            if box_tree is not None and "cluster" not in J and len(box_tree.query(Point(p), predicate="within")):
+                report.skip("give-way / stop line", "inside a neighbouring junction box", J["p"], road=g["road"])
+                continue
             nrm = np.array([t[1], -t[0]])            # right of the driving direction
             half = r["width"] / 2
             # inbound part: right half of a two-way road, all of a one-way road
@@ -339,7 +538,8 @@ def marks(junctions, roads, road_polys, mark_z, spots=None):
             if spots is not None:
                 spots.append({"kind": J["type"], "p": np.array(p, float), "t": np.array(t, float),
                               "lo": lo - 0.3, "hi": hi + 0.3, "z": z - mark_z, "road": g["road"],
-                              "node": np.asarray(J["p"], float)[:2], "q0": len(quads)})
+                              "node": np.asarray(g.get("node_p", J["p"]), float)[:2], "q0": len(quads),
+                              "cluster": J.get("cluster", -1)})
             if J["type"] == "signals":
                 a, b = p + nrm * lo, p + nrm * hi
                 quads.append([[*(a - t * sw / 2), z], [*(b - t * sw / 2), z], [*(b + t * sw / 2), z], [*(a + t * sw / 2), z]])

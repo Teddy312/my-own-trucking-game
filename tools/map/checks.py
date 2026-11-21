@@ -294,6 +294,7 @@ def run(B, out_path=None):
     print(f"  checks: {n_ov} overlapping road pairs ({time.time() - t0:.0f}s)", flush=True)
     t0 = time.time()
     markings(B, add, tested, tested_many)
+    junction_boxes(B, add, tested)
     print(f"  checks: markings ({time.time() - t0:.0f}s)", flush=True)
     place_rows = placement(B, add)
     print_placement(place_rows)
@@ -690,6 +691,49 @@ def markings(B, add, tested, tested_many):
 
 
 # ---------------------------------------------------------------- placement report
+def junction_boxes(B, add, tested):
+    """Junction areas (junctions.areas): every stop line / give-way sits at a real approach (outside the
+    box), lights and signs are not inside the box, a signalised box has its approaches marked, and the
+    box isn't so big that clustering joined two separate junctions."""
+    roads = B.R.roads
+    areas = getattr(B, "jareas", [])
+    if not areas:
+        return
+    boxes = [c["poly"].buffer(-1.0) for c in areas]
+    tree = shapely.STRtree(boxes)
+    spots = getattr(B, "sign_spots", [])
+    by_cluster = defaultdict(int)
+    for sp in spots:
+        if sp.get("cluster", -1) >= 0:
+            by_cluster[sp["cluster"]] += 1
+        inside = tree.query(shapely.Point(sp["p"]), predicate="within")
+        tested("junction box: stop line / give-way at an approach, not inside the box", len(inside) > 0)
+        if len(inside):
+            r = roads[sp["road"]]
+            add("junction", "error", float(sp["p"][0]), float(sp["p"][1]), float(sp["z"]),
+                math.degrees(math.atan2(sp["t"][0], sp["t"][1])) % 360,
+                f"{_name(r)}: {sp['kind']} mark inside the junction box", [sp["road"]])
+    for c in areas:
+        ext_in = 0
+        for k, g in c["legs"]:
+            r = roads[g["road"]]
+            towards_end = (not g["fwd"]) if "mid" in g else (not g["start"])
+            if not r["oneway"] or towards_end != (r["tags"].get("oneway") == "-1"):
+                ext_in += 1
+        if c["signals"]:
+            ok = by_cluster.get(c["id"], 0) > 0 or ext_in == 0
+            tested("junction box: signalised box has stop lines", not ok)
+            if not ok:
+                add("junction", "warn", float(c["p"][0]), float(c["p"][1]), 0.0, 0.0,
+                    f"signalised junction ({len(c['members'])} nodes, {ext_in} approaches) without stop lines")
+        x0, y0, x1, y1 = c["poly"].bounds
+        big = max(x1 - x0, y1 - y0) > 160.0
+        tested("junction box: smaller than 160 m (no two junctions joined)", big, max(x1 - x0, y1 - y0))
+        if big:
+            add("junction", "warn", float(c["p"][0]), float(c["p"][1]), 0.0, 0.0,
+                f"junction box {max(x1 - x0, y1 - y0):.0f} m across ({len(c['members'])} nodes): two junctions joined?")
+
+
 def placement(B, add):
     """Rows (source, found, placed, unit, {reason: n}) from the report.py hooks + the data; kind
     "missing" problems for skips beside main roads. Returns the rows."""
@@ -715,7 +759,8 @@ def placement(B, add):
 
     # -- junction approaches: give-way signs (minor legs, roundabout entries) and traffic lights
     found = Counter()
-    for J in getattr(B, "junctions", []):
+    # per junction box (inner connectors carry no marks), else per junction node
+    for J in getattr(B, "mark_junctions", None) or getattr(B, "junctions", []):
         for g in J["legs"]:
             r = roads[g["road"]]
             if J["type"] == "roundabout" and r["tags"].get("junction") in ("roundabout", "circular"):

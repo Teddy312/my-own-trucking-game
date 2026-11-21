@@ -476,6 +476,28 @@ When the user reports a bug:
   now follows the road height (junctions._z_along; was flat at the mean). In the 7 GB cloud box a full --cache pickle
   OOMs (pickling needs ~1 GB extra over the ~5 GB builder): set elev_by_tile/kit_by_tile/bld_by_tile/lu_trees to None
   first (checks don't use them), then pickle (~0.9 GB).
+- Junction areas (2026-11-21, round 1 of the junction fix; Jessie's B reports 2026-11-21_16-12-32/16-14-14/16-15-20/
+  16-16-02 = spots report_*): junctions.areas(junctions, roads, road_polys) after swept paths (road_polys final) joins
+  the OSM nodes of one intersection: a leg reaching another junction node on its own road within link_signals 55 m
+  (both signalised) or link 35 m when that connector is one-way (turn/slip lane) or runs between dual carriageways
+  at both ends (dual(): a one-way non-minor leg); clusters never span > max_span 100 m (rulebook junctions.area).
+  Signalised single nodes are areas too; roundabouts are left out. Cluster = members, legs (external (node, leg)),
+  internal (roads with no external leg), mouths (d where a leg leaves the other cluster surfaces), poly = inner
+  connectors + each leg's own surface up to its mouth (zone = its centreline segment buffered half + 15 m, flat) +
+  hull of the member nodes + 1 m (a convex hull of the mouths swallowed short legs' stop lines). B.jareas.
+  junctions.cluster_junctions -> B.mark_junctions (clustered nodes replaced by one junction per box with its
+  external legs, major recomputed, node_p per leg); marks() uses the box's roads as "others", skips marks of
+  plain junctions inside a neighbouring box (boxes arg), spots carry "cluster". _build_markings: inside a box
+  (buffer -0.3) no lane/centre lines, inner connectors no lines at all (at-grade roads only). signals.py groups
+  controllers by spot cluster (loose nodes: 45 m single-linkage). checks.junction_boxes: marks inside a box (error),
+  signalised box without stop lines, box > 160 m. checks.placement counts legs per box (inner connectors carry no
+  marks). Rotterdam: 2,512 boxes (2,319 multi-node, 2,667 inner connectors), 18.4k line pieces removed, signals
+  595 intersections / 1,916 approaches (was 492 / 3,767 incl. inner pieces) / 4,604 heads (7,211), 101 marks still
+  inside a box. NLMAP_DUMP_JUNCTIONS=<file> pickles roads + polys + junctions after marks (offline: /tmp/jx/probe.py
+  pattern: junctions.areas + cluster_junctions + marks in ~40 s instead of a 20 min build).
+  Round 2 (planned): lane connectors through each box (turn:lanes or right lane -> right turn, left -> left) in the
+  road graph, AI + GPS on them, one GPS instruction per box with a lane hint. Not yet: footway / pedestrian areas
+  drawn over junctions (light grey patches), report_2026-11-21_16-14-14 still has a 0.44 m height kink 15 m ahead.
 - Known limits: open North Sea missing (extractor skips natural=coastline), rail bridges are not raised
   (rails follow the AHN ground). AHN only covers the Rotterdam blocks above.
 

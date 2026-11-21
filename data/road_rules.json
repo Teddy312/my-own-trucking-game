@@ -798,6 +798,12 @@
   "width": 2.55
  },
  "junctions": {
+    "area": {
+      "about": "junctions.areas: OSM nodes linked by a drivable piece shorter than link (link_signals between two signalised nodes) form one junction box; markings, stop lines, signs and traffic lights are laid out per box",
+      "link": 35.0,
+      "link_signals": 55.0,
+      "max_span": 100.0
+    },
   "about": "Junction templates (tools/map/junctions.py). OSM gives the junction type and which roads meet; the generator adds the standard parts: rounded corners (corner_radius of the bigger of the two roads, so trucks can turn), roundabouts as a true circle with a paved truck apron around the island, give-way triangles (haaientanden) on minor approaches and roundabout entries, stop lines where traffic lights are mapped. Motorway exits/entries: an acceleration lane (accel_lane) after each slip-road merge and an exit lane (exit_lane) before each diverge where OSM maps no extra lane, block marks on the lane line, a hatched gore (verdrijvingsvlak) where slip road and main road part.",
   "roundabout": {
    "inscribed_diameter": {

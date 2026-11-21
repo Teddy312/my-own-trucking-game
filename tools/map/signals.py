@@ -11,12 +11,13 @@ p = middle of the stop line) and the head positions furniture.junction_signs rec
                     "road": osm id, "group": g,
                     "heads": [[E, N, y, yaw], ...]}]}]}   # signal head frames (kit traffic_light frame)
 
-Intersections: signal nodes within CLUSTER m of each other form one controller (a dual carriageway
-crossing has up to 4 OSM nodes). Phases: approaches running parallel or opposite (within GROUP_DEG)
+Intersections: one controller per junction area (junctions.areas: the OSM nodes of one crossing as one
+box, approaches = its real legs only); signal nodes outside an area: within CLUSTER m of each other. Phases: approaches running parallel or opposite (within GROUP_DEG)
 share a group, so through traffic of opposite legs gets green together.
 """
 import json
 import math
+from collections import defaultdict
 
 import numpy as np
 
@@ -71,7 +72,16 @@ def export(B, path):
     heads = getattr(B, "signal_heads", {})
     roads = B.R.roads
     out = []
-    for members in _clusters([sp["node"] for _, sp in spots]):
+    # one controller per junction area (junctions.areas); signal nodes outside any area: within CLUSTER m
+    by_area = defaultdict(list)
+    loose = []
+    for m, (_, sp) in enumerate(spots):
+        if sp.get("cluster", -1) >= 0:
+            by_area[sp["cluster"]].append(m)
+        else:
+            loose.append(m)
+    groups = list(by_area.values()) + [[loose[i] for i in g] for g in _clusters([spots[m][1]["node"] for m in loose])]
+    for members in groups:
         app = []
         for m in members:
             si, sp = spots[m]

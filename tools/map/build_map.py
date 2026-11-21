@@ -935,6 +935,13 @@ class Builder:
             rules.log_counts[("junction", "type", J["type"])] += 1
         print(f"  junctions: {len(self.junctions)} ({dict(types)}), {n_corners} corners rounded, "
               f"{len(self.rings)} roundabouts made circular", flush=True)
+        # junction areas (junctions.areas): the OSM nodes of one intersection as one box, after every
+        # kerb / corner / swept-path change to road_polys
+        t0 = time.time()
+        self.jareas = junctions.areas(self.junctions, R.roads, self.road_polys)
+        print(f"  junction areas: {len(self.jareas)} ({sum(1 for c in self.jareas if len(c['members']) > 1)} with "
+              f"several nodes, {sum(len(c['internal']) for c in self.jareas)} inner connectors) "
+              f"({time.time() - t0:.0f}s)", flush=True)
         self.road_tree = shapely.STRtree(self.road_polys)
         self.road_lines = np.array([LineString(r["c"]) if len(r["c"]) >= 2 else r["line"] for r in R.roads])
         self._blend_merges()          # needs road_polys + road_lines; before anything uses the heights
@@ -962,7 +969,9 @@ class Builder:
         self.marks_meta = defaultdict(list)      # parallel to marks_by_tile (checks.py): source of each chunk
         self._build_markings()
         self.sign_spots = []
-        jq = junctions.marks(self.junctions, R.roads, self.road_polys, GROUND_MARK, self.sign_spots)
+        self.mark_junctions = junctions.cluster_junctions(self.jareas, self.junctions, RANK, R.roads)
+        jq = junctions.marks(self.mark_junctions, R.roads, self.road_polys, GROUND_MARK, self.sign_spots,
+                             [c["poly"] for c in self.jareas])
         if len(jq):
             cen = jq[:, :, :2].mean(axis=1)
             tx = np.floor(cen[:, 0] / TILE).astype(int)
@@ -970,6 +979,12 @@ class Builder:
             for k in set(zip(tx.tolist(), ty.tolist())):
                 self.marks_by_tile[k].append(jq[(tx == k[0]) & (ty == k[1])])
                 self.marks_meta[k].append(("junction", np.nonzero((tx == k[0]) & (ty == k[1]))[0]))
+        if os.environ.get("NLMAP_DUMP_JUNCTIONS"):     # debug: junctions + areas + surfaces, offline probing
+            import pickle
+            with open(os.environ["NLMAP_DUMP_JUNCTIONS"], "wb") as f:
+                pickle.dump({"roads": [{k: r[k] for k in ("c", "s", "h", "cls", "tags", "oneway", "width", "lanes",
+                                                          "elev", "H", "id", "line") if k in r} for r in R.roads],
+                             "polys": self.road_polys, "junctions": self.junctions, "rank": RANK}, f, protocol=5)
         gq = junctions.gores(self.ramps, R.roads, GROUND_MARK, self._shoulder_profile)
         n_gore = len(gq)                         # gq = gore hatching, then splitter islands
         if len(self.split_quads):
@@ -3146,7 +3161,14 @@ class Builder:
         # any drivable road: edge lines stop where a side road joins
         drive = [i for i, r in enumerate(roads) if ROAD[r["cls"]][2] != "path" and len(r["c"]) >= 2]
         drive_tree = shapely.STRtree(shapely.buffer(np.array([self.road_polys[i] for i in drive], dtype=object), -0.6))
-        dropped = kept = 0
+        # junction boxes (junctions.areas): no lane / centre lines inside, inner connectors no lines at all
+        jboxes = [c["poly"].buffer(-0.3) for c in getattr(self, "jareas", [])]
+        jbox_tree = shapely.STRtree(jboxes) if jboxes else None
+        inner_of = defaultdict(set)
+        for ci, c in enumerate(getattr(self, "jareas", [])):
+            for i in c["internal"]:
+                inner_of[i].add(ci)
+        dropped = kept = in_box = 0
         for i, r in enumerate(roads):
             kind = ROAD[r["cls"]][4]
             if kind is None or len(r["c"]) < 2:
@@ -3218,6 +3240,13 @@ class Builder:
                         if abs(oh - zc[p_idx]) > 1.5:
                             continue
                     keep[p_idx] = False
+            if jbox_tree is not None and not r["elev"] and not r.get("H", 0):
+                # (bridges / tunnels crossing over or under a box keep their lines: boxes are at grade)
+                pi, gi = jbox_tree.query(shapely.points(centres), predicate="within")
+                for p_idx, g_idx in zip(pi, gi):
+                    if keep[p_idx] and (not is_edge[p_idx] or g_idx in inner_of.get(i, ())):
+                        keep[p_idx] = False
+                        in_box += 1
             # edge lines: gap wherever any other road (also minor ones) joins at this level
             ei = np.nonzero(is_edge & keep)[0]
             if len(ei):
@@ -3244,7 +3273,7 @@ class Builder:
                 sel = (tx == k[0]) & (ty == k[1])
                 self.marks_by_tile[k].append(q[sel])
                 self.marks_meta[k].append(("line", i, is_edge[keep][sel]))
-        print(f"  markings: {kept:,} kept, {dropped:,} dropped inside other roads", flush=True)
+        print(f"  markings: {kept:,} kept, {dropped:,} dropped inside other roads ({in_box:,} inside junction boxes)", flush=True)
 
     def _query(self, tree, geoms, area):
         if tree is None:
