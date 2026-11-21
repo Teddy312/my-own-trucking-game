@@ -17,7 +17,7 @@ At the start of a session and before starting the next work-order item: db_list 
 updatedAt newer than the last check below, and search the project's chats (recent_chats / conversation_search
 "brainstorm") for new decisions. Fold changes into the work order in the project doc
 `claude/architecture-and-setup.md`, tell Jessie what changed, then update the date here.
-Last check: 2026-11-21 09:35 UTC (nothing new from Jessie; she chose: finish the generator round, then the original order - AI traffic, main menu).
+Last check: 2026-11-21 13:45 UTC (nothing new; Jessie: cyclists later, AI traffic then main menu; she is test-driving the map and will send B reports).
 
 ## Bug reports
 The user presses B in-game (not F8: the Godot editor uses F7-F9 to pause/stop the game). Reports land in
