@@ -17,7 +17,7 @@ At the start of a session and before starting the next work-order item: db_list 
 updatedAt newer than the last check below, and search the project's chats (recent_chats / conversation_search
 "brainstorm") for new decisions. Fold changes into the work order in the project doc
 `claude/architecture-and-setup.md`, tell Jessie what changed, then update the date here.
-Last check: 2026-11-20 20:30 UTC (nothing new from Jessie; board updated with the kits).
+Last check: 2026-11-21 09:35 UTC (nothing new from Jessie; she chose: finish the generator round, then the original order - AI traffic, main menu).
 
 ## Bug reports
 The user presses B in-game (not F8: the Godot editor uses F7-F9 to pause/stop the game). Reports land in
@@ -230,6 +230,7 @@ When the user reports a bug:
   vertices on roads take the road height). Checks on the Rotterdam map: bumps 63 -> ~12 errors (188 -> ~20 warns),
   slopes 74 -> ~28, joints and clearance unchanged.
 - Road graph v2 (.roads): + u8 width_dm, u8 lane_width_dm per edge (RoadGraph.width_of / lane_width_of; 0 on v1).
+  v3 (2026-11-21): + u8 drive half-width per shape point after the names (RoadGraph.half_at, -1 on older maps).
 - Road profiles use the DSM where it is smooth along the road (|2nd difference| filtered < 0.25, so trees,
   vehicles and lamp posts don't count) and no ground was measured or it is > 2 m above the DTM
   (structures, sand bodies AHN didn't classify as ground) - not under a higher, unconnected bridge.
@@ -611,6 +612,19 @@ When the user reports a bug:
   pylons, pier caps) are probed with their real triangles. Left: 0.5-1 m contacts on primary/secondary (lane drops /
   roads without shoulders where the box meets the road's own edge wall - check the sweep's lane model first), surface
   steps (slip road vs main road profiles before gores, overlapping roads), city underpasses (Rochussenstraat, N218).
+  Round 2 (2026-11-21): road graph v3 = + u8 per shape point drive half-width (0.1 m; road_graph.drive_half = r["half"]
+  x r["fade"]: lane-drop tapers + gore tips; RoadGraph.half_at / shape_index; _simplify keeps it within 0.1 m too);
+  the sweep spreads its lanes over it and first checks there is surface under both box sides (else kind
+  sweep_narrow, warn: a lane the built road doesn't carry there); records "side" (contact m right of the lane centre)
+  and "from_centre". Builder._blend_merges (right after road_lines): RANK one-way pieces that meet a bigger one-way
+  road at a node (nbrs, not pred/succ) take its height on the vertices that lie on its surface, then fade the last
+  difference out over 40 m (diffs > 2 m left alone; ~174 roads). drivespace.related: a piece only counts as "the same
+  road" at a node where exactly one other road meets it (at splits the branches' walls/rails were not cut).
+  hm posts also on bridges / built ramp parts (on the parapet, +0.5 m): 6,201 -> 6,916 placed.
+  Result (full build): main-road errors 888 -> 399 (obstacles 470 -> 192, steps 345 -> 162, no-surface 39 -> 13);
+  motorway/trunk 292 -> 115. Left: individual spots (interchange ramps at the Hartelkruis, the A16 decks meeting at
+  433818,5756253, low ceilings where ramps cross), parallel roads overlapping (N210 busway, A13 service road),
+  Terbregseplein stack, city troughs side by side (Rochussenstraat).
   /tmp/heavy.sh = shared flock for builds + Godot runs (agents). Full cloud build: ~35 min with --jobs 2.
 - Ctrl+U = scripts/debug/debug_ruler.gd: road/lane width from the v2 road graph, the truck's distance to the road
   edge and centre line, a 1 m-tick bar across the road 12 m ahead with the truck's 2.55 m marked. view_shot arg `ruler`.
