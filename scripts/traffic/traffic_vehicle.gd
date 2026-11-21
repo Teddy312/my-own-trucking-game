@@ -41,6 +41,15 @@ var yielding := false          # waiting to give way at the end of this edge
 var at_light := false          # a stop line is on this edge ahead (signals decide, not give-way rules)
 var waiting := 0.0             # seconds standing still
 var age := 0.0                 # seconds since it spawned
+# lane changes (TrafficManager._lane_change): lane is already the target lane while the body slides over
+var lane_from := 0             # the lane it is leaving (followers there still see it until changing = 0)
+var changing := 0.0            # seconds left of a lane change
+var lc_side := 0               # 1 = to the left, -1 = to the right (indicator during the change)
+var lc_cooldown := 0.0         # no new change before this runs out
+var lc_timer := 0.0            # next lane-change look
+var v0 := 0.0                  # desired speed from the last decision (m/s)
+var lane_changes := 0
+var place_every := 1           # physics ticks between body placements (far from the player: fewer)
 var gap_time := 1.4            # s, desired time gap (IDM T)
 # lamps: overlays of the model's own lamp faces (amber = indicators, tail red = brake), see add_lamps
 var indicator := 0             # -1 right, 0 off, 1 left, 2 hazard (same as Truck.indicator)

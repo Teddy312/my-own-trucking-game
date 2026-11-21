@@ -15,6 +15,7 @@ var yaw_last := {}       # vehicle id -> [yaw, yaw change last tick]
 var yaw_ticks := 0
 var yaw_jumps := 0       # ticks where the heading jumped (> 2 deg more than the tick before)
 var yaw_max := 0.0
+var lane_changes := 0
 
 
 func _ready() -> void:
@@ -35,8 +36,8 @@ func _physics_process(delta: float) -> void:
 	var tr: TrafficManager = main.traffic
 	# smooth steering: the heading change per tick should itself change gradually (no steps)
 	for v in tr.vehicles:
-		if v.guard > 0:
-			yaw_last.erase(v.id)
+		if v.guard > 0 or v.place_every > 1:
+			yaw_last.erase(v.id)        # far away (placed every few ticks): not what anyone sees
 			continue
 		var fw: Vector3 = v.global_basis.z
 		var yaw := atan2(fw.x, fw.z)
@@ -86,7 +87,15 @@ func _physics_process(delta: float) -> void:
 		var moving := 0
 		var avg := 0.0
 		var ind := [0, 0, 0]
+		var lc := 0
+		var multi := 0
+		var right_lane := 0
 		for v in tr.vehicles:
+			lc += v.lane_changes
+			if tr.lanes_of(v.ref) >= 2 and v.speed > 15.0:
+				multi += 1
+				if v.lane == 0:
+					right_lane += 1
 			avg += v.speed
 			if v.indicator == 1 or v.indicator == -1:
 				ind[0 if v.indicator == 1 else 1] += 1
@@ -94,8 +103,9 @@ func _physics_process(delta: float) -> void:
 				ind[2] += 1
 			if v.speed > 2.0:
 				moving += 1
-		print("t=%4.0f  vehicles %d / %d  moving %d  avg %.0f km/h  min gap %.1f m  indicating L %d R %d  braking %d" % [t, tr.vehicles.size(), tr.target_count(),
-			moving, avg / maxf(1, tr.vehicles.size()) * 3.6, min_gap, ind[0], ind[1], ind[2]])
+		print("t=%4.0f  vehicles %d / %d  moving %d  avg %.0f km/h  min gap %.1f m  indicating L %d R %d  braking %d  lane changes %d  keep-right %d of %d" % [t, tr.vehicles.size(), tr.target_count(),
+			moving, avg / maxf(1, tr.vehicles.size()) * 3.6, min_gap, ind[0], ind[1], ind[2], lc, right_lane, multi])
+		lane_changes = lc
 	if t > 70.0:
 		Input.action_release("handbrake")
 		var moving := 0
@@ -112,6 +122,12 @@ func _physics_process(delta: float) -> void:
 		_check(main.truck.damage.total() == 0.0, "nobody drove into the parked truck (damage %.2f, %d waiting behind it)" % [main.truck.damage.total(), near_stopped])
 		print("   (whole physics frame avg %.2f ms, max %.1f ms)" % [sum_phys / maxf(1, n_phys), max_phys])
 		_check(float(yaw_jumps) / maxf(1, yaw_ticks) < 0.002, "smooth steering: %d heading steps > 2 deg in %d vehicle-ticks (worst %.1f deg)" % [yaw_jumps, yaw_ticks, rad_to_deg(yaw_max)])
-		_check(main.traffic.cost_ms < 2.5, "traffic cost %.2f ms per physics tick (%d vehicles)" % [main.traffic.cost_ms, main.traffic.vehicles.size()])
+		var tot := 0
+		for k in main.traffic.prof:
+			tot += int(main.traffic.prof[k])
+		for k in main.traffic.prof:
+			print("   prof %-18s %5.1f %%" % [k, 100.0 * float(main.traffic.prof[k]) / maxf(1, tot)])
+		_check(lane_changes >= 10, "vehicles change lanes (%d changes so far)" % lane_changes)
+		_check(main.traffic.cost_ms < 3.0, "traffic cost %.2f ms per physics tick (%d vehicles)" % [main.traffic.cost_ms, main.traffic.vehicles.size()])
 		print("RESULT ok" if fails.is_empty() else "RESULT FAIL " + "; ".join(fails))
 		get_tree().quit(0 if fails.is_empty() else 1)

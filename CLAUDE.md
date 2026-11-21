@@ -561,7 +561,7 @@ When the user reports a bug:
   jump > 40 m removes vehicles within 40 m. process_physics_priority 100 (after teleports).
 - Only on when main.tscn is the running scene (like saves) or with `-- --traffic`; tests set
   main.traffic.enabled. tests/traffic_test.tscn (70 s at the A15 spawn: count, moving, no same-lane overlap,
-  nobody hits the parked truck, traffic cost < 2.5 ms/tick). view_shot extra arg `traffic`.
+  nobody hits the parked truck, traffic cost < 3.0 ms/tick). view_shot extra arg `traffic`.
 - Trailer lamps (trailer.gd _build_lamps/_update_lamps): rear indicators + side markers follow tractor.indicator /
   blink_on, brake lamps when tractor.brake_input > 0.05. TOP camera stays below a tunnel roof / deck (ray up).
 - Articulated AI semis (2026-11-20): the TrafficVehicle body is the 6.4 m tractor (TRACTOR_AHEAD 5.05 m ahead of the
@@ -611,7 +611,23 @@ When the user reports a bug:
   follow. Helps GPS, minimap, bot too. traffic_test checks heading steps (change of the per-tick yaw change > 2 deg):
   5,075 -> 24 in 1.2 M vehicle-ticks, worst 180 -> 5 deg; `--yaw-debug` prints where. v.age = seconds since spawn
   (lights_test ignores vehicles younger than 6 s: spawned already moving near a stop line).
-- Not yet: lane changes/overtaking, AI reacting to a moving player beside them, conflicting turns at lights (left
+- Lane changes (2026-11-21, TrafficManager._lane_change, after MOBIL): every ~1 s per vehicle on edges with >= 2
+  lanes per direction (not roundabouts, not in a queue unless blocked by something standing > 2 s). _route_lanes:
+  exits/turns right -> rightmost, splits/turns left -> leftmost (fork within v x 14 + 120 m, 150-500), lane drop
+  within 300 m -> the lanes that carry on. Trucks stay in the two right lanes. Overtake when the left lane's IDM
+  acceleration beats the current one by LC_GAIN 0.45 and the leader is slower than v0 - 1.5; keep right when the
+  right lane lets it keep about the same pace. _lc_safe: gaps (S0 + 0.6 v, route changes 0.35 v), own braking
+  > -1.5, new follower's IDM braking > LC_SAFE -2.2 (route -3.5), player rig within 2.8 m of the target lane.
+  v.lane = target at once, v.lane_from + v.changing 3.2 s (leaders see a changing vehicle in both lanes:
+  o.lane == ln or (o.changing > 0 and o.lane_from == ln)); lateral speed 0.7 + v x 0.035 (max 1.5 m/s); indicator
+  while changing; cooldown 5 s (trucks 10, route changes 2). The player check in _step also looks along the target
+  lane (a car sliding over saw the parked truck too late). traffic_test: ~85 changes in 70 s on the A15, nobody
+  waits behind the parked truck any more (they go around).
+  Cost: placing bodies was ~70 % of traffic time; vehicles > 250 m away are placed every 2nd tick, > 600 m every
+  4th (v.place_every, set per decision tick) and > 600 m decide at 15 Hz. traffic.prof = usec per part (traffic_test
+  prints it). The 2-core cloud box drifts a lot (the same build measured 1.8-3.2 ms/tick on 2026-11-21), so
+  traffic_test allows 3.0 ms; the smoothness check only counts vehicles within 250 m.
+- Not yet: AI reacting to a moving player beside them, conflicting turns at lights (left
   turners don't wait for oncoming traffic), player red-light fines. Cyclists moved to a
   later step (Jessie 2026-11-21; cycleways aren't in the road graph). Then the main menu with live traffic.
 

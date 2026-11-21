@@ -41,6 +41,7 @@ var _last_pp := Vector2(INF, INF)  # player graph pos last tick (to spot telepor
 var _zip := {}                   # Vector3i(lo id, hi id, merge ref) -> first id: sticky merge order
 var _tick := 0
 var cost_ms := 0.0               # smoothed time per physics tick spent on traffic
+var prof := {}                   # tests: accumulated usec per part (step, lane, move)
 var _decide_dt := 0.0
 var _grid := {}                  # Vector2i cell -> Array of [vehicle, Vector2 pos]
 var _upcoming := {}              # ref -> Array of [vehicle, dist to its start, lane on it, ref before, lane before]
@@ -334,7 +335,9 @@ func _physics_tick(delta: float) -> void:
 	_tick += 1
 	_decide_dt += delta
 	if _tick % DECIDE_EVERY != 0:
+		var tm := Time.get_ticks_usec()
 		_move_all(delta)
+		prof["move"] = int(prof.get("move", 0)) + Time.get_ticks_usec() - tm
 		return
 	var ddt := _decide_dt
 	_decide_dt = 0.0
@@ -363,6 +366,8 @@ func _physics_tick(delta: float) -> void:
 	_grid.clear()
 	for v in vehicles:
 		var vp: Vector3 = sample(v.ref, v.s)[0]
+		var dpl := Vector2(vp.x, vp.y).distance_to(pp)
+		v.place_every = 1 if dpl < 250.0 else (2 if dpl < 600.0 else 4)
 		var cell := Vector2i(floori(vp.x / GRID), floori(vp.y / GRID))
 		if not _grid.has(cell):
 			_grid[cell] = []
@@ -389,13 +394,20 @@ func _physics_tick(delta: float) -> void:
 		_prune_zip()
 	var obstacles := _player_obstacles()
 	_time += ddt
+	var tp := Time.get_ticks_usec()
+	var half := (_tick / DECIDE_EVERY) % 2
 	for v in vehicles:
-		_step(v, ddt, obstacles)
+		if v.place_every >= 4 and (v.id + half) % 2 == 1:
+			continue                # > 600 m away: decides at 15 Hz (keeps its last acceleration)
+		_step(v, ddt * (2.0 if v.place_every >= 4 else 1.0), obstacles)
 		v.indicator = _signal(v)
 		v.braking = v.acc < -0.7 or (v.speed < 0.5 and v.acc <= 0.05)
 		var on := v.indicator != 0 and fmod(_time + float(v.id % 97) * 0.0131, 0.8) < 0.45
 		v.set_lamps(v.indicator, on, v.braking)
+	prof["decide"] = int(prof.get("decide", 0)) + Time.get_ticks_usec() - tp
+	tp = Time.get_ticks_usec()
 	_move_all(delta)
+	prof["move_decide_tick"] = int(prof.get("move_decide_tick", 0)) + Time.get_ticks_usec() - tp
 
 
 func _move_all(delta: float) -> void:
@@ -406,7 +418,9 @@ func _move_all(delta: float) -> void:
 	for v in gone:
 		_remove(v)
 	for v in vehicles:
-		_place(v)
+		# far away the body is placed less often (can't be seen; ~half the traffic cost was placing)
+		if v.place_every == 1 or (_tick + v.id) % v.place_every == 0 or v.guard > 0:
+			_place(v)
 
 
 func _remove(v: TrafficVehicle) -> void:
@@ -455,7 +469,7 @@ func _step(v: TrafficVehicle, delta: float, obstacles: Array) -> bool:
 	var gap := INF
 	var lead_v := 0.0
 	for o in _by_ref.get(v.ref, []):
-		if o != v and o.lane == v.lane and o.s > v.s:
+		if o != v and o.s > v.s and (o.lane == v.lane or (o.changing > 0.0 and o.lane_from == v.lane)):
 			var d: float = o.s - v.s - (o.length + v.length) * 0.5
 			if d < gap:
 				gap = d
@@ -470,7 +484,7 @@ func _step(v: TrafficVehicle, delta: float, obstacles: Array) -> bool:
 		var ln := clampi(lane, 0, lanes_of(r) - 1)
 		var found := false
 		for o in _by_ref.get(r, []):
-			if o.lane == ln:
+			if o.lane == ln or (o.changing > 0.0 and o.lane_from == ln):
 				found = true
 				var d: float = dist + o.s - (o.length + v.length) * 0.5
 				if d < gap:
@@ -503,10 +517,11 @@ func _step(v: TrafficVehicle, delta: float, obstacles: Array) -> bool:
 	var mdir: Vector2 = me[1]
 	var right := Vector2(mdir.y, -mdir.x)
 	var mpos := Vector2(mp.x, mp.y) + right * v.offset
+	var to_lane := lane_offset(v.ref, v.lane) - v.offset      # still sliding into the target lane
 	for ob in obstacles:
 		var rel: Vector2 = ob[0] - mpos
 		var ahead := rel.dot(mdir)
-		var lat := absf(rel.dot(right))
+		var lat := minf(absf(rel.dot(right)), absf(rel.dot(right) - to_lane))
 		if ahead > 0.0 and ahead < 80.0 and lat < 2.6:
 			var d: float = ahead - (float(ob[2]) * 0.5 + v.length * 0.5) - 1.0
 			if d < gap:
@@ -549,14 +564,195 @@ func _step(v: TrafficVehicle, delta: float, obstacles: Array) -> bool:
 			gap = maxf(d, 0.0)
 			lead_v = 0.0
 	# IDM
+	v.v0 = v0
+	v.acc = _idm(v, v0, gap, lead_v)
+	v.lc_timer -= delta
+	v.lc_cooldown -= delta
+	if v.lc_timer <= 0.0:
+		v.lc_timer = 1.0 + float(v.id % 5) * 0.1
+		var tl := Time.get_ticks_usec()
+		_lane_change(v, gap, lead_v, obstacles, signalled)
+		prof["lane"] = int(prof.get("lane", 0)) + Time.get_ticks_usec() - tl
+	return true
+
+
+func _idm(v: TrafficVehicle, v0: float, gap: float, lead_v: float) -> float:
 	var a := A_MAX * (0.6 if v.kind >= TrafficVehicle.Kind.RIGID else 1.0)
 	var free := 1.0 - pow(v.speed / maxf(v0, 0.5), 4.0)
 	var inter := 0.0
 	if gap < INF:
 		var s_star := S0 + maxf(0.0, v.speed * v.gap_time + v.speed * (v.speed - lead_v) / (2.0 * sqrt(a * B_COMF)))
 		inter = pow(s_star / maxf(gap, 0.3), 2.0)
-	v.acc = clampf(a * (free - inter), -8.0, a)
+	return clampf(a * (free - inter), -8.0, a)
+
+
+## o occupies lane ln (also its old lane while it is still sliding across).
+static func _in_lane(o: TrafficVehicle, ln: int) -> bool:
+	return o.lane == ln or (o.changing > 0.0 and o.lane_from == ln)
+
+
+# --- lane changes ----------------------------------------------------------------------------------
+# Rules of thumb after MOBIL (Kesting/Treiber): change when the new lane lets you accelerate clearly more
+# and the new follower doesn't have to brake hard. Dutch keep-right: back right as soon as that lane lets
+# you keep about the same pace. Route lanes first: exits / splits / turns / lane drops ahead.
+const LC_GAIN := 0.45             # m/s2 better in the left lane to overtake
+const LC_SAFE := -2.2             # the new follower may not need to brake harder than this
+const LC_SAFE_MUST := -3.5        # ...for a change the route needs
+const LC_TIME := 3.2              # s the body takes to slide over
+
+## [lowest, highest] lane the route allows on this edge: exits/turns right -> rightmost, splits/turns
+## left -> leftmost, a lane drop ahead -> the lanes that carry on.
+func _route_lanes(v: TrafficVehicle) -> Vector2i:
+	var n := lanes_of(v.ref)
+	var reach := clampf(v.speed * 14.0 + 120.0, 150.0, 500.0)
+	var dist: float = _geom(v.ref).len - v.s
+	var prev := v.ref
+	for r in v.path:
+		if dist > reach:
+			break
+		var m := lanes_of(r)
+		if _choices(prev) >= 2:
+			var side := _turn_side(prev, r)
+			if side == -1:
+				return Vector2i(0, 0)
+			if side == 1:
+				return Vector2i(n - 1, n - 1)
+			return Vector2i(0, mini(n, m) - 1) if dist < 200.0 else Vector2i(0, n - 1)
+		if m < n and dist < 300.0:
+			return Vector2i(0, m - 1)
+		dist += _geom(r).len
+		prev = r
+	return Vector2i(0, lanes_of(v.ref) - 1)
+
+
+## Leader in lane ln (this edge, then along the path): [gap, speed].
+func _lane_leader(v: TrafficVehicle, ln: int) -> Array:
+	var gap := INF
+	var sp := 0.0
+	for o in _by_ref.get(v.ref, []):
+		if o != v and _in_lane(o, ln) and o.s > v.s - (o.length + v.length) * 0.5:
+			var d: float = o.s - v.s - (o.length + v.length) * 0.5
+			if d < gap:
+				gap = d
+				sp = o.speed
+	if gap < INF:
+		return [gap, sp]
+	var dist: float = _geom(v.ref).len - v.s
+	for r in v.path:
+		if dist > 150.0:
+			break
+		var l2 := clampi(ln, 0, lanes_of(r) - 1)
+		for o in _by_ref.get(r, []):
+			if _in_lane(o, l2):
+				var d: float = dist + o.s - (o.length + v.length) * 0.5
+				if d < gap:
+					gap = d
+					sp = o.speed
+		if gap < INF:
+			break
+		dist += _geom(r).len
+	return [gap, sp]
+
+
+## Follower in lane ln (this edge, and the end of the edge we came from): [gap, vehicle or null].
+func _lane_follower(v: TrafficVehicle, ln: int) -> Array:
+	var gap := INF
+	var fol: TrafficVehicle = null
+	for o in _by_ref.get(v.ref, []):
+		if o != v and _in_lane(o, ln) and o.s <= v.s + (o.length + v.length) * 0.5:
+			var d: float = v.s - o.s - (o.length + v.length) * 0.5
+			if d < gap:
+				gap = d
+				fol = o
+	if fol == null and v.prev_ref >= 0 and v.s < 120.0:
+		var lp: float = _geom(v.prev_ref).len
+		for o in _by_ref.get(v.prev_ref, []):
+			if _in_lane(o, clampi(ln, 0, lanes_of(v.prev_ref) - 1)):
+				var d: float = v.s + lp - o.s - (o.length + v.length) * 0.5
+				if d < gap:
+					gap = d
+					fol = o
+	return [gap, fol]
+
+
+## Is the slot in lane ln safe to move into? (gaps, the new follower's braking, the player's rig)
+func _lc_safe(v: TrafficVehicle, ln: int, must: bool, obstacles: Array) -> bool:
+	var ld := _lane_leader(v, ln)
+	var fl := _lane_follower(v, ln)
+	var gl: float = ld[0]
+	var gf: float = fl[0]
+	if gl < S0 + v.speed * (0.35 if must else 0.6) or gf < S0 + 1.0:
+		return false
+	if _idm(v, v.v0, gl, float(ld[1])) < (-3.0 if must else -1.5):
+		return false
+	var f: TrafficVehicle = fl[1]
+	if f != null:
+		if gf < S0 + f.speed * (0.3 if must else 0.5):
+			return false
+		if _idm(f, maxf(f.v0, 1.0), gf, v.speed) < (LC_SAFE_MUST if must else LC_SAFE):
+			return false
+	# the player's truck/trailer near the target lane
+	if not obstacles.is_empty():
+		var me: Array = sample(v.ref, v.s)
+		var mp: Vector3 = me[0]
+		var mdir: Vector2 = me[1]
+		var right := Vector2(mdir.y, -mdir.x)
+		var target := lane_offset(v.ref, ln)
+		var mpos := Vector2(mp.x, mp.y)
+		for ob in obstacles:
+			var rel: Vector2 = ob[0] - mpos
+			var along := rel.dot(mdir)
+			var lat := rel.dot(right) - target
+			var reach := float(ob[2]) * 0.5 + v.length * 0.5 + 6.0
+			if absf(lat) < 2.8 and along > -(reach + maxf(0.0, float(ob[3]) - v.speed) * 3.0) and along < reach + maxf(25.0, v.speed * 3.0):
+				return false
 	return true
+
+
+func _lane_change(v: TrafficVehicle, gap: float, lead_v: float, obstacles: Array, signalled: bool) -> void:
+	var n := lanes_of(v.ref)
+	if n < 2 or v.changing > 0.0 or v.lc_cooldown > 0.0 or v.age < 2.0:
+		return
+	if graph.e_flags[v.ref >> 1] & RoadGraph.ROUNDABOUT != 0:
+		return
+	var blocked := lead_v < 0.5 and gap < 25.0 and v.waiting > 2.0 and not signalled and not v.yielding
+	if v.speed < 2.0 and not signalled and not blocked:
+		return                                # in a queue: stay put (no zig-zag through a jam)
+	var allowed := _route_lanes(v)
+	var heavy := v.kind >= TrafficVehicle.Kind.RIGID
+	var top := allowed.y
+	if heavy:
+		top = mini(top, maxi(allowed.x, 1))   # trucks keep to the two right lanes
+	var cur := v.lane
+	var target := cur
+	var must := false
+	if cur > top:
+		target = cur - 1
+		must = true
+	elif cur < allowed.x:
+		target = cur + 1
+		must = true
+	else:
+		var a_cur := _idm(v, v.v0, gap, lead_v)
+		# overtake: the left lane lets us go clearly faster than the one we're in (or around something standing)
+		if cur + 1 <= top and gap < 120.0 and lead_v < v.v0 - 1.5 and not signalled:
+			var ld := _lane_leader(v, cur + 1)
+			if _idm(v, v.v0, float(ld[0]), float(ld[1])) - a_cur > LC_GAIN:
+				target = cur + 1
+		# keep right: back as soon as the right lane lets us keep roughly the same pace
+		if target == cur and cur - 1 >= allowed.x:
+			var ldr := _lane_leader(v, cur - 1)
+			var a_r := _idm(v, v.v0, float(ldr[0]), float(ldr[1]))
+			if a_r >= minf(a_cur, 0.15) - 0.1 and (float(ldr[0]) > 60.0 + v.speed * 2.0 or float(ldr[1]) > v.v0 - 1.0):
+				target = cur - 1
+	if target == cur or not _lc_safe(v, target, must, obstacles):
+		return
+	v.lane_from = cur
+	v.lane = target
+	v.lc_side = 1 if target > cur else -1
+	v.changing = LC_TIME
+	v.lc_cooldown = (10.0 if heavy else 5.0) if not must else 2.0
+	v.lane_changes += 1
 
 
 ## Motion, every physics tick: speed from the last decision, along the lane, onto the next edge.
@@ -575,8 +771,11 @@ func _advance(v: TrafficVehicle, delta: float) -> bool:
 	v.age += delta
 	v.s += v.speed * delta
 	# lane offset moves smoothly to its target (lane counts change along the road)
+	if v.changing > 0.0:
+		v.changing = maxf(0.0, v.changing - delta)
 	var off0 := v.offset
-	v.offset = move_toward(v.offset, lane_offset(v.ref, v.lane), 1.2 * delta)
+	var lat_v := clampf(0.7 + v.speed * 0.035, 0.7, 1.5)
+	v.offset = move_toward(v.offset, lane_offset(v.ref, v.lane), lat_v * delta)
 	var ds := v.speed * delta
 	var slope := (v.offset - off0) / ds if ds > 0.01 else 0.0
 	v.off_slope = lerpf(v.off_slope, slope, clampf(delta * 4.0, 0.0, 1.0))
@@ -588,6 +787,7 @@ func _advance(v: TrafficVehicle, delta: float) -> bool:
 		v.prev_ref = v.ref
 		v.ref = v.path.pop_front()
 		v.lane = clampi(v.lane, 0, lanes_of(v.ref) - 1)
+		v.lane_from = clampi(v.lane_from, 0, lanes_of(v.ref) - 1)
 		_extend_path(v)
 		L = _geom(v.ref).len
 	return true
@@ -598,6 +798,8 @@ func _advance(v: TrafficVehicle, delta: float) -> bool:
 ## right for the exit (only once it is close). Slip roads: towards the slip road when it leaves,
 ## left when merging onto the main road.
 func _signal(v: TrafficVehicle) -> int:
+	if v.changing > 0.6:
+		return v.lc_side
 	if v.prev_ref >= 0 and v.s < 12.0:
 		var now := _turn_side(v.prev_ref, v.ref)
 		if now != 0:
