@@ -300,6 +300,7 @@ def run(B, out_path=None):
     t0 = time.time()
     markings(B, add, tested, tested_many)
     junction_boxes(B, add, tested)
+    surface_sweep(B, add, tested_many)
     print(f"  checks: markings ({time.time() - t0:.0f}s)", flush=True)
     place_rows = placement(B, add)
     print_placement(place_rows)
@@ -656,6 +657,12 @@ def markings(B, add, tested, tested_many):
         np.minimum.at(best_dz, gp[first], gdz[first])
     if elev.any():
         np.minimum.at(best_dz, pi[elev], dz[elev])
+    # a line of a built road is at home on that road even where its quad centre lies a few cm outside the
+    # ribbon's outline (stacked roads: the only surface "found" there was the road underneath)
+    own = np.nonzero((SRC == 0) & (ROADI >= 0) & r_elev[np.maximum(ROADI, 0)])[0]
+    if len(own):
+        h_own = _road_h(B, ROADI[own], cen[own])
+        best_dz[own] = np.minimum(best_dz[own], np.abs(zq[own] - r_yoff[ROADI[own]] - h_own))
     ok = best_dz <= TOL_Z
     has = np.isfinite(best_dz)
     jn = [J["p"] for J in getattr(B, "junctions", [])]
@@ -1023,3 +1030,61 @@ def print_placement(rows):
         print(f"    {r['source']:46s} {f:12,.0f}{u} found {p:12,.0f}{u} placed{pct}", flush=True)
         for why, v in sorted(r["skipped"].items(), key=lambda kv: -kv[1]):
             print(f"        - {why}: {v:,.0f}{u}", flush=True)
+
+
+def surface_sweep(B, add, tested_many):
+    """Every lane of the draped roads over the surface that is actually drawn (surface.lane_sweep): where
+    the surface is not the road's own profile (markings / traffic float or sink there), and steps in the
+    surface where the lane passes from one road's surface onto another's. One problem per road and kind,
+    at the worst point. (Steps within a road's own profile are the slope / bump checks' business.)"""
+    import surface
+    roads = B.R.roads
+    if not hasattr(B, "road_prio"):
+        return
+
+    def half_of(i, r):
+        if r["tags"].get("highway") in NOT_DRIVEN or r["cls"] in SLOW:
+            return None
+        n = max(1, int(r.get("lanes", 1)))
+        lw = r["width"] / n
+        return [(k + 0.5) * lw - r["width"] / 2 for k in range(n)]
+    out, n_pts = surface.lane_sweep(roads, B.road_polys, B.road_lines, B.road_prio, half_of,
+                                    log=lambda m: print(m, flush=True))
+    idx = np.array([i for i, r in enumerate(roads) if len(r.get("c", ())) >= 2 and not r.get("elev")
+                    and r.get("H", 0) == 0 and not B.road_polys[i].is_empty], dtype=np.int64)
+    worst = {}
+    n_off = n_step = 0
+    if out:
+        tree = shapely.STRtree(np.asarray([B.road_polys[i] for i in idx], dtype=object))
+        st = [o for o in out if o[5] == "step"]
+        own_step = set()
+        if st:
+            P = np.array([(o[1], o[2]) for o in st])
+            hd = np.radians([o[4] for o in st])
+            P2 = P + 4.0 * np.c_[np.sin(hd), np.cos(hd)]
+            _, o1 = surface.resolve(roads, B.road_lines, B.road_prio, idx, None, P, tree=tree)
+            _, o2 = surface.resolve(roads, B.road_lines, B.road_prio, idx, None, P2, tree=tree)
+            own_step = {k for k, o in enumerate(st) if o1[k] == o[0] and o2[k] == o[0]}
+        k_st = 0
+        for o in out:
+            if o[5] == "step":
+                k_st += 1
+                if k_st - 1 in own_step:
+                    continue
+                n_step += 1
+            else:
+                n_off += 1
+            key = (o[0], o[5])
+            if key not in worst or abs(o[6]) > abs(worst[key][6]):
+                worst[key] = o
+    for (i, kind), o in worst.items():
+        r = roads[i]
+        main = r["cls"] in MAIN_CLS
+        if kind == "step":
+            msg = f"{_name(r)}: the surface steps {abs(o[6]):.2f} m within 4 m where the lane passes onto another road"
+        else:
+            msg = (f"{_name(r)}: the surface is {abs(o[6]):.2f} m {'above' if o[6] > 0 else 'below'} the road's own "
+                   f"height (another road's surface wins here)")
+        add("surface", "error" if main and abs(o[6]) > 0.45 else "warn", o[1], o[2], o[3], round(o[4], 1), msg, (i,))
+    tested_many("surface: lanes without a step between two roads (0.45 m / 4 m)", n_pts, n_step)
+    tested_many("surface: drawn surface = the road's own height (0.25 m)", n_pts, n_off)

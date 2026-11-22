@@ -252,6 +252,42 @@ def slip_road_merge():
 
 
 @minimap
+def side_road_on_slope():
+    """A side street coming down from higher ground onto a main road: inside the main road's surface the
+    side street takes the main road's height (one surface per place), so nothing floats or steps."""
+    o = Osm()
+    o.way(line((-300, 0), (0, 0), (120, 0), (300, 0)), highway="secondary", name="Hoofdweg")
+    side = o.way(line((0, 0), (0, -14)), highway="residential", name="Dijkstraat")     # two pieces: the
+    o.way(line((0, -14), (0, -200)), highway="residential", name="Dijkstraat")           # joint must stay closed
+    o.way(line((120, 0), (160, 60), (160, 250)), highway="tertiary", name="Schuinweg")
+
+    def ground(e, n):
+        return 0.02 * e + 0.9 * (1.0 - np.tanh((n + 5.0) / 3.0)) + 0.6 * (1.0 + np.tanh((n - 6.0) / 4.0))
+    exp = {"errors": {}, "checks": [
+        ("no surface problems (drawn surface = road heights)", lambda B, P: not any(p["kind"] == "surface" for p in P)),
+        ("road pieces still meet (no joint problems, warnings included)", lambda B, P: not any(p["kind"] == "joint" for p in P)),
+        ("the side street is at the main road's height at its edge", lambda B, P: abs(
+            h_at(road(B, side), 0, -2.5) - h_at(road(B, lambda r: r["tags"].get("name") == "Hoofdweg"), 0, 0)) < 0.05)]}
+    return o, SynthTerrain(ground=ground), exp
+
+
+@minimap
+def stacked_roads():
+    """A viaduct running along above a service road for 80 m, never crossing it (audit finding 5): the
+    deck still has to clear the road underneath."""
+    o = Osm()
+    lo = o.way(line((-300, 0), (300, 0)), highway="tertiary", name="Onderlangs")
+    o.way(line((-600, 50), (-260, 16)), highway="secondary", oneway="yes", name="Viaduct")
+    o.way(line((-260, 16), (-60, 1), (60, 1), (260, 16)), highway="secondary", oneway="yes", name="Viaduct",
+          bridge="yes", layer=1)
+    o.way(line((260, 16), (600, 50)), highway="secondary", oneway="yes", name="Viaduct")
+    exp = {"errors": {}, "checks": [
+        ("the deck clears the road it runs above (>= 4.5 m)", lambda B, P: h_at(
+            road(B, lambda r: r["tags"].get("bridge") == "yes"), 0, 1) - h_at(road(B, lo), 0, 0) >= 4.5)]}
+    return o, SynthTerrain(), exp
+
+
+@minimap
 def roundabout():
     """A single-lane roundabout with four two-way legs: made circular, legs meet it at one height."""
     o = Osm()

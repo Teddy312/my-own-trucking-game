@@ -543,8 +543,7 @@ When the user reports a bug:
   now LineString(r["c"]) (ends are pinned to the OSM nodes by smooth_line); checks.markings still tolerates 0.6 m;
   (2) r["rel"] / r["elev"] were set in finish() only: Builder._set_rel(r) now refreshes them at the end of _profile_pass
   (changed roads) and in _blend_merges; r["n"] / r["s"] refreshed after the lat_refs offset in _link_roads; one SLOW list
-  (rules.SLOW; drivespace keeps its own kinds). Still open (rebuilds A/B in the audit doc): (3) no single surface-height function: drape = highest class,
-  markings / graph / signs = own road (bump check 3 errors vs 162 sweep step errors on main roads); (4) heights = ~10
+  (rules.SLOW; drivespace keeps its own kinds). (3) one surface rule: see "One surface per place" below. Still open: (4) heights = ~10
   passes with 7 slope limits and 4 node-height definitions; (5) _level_crossings only knows centre lines crossing on
   different layers (parallel / stacked roads missed). Where the errors are: 86 % of main-road sweep errors on 29 % of the
   length (two-level crossings 39 %, built ramps/troughs 28 %, built-meets-draped seams 19 %); estimated decks near 16 %.
@@ -561,6 +560,28 @@ When the user reports a bug:
   better / worse against the previous score file in that folder (a different --only set is flagged); fold in a
   sweep / spot / bot / minimaps result with `scoreboard.py <score> --sweep .. --spots .. --bot .. --minimaps ..
   [--compare old]`. tools/audit/replay_profile.py [current|other build_map.py] [pkl]: the profile pass offline (~3 min).
+- One surface per place (2026-11-22, audit rebuild A part 1, tools/map/surface.py). resolve(roads, lines, prio, idx,
+  polys, pts) = THE surface rule (most important draped road, then nearest centre line; prio = GROUP_PRIO x 10 +
+  RANK = B.road_prio, also on tile jobs); Builder._heights calls it. conform() runs right after _blend_merges: every
+  draped road (not elev, H 0), from the most to the least important, takes the height of the draped road of a
+  HIGHER prio (equal roads crossing are left alone: forcing one flat across the other made kinks) whose surface its centre-line vertices lie in (+ one vertex beyond the edge, never
+  a free end unless that road really meets it at the node); the straight-on continuation of the same road and
+  differences > 2 m are left alone; it leaves the conformed stretch on a cubic vertical curve (value + slope
+  matched) back to its own profile within 15-60 m (|delta| / 2 %), free ends pinned. rel is refreshed, elev stays
+  (they stay draped). So markings, signs, graph (AI, GPS), drive space - which follow a road's own profile - agree
+  with the drawn ground. surface.lane_sweep() (checks.surface_sweep, kind "surface", in batches of 250k points):
+  every lane of the draped non-service roads over the resolved surface at 2 m: "off" = surface > 0.25 m from the
+  road's own height, "step" = > 0.45 m in 4 m where the lane passes onto another road (steps inside one road's own
+  profile are the slope / bump checks'); one problem per road + kind, rule tests "surface: ...".
+  Stacked roads (audit finding 5): Builder._stacked(i, line_tree) = roads on another layer that structure i runs
+  over / under without the centre lines crossing (i's centre line >= 8 m inside the other's carriageway - 1 m, no
+  shared end node); they count in _structure_height (diff_down), _deck_profile (deck lying on the road below =
+  unseen -> heuristic) and _level_crossings (3 points per pair). Rotterdam: 5 pairs. Report-tile build vs the
+  build before (whole-map checks): markings at the wrong height 851 -> 716, marking errors 75 -> 63, joints 2/5 ->
+  2/6, bumps 0/19 -> 1/34 (side roads entering a main road on a slope), 28k roads conformed; lane sweep 175 steps,
+  298 of 4.9 M points off; report spots 23 -> 22 failing. The scoreboard caught two regressions on the way (fades
+  reaching a road's far end: joints 2 -> 15; equal roads forced flat: bumps). checks.markings: a built
+  road's own line is tested against that road (stacked false alarms). minimaps: side_road_on_slope, stacked_roads.
 - Clearance for every layer (2026-11-21, Jessie's clearance reports 15-19-10 .. 15-25-02 + skybridge 15-39-49):
   _compute_heights: steps/elevators are never decks (H 0, ramps at the steps' grade: rulebook steps max_grade.normal
   0.5); cycle/foot tunnels sit free height + light deck + clearance.slow_tunnel_cover (0.4) below the ground (~3.5 m,

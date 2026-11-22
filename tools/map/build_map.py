@@ -68,6 +68,7 @@ from terrain import GRID_CRS  # noqa: E402
 from yards import yard_heights  # noqa: E402
 import patches  # noqa: E402
 import rules  # noqa: E402
+import surface  # noqa: E402
 import junctions  # noqa: E402
 import swept  # noqa: E402
 import infra  # noqa: E402
@@ -969,6 +970,14 @@ class Builder:
         self.road_tree = shapely.STRtree(self.road_polys)
         self.road_lines = np.array([LineString(r["c"]) if len(r["c"]) >= 2 else r["line"] for r in R.roads])
         self._blend_merges()          # needs road_polys + road_lines; before anything uses the heights
+        # one surface per place (tools/map/surface.py): a draped road running onto a more important draped
+        # road's surface takes that road's height, so markings, signs, the road graph and the drive space
+        # (which all follow a road's own profile) agree with the ground that is drawn there
+        self.road_prio = np.array([GROUP_PRIO[ROAD[r["cls"]][2]] * 10 + RANK.get(r["cls"], 0) for r in R.roads])
+        t0 = time.time()
+        n_conf = len(surface.conform(R.roads, self.road_polys, self.road_lines, self.road_prio,
+                                     log=lambda m: print(m, flush=True)))
+        rules.log_counts[("profile", "surface_conform", "roads")] += n_conf
         # drive space (tools/map/drivespace.py): nothing may be placed inside a road's drive space
         drivespace.stats.clear()
         self.ds = drivespace.DriveSpace(self)
@@ -1939,6 +1948,12 @@ class Builder:
                 diff_down = max(diff_down, layer - ol)
             elif ol > layer:
                 crosses_above = True
+        for j, _on in self._stacked(i, line_tree):       # stacked along another road without crossing it
+            ol = eff_layer(self.R.roads[j]["tags"])
+            if ol < layer:
+                diff_down = max(diff_down, layer - ol)
+            elif ol > layer:
+                crosses_above = True
         if rail_tree is not None and len(rail_tree.query(line, predicate="crosses")):
             if layer > 0:
                 diff_down = max(diff_down, layer)
@@ -2064,6 +2079,19 @@ class Builder:
                     self._deck_unseen.append((r["tags"].get("ref") or r["tags"].get("name", ""), round(float(s[-1])),
                                               t2.get("highway"), round(dk - gk, 1), [round(pt.x), round(pt.y)]))
                     return None
+        # the same for a road the deck runs above without crossing it (stacked, see _stacked)
+        for j, on in self._stacked(i, self._line_tree):
+            r2 = self.R.roads[j]
+            if eff_layer(r2["tags"]) >= my_layer or r2["tags"].get("tunnel") not in (None, "no"):
+                continue
+            gk = np.interp(shapely.line_locate_point(LineString(r2["c"]), shapely.points(c[on])), r2["s"], r2["g"])
+            dk = np.maximum(out, floor)[on]
+            seen = d[on][np.isfinite(d[on])]
+            if np.any(dk < gk + 3.5) and (not len(seen) or float(np.median(seen)) < float(np.mean(gk)) + 1.5):
+                self._deck_unseen.append((r["tags"].get("ref") or r["tags"].get("name", ""), round(float(s[-1])),
+                                          "stacked over " + str(r2["tags"].get("highway")), round(float((dk - gk).min()), 1),
+                                          [round(float(x)) for x in c[on[len(on) // 2]]]))
+                return None
         if np.any(out < floor - 0.5):
             self._deck_raised = getattr(self, "_deck_raised", [])
             k = int(np.argmin(out))
@@ -2073,6 +2101,35 @@ class Builder:
 
     SLOW = rules.SLOW
 
+    def _stacked(self, i, line_tree):
+        """Roads on another layer that structure i runs over / under without their centre lines crossing
+        (audit finding 5: a busway under a viaduct alongside it, a service road below a deck, interchange
+        stacks): [(road j, indices of i's centre-line vertices lying well inside j's carriageway)].
+        Roads that meet i at a node are ramps of one junction, not a stack."""
+        cache = self.__dict__.setdefault("_stack_cache", {})
+        if i in cache:
+            return cache[i]
+        roads = self.R.roads
+        r = roads[i]
+        out = []
+        t = r["tags"]
+        if len(r.get("c", ())) >= 2 and (t.get("bridge") not in (None, "no") or t.get("tunnel") not in (None, "no")):
+            li = eff_layer(t)
+            ci = np.asarray(r["c"])
+            ends_i = {(round(q[0], 1), round(q[1], 1)) for q in (r["line"].coords[0], r["line"].coords[-1])}
+            for j in line_tree.query(r["line"], predicate="dwithin", distance=1.0):
+                rj = roads[j]
+                if j == i or len(rj.get("c", ())) < 2 or eff_layer(rj["tags"]) == li or r["line"].crosses(rj["line"]):
+                    continue
+                if ends_i & {(round(q[0], 1), round(q[1], 1)) for q in (rj["line"].coords[0], rj["line"].coords[-1])}:
+                    continue
+                d = shapely.distance(shapely.points(ci), LineString(rj["c"]))
+                on = np.nonzero(d < max(rj["width"] / 2 - 1.0, 0.5))[0]
+                if len(on) >= 2 and r["s"][on[-1]] - r["s"][on[0]] >= 8.0:
+                    out.append((int(j), on))
+        cache[i] = out
+        return out
+
     def _level_crossings(self, line_tree, rail_tree):
         """Every point where two roads at different layers cross, or a road on a bridge crosses a
         railway: (upper road, lower road or -1 for rail, (e, n), s on upper, s on lower,
@@ -2081,6 +2138,8 @@ class Builder:
         out = []
         cls_ = [LineString(r["c"]) if len(r["c"]) >= 2 else r["line"] for r in roads]
         layer = [eff_layer(r["tags"]) for r in roads]
+        crossed = set()
+        n_stack = 0
         for i, r in enumerate(roads):
             if len(r["c"]) < 2:
                 continue
@@ -2096,6 +2155,18 @@ class Builder:
                     mh = _metres(roads[jl]["tags"].get("maxheight"))
                     nn, nm = rules.clearance(roads[iu]["cls"], roads[jl]["cls"], mh)
                     out.append((iu, jl, (pt.x, pt.y), cls_[iu].project(pt), cls_[jl].project(pt), nm, nn))
+            for j, on in self._stacked(i, line_tree):
+                if (min(i, j), max(i, j)) in crossed:
+                    continue
+                crossed.add((min(i, j), max(i, j)))
+                iu, jl = (i, j) if layer[i] > layer[j] else (j, i)
+                mh = _metres(roads[jl]["tags"].get("maxheight"))
+                nn, nm = rules.clearance(roads[iu]["cls"], roads[jl]["cls"], mh)
+                ci = np.asarray(r["c"])
+                for k in sorted({int(on[0]), int(on[len(on) // 2]), int(on[-1])}):
+                    pt = shapely.Point(ci[k])
+                    out.append((iu, jl, (pt.x, pt.y), cls_[iu].project(pt), cls_[jl].project(pt), nm, nn))
+                    n_stack += 1
             if rail_tree is not None and layer[i] > 0:
                 for k in rail_tree.query(r["line"], predicate="crosses"):
                     x = r["line"].intersection(self.R.rails[k])
@@ -2105,6 +2176,9 @@ class Builder:
                         if pt.geom_type == "Point":
                             nn, nm = rules.clearance(r["cls"], rk)
                             out.append((i, -1, (pt.x, pt.y), cls_[i].project(pt), 0.0, nm, nn))
+        if n_stack:
+            print(f"  clearance: {n_stack} extra points where a structure runs over / under another road "
+                  f"without their centre lines crossing ({len(crossed)} pairs)", flush=True)
         return out
 
     def _compute_heights(self):
@@ -3674,6 +3748,7 @@ class Builder:
         J.R.roads = [{k: self.R.roads[i][k] for k in ("c", "cls", "elev", "h", "s", "H")} for i in ids]
         J.road_polys = [self.road_polys[i] for i in ids]
         J.road_lines = self.road_lines[ids] if ids else np.array([], dtype=object)
+        J.road_prio = self.road_prio[ids] if ids else np.zeros(0, dtype=np.int64)
         J.rail_polys = clip(self._query(self.rail_tree, self.rail_polys, tb))
         J.R.land_extra = clip(self._query(self.extra_tree, self.R.land_extra, tb))
         J.R.trees_src = clip(self._query(self.trees_tree, self.R.trees_src, tb))
@@ -3733,27 +3808,13 @@ class Builder:
             yard_heights(yards, pts, h, np.zeros(len(pts), bool))
             return h
         pp = shapely.points(pts)
-        polys = np.array(cand_polys if cand_polys is not None else [self.road_polys[i] for i in ground_idx],
-                         dtype=object)
-        tree = shapely.STRtree(polys)
-        pi, ti = tree.query(pp, predicate="dwithin", distance=0.05)
-        if not len(pi):
+        polys = cand_polys if cand_polys is not None else [self.road_polys[i] for i in ground_idx]
+        # the one surface rule (tools/map/surface.py): most important road, then the nearest centre line
+        hr, owner = surface.resolve(self.R.roads, self.road_lines, self.road_prio, ground_idx, polys, pts)
+        on_road = owner >= 0
+        if not on_road.any():
             return h
-        lines = self.road_lines[ground_idx]
-        prio = np.array([GROUP_PRIO[ROAD[self.R.roads[i]["cls"]][2]] * 10 + RANK.get(self.R.roads[i]["cls"], 0)
-                         for i in ground_idx])
-        dist = shapely.distance(lines[ti], pp[pi])
-        order = np.lexsort((dist, -prio[ti], pi))       # per point: best candidate first
-        pi, ti = pi[order], ti[order]
-        first = np.r_[True, pi[1:] != pi[:-1]]
-        pi, ti = pi[first], ti[first]
-        s = shapely.line_locate_point(lines[ti], pp[pi])
-        for j in np.unique(ti):
-            r = self.R.roads[ground_idx[j]]
-            mm = ti == j
-            if len(r["s"]) >= 2:
-                h[pi[mm]] = np.interp(s[mm], r["s"], r["h"])
-        on_road = np.isin(np.arange(len(pts)), pi)
+        h[on_road] = hr[on_road]
         self._embankments(pts, pp, h, on_road)
         yard_heights(yards, pts, h, on_road)
         self._over_tunnels(pp, h)
