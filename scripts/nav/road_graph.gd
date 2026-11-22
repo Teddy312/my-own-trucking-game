@@ -35,6 +35,9 @@ var e_width: PackedByteArray       # paved width in dm (version 2+, else empty)
 var e_lane_w: PackedByteArray      # lane width in dm (version 2+)
 var pts: PackedFloat32Array        # x, y, h
 var pt_half: PackedByteArray       # per point: half the width of the lanes as built, 0.1 m (version 3+)
+var node_box: PackedInt32Array     # per node: junction box id (one intersection = one box), -1 = none (version 4+)
+var e_turn_f: PackedInt32Array     # per edge: names index of its turn lanes in the stored direction (version 4+)
+var e_turn_b: PackedInt32Array     # ... and against it
 var names: Array = []
 var out_refs: Array = []           # per node: Array of refs leaving it
 var _grid := {}                    # Vector2i -> Array of edges
@@ -75,6 +78,10 @@ static func load_file(path: String) -> RoadGraph:
 	g.names = JSON.parse_string(f.get_buffer(names_len).get_string_from_utf8())
 	if version >= 3:
 		g.pt_half = f.get_buffer(npts)
+	if version >= 4:
+		g.node_box = f.get_buffer(g.node_count * 4).to_int32_array()
+		g.e_turn_f = f.get_buffer(n * 4).to_int32_array()
+		g.e_turn_b = f.get_buffer(n * 4).to_int32_array()
 	g._weld_joints()
 	g._index()
 	return g
@@ -221,6 +228,141 @@ func half_at(i: int) -> float:
 func shape_index(ref: int, k: int) -> int:
 	var e := ref >> 1
 	return e_p0[e] + (k if ref & 1 == 0 else e_np[e] - 1 - k)
+
+
+# --- junction boxes + turn lanes (graph version 4) ---------------------------------------------
+
+## Junction box of a node: all the nodes of one intersection (dual carriageways, turn lanes, slip
+## lanes) share an id; -1 = an ordinary node or an older map.
+func box_of(node: int) -> int:
+	return node_box[node] if node < node_box.size() else -1
+
+
+## Lanes in the travel direction of ref (two-way roads: half).
+func lanes_dir(ref: int) -> int:
+	var e := ref >> 1
+	var n := maxi(1, e_lanes[e])
+	if e_flags[e] & ONEWAY == 0:
+		n = maxi(1, n / 2)
+	return n
+
+
+## OSM turn lanes in the travel direction of ref, left to right ("left", "through;right", ...);
+## empty when not mapped.
+func turn_lanes(ref: int) -> PackedStringArray:
+	var e := ref >> 1
+	if e >= e_turn_f.size():
+		return PackedStringArray()
+	var i := e_turn_f[e] if ref & 1 == 0 else e_turn_b[e]
+	var s: String = names[i] if i < names.size() else ""
+	return s.split("|") if s != "" else PackedStringArray()
+
+
+## Direction of travel over the last / first d metres of ref (grid x east, y north).
+func dir_end(ref: int, d := 12.0) -> Vector2:
+	var e := ref >> 1
+	var n := e_np[e]
+	var b := point(shape_index(ref, n - 1))
+	for k in range(n - 2, -1, -1):
+		var a := point(shape_index(ref, k))
+		if Vector2(a.x, a.y).distance_to(Vector2(b.x, b.y)) > d or k == 0:
+			return Vector2(b.x - a.x, b.y - a.y).normalized()
+	return Vector2.RIGHT
+
+
+func dir_start(ref: int, d := 12.0) -> Vector2:
+	var e := ref >> 1
+	var n := e_np[e]
+	var a := point(shape_index(ref, 0))
+	for k in range(1, n):
+		var b := point(shape_index(ref, k))
+		if Vector2(a.x, a.y).distance_to(Vector2(b.x, b.y)) > d or k == n - 1:
+			return Vector2(b.x - a.x, b.y - a.y).normalized()
+	return Vector2.RIGHT
+
+
+const SIDE_LEFT := 1
+const SIDE_RIGHT := -1
+const SIDE_THROUGH := 0
+const SIDE_UTURN := 2
+
+## The turn a route makes through the junction box that ref runs into: one decision per
+## intersection, however many nodes and short connectors it is made of. `after` = the refs that
+## follow ref on the route. {} when ref doesn't enter a box (or the route ends inside it), else
+## {box, side (SIDE_*), angle (deg, + = left), exit (ref leaving the box), count (refs inside)}.
+func box_turn(ref: int, after: Array) -> Dictionary:
+	var b := box_of(to_node(ref))
+	if b < 0 or box_of(from_node(ref)) == b:
+		return {}
+	var k := 0
+	while k < after.size():
+		var r: int = after[k]
+		if box_of(to_node(r)) != b:
+			var din := dir_end(ref)
+			var dout := dir_start(r)
+			var ang := rad_to_deg(atan2(din.cross(dout), din.dot(dout)))
+			var side := SIDE_THROUGH
+			if absf(ang) > 150.0:
+				side = SIDE_UTURN
+			elif absf(ang) > 35.0:
+				side = SIDE_LEFT if ang > 0.0 else SIDE_RIGHT
+			# a gentle bend the mapped turn lanes call straight on (no lane for that side, but
+			# through lanes): the road itself bends there
+			if (side == SIDE_LEFT or side == SIDE_RIGHT) and absf(ang) < 60.0 and _has_turn(ref, SIDE_THROUGH) \
+					and not _has_turn(ref, side):
+				side = SIDE_THROUGH
+			return {"box": b, "side": side, "angle": ang, "exit": r, "count": k}
+		k += 1
+	return {}
+
+
+## True when ref's mapped turn lanes (fitting its lane count) have a lane for `side`.
+func _has_turn(ref: int, side: int) -> bool:
+	var tl := turn_lanes(ref)
+	if tl.size() != lanes_dir(ref):
+		return false
+	for l: String in tl:
+		for w: String in l.split(";"):
+			if _turn_word(w, side):
+				return true
+	return false
+
+
+static func _turn_word(w: String, side: int) -> bool:
+	match side:
+		SIDE_LEFT: return w.ends_with("left") and not w.begins_with("merge")
+		SIDE_RIGHT: return w.ends_with("right") and not w.begins_with("merge")
+		SIDE_UTURN: return w == "reverse"
+	return w == "through" or w == "" or w == "none" or w.begins_with("merge")
+
+
+## Lanes of ref (0 = rightmost) to be in for a turn to `side` at its end, as (lowest, highest):
+## from the mapped turn lanes when they fit the lane count, else left turns from the left lane,
+## right turns from the right lane, straight on from any lane.
+func lanes_for(ref: int, side: int) -> Vector2i:
+	var n := lanes_dir(ref)
+	if n <= 1:
+		return Vector2i(0, 0)
+	var tl := turn_lanes(ref)
+	if tl.size() == n:
+		var lo := -1
+		var hi := -1
+		for i in n:
+			var ok := false
+			for w: String in tl[i].split(";"):
+				ok = ok or _turn_word(w, side)
+			if ok:
+				var ln := n - 1 - i
+				lo = ln if lo < 0 else mini(lo, ln)
+				hi = maxi(hi, ln)
+		if lo >= 0:
+			return Vector2i(lo, hi)
+		if side == SIDE_UTURN:
+			return lanes_for(ref, SIDE_LEFT)
+	match side:
+		SIDE_LEFT, SIDE_UTURN: return Vector2i(n - 1, n - 1)
+		SIDE_RIGHT: return Vector2i(0, 0)
+	return Vector2i(0, n - 1)
 
 
 func name_of(e: int) -> String:

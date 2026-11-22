@@ -170,6 +170,15 @@ def export(B, path, base_e, base_n):
             name_id[nm] = len(names)
             names.append(nm)
         spd = speed_of(t, r["cls"])
+        # turn lanes per travel direction of the stored edge (v4; OSM lists them left to right)
+        tf = t.get("turn:lanes:forward") or (t.get("turn:lanes") if r["oneway"] else "") or ""
+        tb = t.get("turn:lanes:backward") or ""
+        if rev:
+            tf, tb = (t.get("turn:lanes") or t.get("turn:lanes:backward") or ""), ""
+        for s_ in (tf, tb):
+            if s_ not in name_id:
+                name_id[s_] = len(names)
+                names.append(s_)
         for k0, k1 in zip(cuts[:-1], cuts[1:]):
             p = _slice(c, h, s, so[k0] * scale, so[k1] * scale, hw)
             if len(p) < 2:
@@ -186,7 +195,8 @@ def export(B, path, base_e, base_n):
             lane_w = min(float(rules.normal(r["cls"], "lane_width", 3.0) or 3.0), r["width"] / max(1, r["lanes"]))
             edges.append((a, b, npts, len(p), flags, DRIVABLE.index(r["cls"]), min(r["lanes"], 255),
                           min(spd, 255), name_id[nm], length,
-                          int(np.clip(round(r["width"] * 10), 0, 255)), int(np.clip(round(lane_w * 10), 0, 255))))
+                          int(np.clip(round(r["width"] * 10), 0, 255)), int(np.clip(round(lane_w * 10), 0, 255)),
+                          name_id[tf], name_id[tb]))
             halfw.append(np.clip(np.round(p[:, 3] * 10), 0, 255).astype(np.uint8))
             p = p[:, :3]
             q = p.copy()
@@ -219,13 +229,23 @@ def export(B, path, base_e, base_n):
         kept_pts.append(p)
         kept_hw.append(w)
         off += len(p)
+    # junction box of each node (junctions.areas: the OSM nodes of one intersection), -1 = none
+    box_of = {}
+    for c_ in getattr(B, "jareas", []):
+        for k_ in c_["members"]:
+            box_of[key(B.junctions[k_]["p"])] = int(c_["id"])
+    node_box = np.full(len(nodes), -1, np.int32)
+    for k_, v_ in node_id.items():
+        if k_ in box_of:
+            node_box[v_] = box_of[k_]
+    node_box = node_box[keep_node]
     nodes = np.asarray(nodes, np.float32)[keep_node]
     pts = np.concatenate(kept_pts) if kept_pts else np.zeros((0, 3), np.float32)
     nb = json.dumps(names, ensure_ascii=False).encode("utf-8")
     with open(path, "wb") as f:
-        f.write(b"NLRG" + struct.pack("<IddIIII", 3, base_e, base_n, len(nodes), len(kept_edges), len(pts), len(nb)))
+        f.write(b"NLRG" + struct.pack("<IddIIII", 4, base_e, base_n, len(nodes), len(kept_edges), len(pts), len(nb)))
         f.write(nodes.tobytes())
-        E = list(zip(*kept_edges)) if kept_edges else [[]] * 12
+        E = list(zip(*kept_edges)) if kept_edges else [[]] * 14
         for col in (0, 1, 2, 3, 8):
             f.write(np.asarray(E[col], np.uint32).tobytes())
         f.write(np.asarray(E[9], np.float32).tobytes())
@@ -234,6 +254,46 @@ def export(B, path, base_e, base_n):
         f.write(pts.astype(np.float32).tobytes())
         f.write(nb)
         f.write((np.concatenate(kept_hw) if kept_hw else np.zeros(0, np.uint8)).tobytes())
-    total = sum(e[-1] for e in kept_edges) / 1000
+        # v4: junction box per node, turn-lane strings (names index) per edge direction
+        f.write(node_box.astype(np.int32).tobytes())
+        f.write(np.asarray(E[12], np.uint32).tobytes())
+        f.write(np.asarray(E[13], np.uint32).tobytes())
+    total = sum(e[9] for e in kept_edges) / 1000
     print(f"  road graph: {len(nodes):,} nodes, {len(kept_edges):,} edges, {total:,.0f} km, "
-          f"{len(pts):,} shape points ({len(edges) - len(kept_edges)} edges outside the main network)", flush=True)
+          f"{len(pts):,} shape points, {int((node_box >= 0).sum()):,} nodes in junction boxes, "
+          f"{sum(1 for e in kept_edges if names[e[12]] or names[e[13]]):,} edges with turn lanes ({len(edges) - len(kept_edges)} edges outside the main network)", flush=True)
+
+
+def read(path):
+    """Read a .roads file back (tests, tools): dict of numpy arrays + names."""
+    with open(path, "rb") as f:
+        d = f.read()
+    assert d[:4] == b"NLRG"
+    ver, be, bn, nn, ne, npts, nlen = struct.unpack_from("<IddIIII", d, 4)
+    o = 4 + struct.calcsize("<IddIIII")
+    G = {"version": ver, "base": (be, bn)}
+
+    def take(dt, n):
+        nonlocal o
+        a = np.frombuffer(d, dt, n, o)
+        o += a.nbytes
+        return a
+    G["nodes"] = take(np.float32, nn * 3).reshape(-1, 3)
+    for k in ("a", "b", "p0", "np", "name"):
+        G[k] = take(np.uint32, ne)
+    G["len"] = take(np.float32, ne)
+    for k in ("flags", "cls", "lanes", "speed"):
+        G[k] = take(np.uint8, ne)
+    if ver >= 2:
+        G["width_dm"] = take(np.uint8, ne)
+        G["lane_w_dm"] = take(np.uint8, ne)
+    G["pts"] = take(np.float32, npts * 3).reshape(-1, 3)
+    G["names"] = json.loads(d[o:o + nlen].decode("utf-8"))
+    o += nlen
+    if ver >= 3:
+        G["pt_half"] = take(np.uint8, npts)
+    if ver >= 4:
+        G["node_box"] = take(np.int32, nn)
+        G["turn_f"] = take(np.uint32, ne)
+        G["turn_b"] = take(np.uint32, ne)
+    return G

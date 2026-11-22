@@ -249,7 +249,9 @@ func _build_path(refs: PackedInt32Array, start: Dictionary, goal: Dictionary) ->
 			var q: Vector3 = pieces[k]
 			if k == 0 and i > 0:
 				var jump := Vector2(q.x - pts[pts.size() - 1].x, q.y - pts[pts.size() - 1].y).length()
-				joins.append([pts.size(), jump, i - 1])
+				# pieces that meet exactly share this point (it is skipped below): the junction is the
+				# point already there, not the next one (that put instructions a whole segment late)
+				joins.append([pts.size() - 1 if jump < 0.05 else pts.size(), jump, i - 1])
 			if pts.size() > 0 and Vector2(q.x - pts[pts.size() - 1].x, q.y - pts[pts.size() - 1].y).length() < 0.05:
 				continue
 			pts.append(q)
@@ -391,6 +393,37 @@ func _make_maneuvers(refs: PackedInt32Array, junctions: Array) -> void:
 			maneuvers.append({"s": s, "text": txt, "kind": "roundabout"})
 			i = j + 1
 			continue
+		# one intersection = one instruction: a junction box (dual carriageways, turn lanes) is many
+		# nodes in the graph, but the driver makes one turn there
+		var bt := {} if in_round else graph.box_turn(r_in, Array(refs.slice(k + 1, k + 14)))
+		if not bt.is_empty():
+			var j2 := i
+			while j2 + 1 < junctions.size() and int(junctions[j2 + 1][1]) <= k + int(bt.count):
+				j2 += 1
+			var side: int = bt.side
+			var ex: int = bt.exit
+			var nm := graph.name_of(ex >> 1)
+			var onto2 := (" onto " + nm) if nm != "" and nm != graph.name_of(e_in) else ""
+			var m := {}
+			var soft := absf(float(bt.angle)) < 60.0
+			var n_l := graph.lanes_dir(r_in)
+			var lr := graph.lanes_for(r_in, side)
+			match side:
+				RoadGraph.SIDE_LEFT: m = {"s": s, "text": ("Bear left" if soft else "Turn left") + onto2, "kind": "bear_left" if soft else "left"}
+				RoadGraph.SIDE_RIGHT: m = {"s": s, "text": ("Bear right" if soft else "Turn right") + onto2, "kind": "bear_right" if soft else "right"}
+				RoadGraph.SIDE_UTURN: m = {"s": s, "text": "Make a U-turn", "kind": "uturn"}
+				_:
+					# straight over: only worth saying when the mapped lanes send some lanes elsewhere
+					if graph.turn_lanes(r_in).size() == n_l and lr.y - lr.x + 1 < n_l:
+						m = {"s": s, "text": "Go straight on", "kind": "straight"}
+			if not m.is_empty():
+				if n_l >= 2 and lr.y - lr.x + 1 < n_l:
+					m["lanes"] = [lr.x, lr.y, n_l]
+					m["hint"] = _lane_hint(lr, n_l)
+					m.text += " (" + m.hint + ")"
+				maneuvers.append(m)
+			i = j2 + 1
+			continue
 		if in_round or options.size() <= 1:
 			i += 1
 			continue
@@ -443,6 +476,13 @@ func _make_maneuvers(refs: PackedInt32Array, junctions: Array) -> void:
 		else:
 			merged.append(m)
 	maneuvers = merged
+
+
+## "left lane", "2 right lanes", "middle lane" for lanes lr (0 = rightmost) out of n.
+static func _lane_hint(lr: Vector2i, n: int) -> String:
+	var cnt := lr.y - lr.x + 1
+	var side := "left" if lr.y == n - 1 else ("right" if lr.x == 0 else "middle")
+	return ("%s lane" % side) if cnt == 1 else ("%d %s lanes" % [cnt, side])
 
 
 func _next_major_name(refs: PackedInt32Array, from: int) -> String:

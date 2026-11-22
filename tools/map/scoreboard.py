@@ -77,7 +77,12 @@ def compare(old, new, show_same=False):
     a, b = old.get("score", {}), new.get("score", {})
     keys = sorted(set(a) | set(b), key=lambda k: (":error" not in k, not k.startswith("sweep"), k))
     better = worse = 0
+    fam = lambda k: k.split(":")[0]
+    fams_a, fams_b = {fam(k) for k in a}, {fam(k) for k in b}
     for k in keys:
+        # a family (sweep, spots, bot, minimaps) measured on one side only says nothing
+        if fam(k) not in fams_a or fam(k) not in fams_b:
+            continue
         x, y = a.get(k, 0), b.get(k, 0)
         if x == y and not show_same:
             continue

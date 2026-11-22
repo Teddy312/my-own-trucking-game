@@ -17,7 +17,7 @@ At the start of a session and before starting the next work-order item: db_list 
 updatedAt newer than the last check below, and search the project's chats (recent_chats / conversation_search
 "brainstorm") for new decisions. Fold changes into the work order in the project doc
 `claude/architecture-and-setup.md`, tell Jessie what changed, then update the date here.
-Last check: 2026-11-21 21:10 UTC (board: nothing new; brainstorm chat: Jessie asked for a generator audit with Fable 5.2 instead of a rewrite -> done, project doc `claude/generator-audit.md`, proposed order waits for her go-ahead).
+Last check: 2026-11-22 09:40 UTC (board + chats: nothing new since the audit; Jessie approved the audit order, steps 1-3 done).
 
 ## Bug reports
 The user presses B in-game (not F8: the Godot editor uses F7-F9 to pause/stop the game). Reports land in
@@ -242,6 +242,26 @@ When the user reports a bug:
   jumps). Offline: NLMAP_DUMP_PROFILE=<pkl> dumps the pass input (/tmp/jx/prof_replay.py pattern, ~3 min).
 - Road graph v2 (.roads): + u8 width_dm, u8 lane_width_dm per edge (RoadGraph.width_of / lane_width_of; 0 on v1).
   v3 (2026-11-21): + u8 drive half-width per shape point after the names (RoadGraph.half_at, -1 on older maps).
+  v4 (2026-11-22): + junction box per node and turn lanes per edge (see "Junction boxes in the road graph").
+- Junction boxes in the road graph (2026-11-22, audit rebuild A part 2). Graph v4: + i32 node_box per node (id of its
+  B.jareas box, -1), + u32 x2 per edge = names index of its OSM turn lanes in the stored direction / against it
+  (turn:lanes[:forward|:backward], left to right, "" = none). road_graph.read(path) reads a .roads file in Python.
+  Rotterdam: 6,897 nodes in boxes, 4,142 edges with turn lanes. Game (older maps: box_of = -1, all as before):
+  RoadGraph.box_of(node), lanes_dir(ref), turn_lanes(ref), dir_end/dir_start(ref), box_turn(ref, refs after) =
+  {box, side SIDE_LEFT 1 / RIGHT -1 / THROUGH 0 / UTURN 2, angle, exit, count} for a ref running into a box (angle
+  between the approach and the leg it leaves on: > 35 deg = a turn, > 150 = U-turn; under 60 deg with mapped through
+  lanes and no lane for that side = straight on), lanes_for(ref, side) = lane range (0 = rightmost) from the turn
+  lanes when they fit the lane count, else left turn = left lane, right = right lane, straight = any.
+  Navigator: one instruction per box ("Turn left onto X (left lane)", "Bear ..." under 60 deg, "Go straight on
+  (2 right lanes)" only when mapped lanes go elsewhere; m.lanes = [lo, hi, n], m.hint) instead of one per node.
+  Fixed on the way: instructions sat one shape segment late where pieces meet exactly (joins index).
+  Traffic: _route_lanes takes the box turn's lanes on the approach (no lane changes inside a box), _advance
+  remembers v.box_side / v.box_exit (left turns keep their lane counted from the left through the box; cleared 12 m
+  past it), _signal indicates the whole turn from the approach until past the box.
+  tests/box_turn_test.tscn (tests/data/signal_junction.roads from `minimaps.py signal_junction --keep DIR`; 12 checks);
+  `-- map [n] [debug]` lists the GPS instructions between companies on the real map (8 routes: 136 boxes crossed,
+  64 lane hints). Not yet: curved lane paths through the box (AI follows the connectors' centre lines), left
+  turners waiting for oncoming traffic, lane arrows in the sat nav (text only).
 - Road profiles use the DSM where it is smooth along the road (|2nd difference| filtered < 0.25, so trees,
   vehicles and lamp posts don't count) and no ground was measured or it is > 2 m above the DTM
   (structures, sand bodies AHN didn't classify as ground) - not under a higher, unconnected bridge.
@@ -513,8 +533,7 @@ When the user reports a bug:
   + 0.6 m (kerb straight again); a cycle path / footway crossing the leg between d0 - 2 and d + 8 m moves the line to
   1 m before it; cap d0 + 15 m. Give-way: d0 + 1 + back. Stop line -> crossing carriageway edge: signals median
   1.9 -> 6.7 m (p25 3.6, p75 9.4), give-way 2.6 m. Box legs end at the stop line, so lane lines stop there too.
-  Round 2 (planned): lane connectors through each box (turn:lanes or right lane -> right turn, left -> left) in the
-  road graph, AI + GPS on them, one GPS instruction per box with a lane hint. Not yet: footway / pedestrian areas
+  Round 2 = "Junction boxes in the road graph" below. Not yet: footway / pedestrian areas
   drawn over junctions (light grey patches), report_2026-11-21_16-14-14 still has a 0.44 m height kink 15 m ahead.
 - Buildings vs roads (2026-11-21, tools/map/buildings.py resolve(B), in Builder.__init__ right after the drive space,
   replaces drivespace.filter_buildings; Jessie's "building on road" reports = spots group buildings). Rule: at ground
@@ -581,7 +600,7 @@ When the user reports a bug:
   2/6, bumps 0/19 -> 1/34 (side roads entering a main road on a slope), 28k roads conformed; lane sweep 175 steps,
   298 of 4.9 M points off; report spots 23 -> 22 failing. The scoreboard caught two regressions on the way (fades
   reaching a road's far end: joints 2 -> 15; equal roads forced flat: bumps). checks.markings: a built
-  road's own line is tested against that road (stacked false alarms). minimaps: side_road_on_slope, stacked_roads.
+  road's own line is tested against that road (stacked false alarms). minimaps: side_road_on_slope, stacked_roads, signal_junction (12 maps).
 - Clearance for every layer (2026-11-21, Jessie's clearance reports 15-19-10 .. 15-25-02 + skybridge 15-39-49):
   _compute_heights: steps/elevators are never decks (H 0, ramps at the steps' grade: rulebook steps max_grade.normal
   0.5); cycle/foot tunnels sit free height + light deck + clearance.slow_tunnel_cover (0.4) below the ground (~3.5 m,

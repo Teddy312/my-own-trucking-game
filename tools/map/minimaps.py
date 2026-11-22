@@ -356,6 +356,37 @@ def building_beside_road():
 
 
 # ---------------------------------------------------------------- runner
+@minimap
+def signal_junction():
+    """A dual carriageway with turn lanes crossing a two-way road at traffic lights: two OSM nodes, one
+    junction box; the road graph (v4) marks both nodes with the box and carries the turn lanes."""
+    o = Osm()
+    main = dict(highway="primary", oneway="yes", name="Laan", maxspeed=50)
+    o.way(line((-400, -6), (-90, -6)), lanes=2, **main)
+    o.way(line((-90, -6), (0, -6)), lanes=3, turn__lanes="left|through|through;right", **main)
+    o.way(line((0, -6), (400, -6)), lanes=2, **main)
+    o.way(line((400, 6), (90, 6)), lanes=2, **main)
+    o.way(line((90, 6), (0, 6)), lanes=3, turn__lanes="left|through|through;right", **main)
+    o.way(line((0, 6), (-400, 6)), lanes=2, **main)
+    o.way(line((0, -250), (0, -6), (0, 6), (0, 250)), highway="secondary", name="Dwarsweg", maxspeed=50)
+    o.node((0, -6), highway="traffic_signals")
+    o.node((0, 6), highway="traffic_signals")
+
+    def graph_boxes(B, P):
+        from road_graph import read
+        G = read(B.roads_path)
+        nb = G["node_box"]
+        tl = [G["names"][i] for i in G["turn_f"]]
+        return G["version"] >= 4 and int((nb >= 0).sum()) == 2 and len(set(nb[nb >= 0])) == 1 \
+            and tl.count("left|through|through;right") == 2
+    exp = {"errors": {},
+           "checks": [("one junction box of two nodes", lambda B, P: len(B.jareas) == 1 and len(B.jareas[0]["members"]) == 2),
+                      ("road graph: both nodes in the box, turn lanes kept", graph_boxes),
+                      ("stop lines on the four approaches", lambda B, P: sum(
+                          1 for s in B.sign_spots if s["kind"] == "signals") == 4)]}
+    return o, SynthTerrain(), exp
+
+
 def run(name, keep=None):
     o, T, exp = MAPS[name]()
     tmp = keep or tempfile.mkdtemp(prefix=f"minimap_{name}_")
@@ -377,6 +408,7 @@ def run(name, keep=None):
         B.build_tile(tx, ty)                    # one tile: catches crashes in the mesh stage
         from road_graph import export as export_roads
         export_roads(B, os.path.join(tmp, name + ".roads"), tx * bm.TILE, ty * bm.TILE)
+        B.roads_path = os.path.join(tmp, name + ".roads")
     with open(os.path.join(tmp, name + ".log"), "w") as f:
         f.write(log.getvalue())
     P = json.load(open(ppath))["problems"]

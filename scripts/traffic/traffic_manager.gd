@@ -607,10 +607,30 @@ func _route_lanes(v: TrafficVehicle) -> Vector2i:
 	var reach := clampf(v.speed * 14.0 + 120.0, 150.0, 500.0)
 	var dist: float = _geom(v.ref).len - v.s
 	var prev := v.ref
+	var k := 0
 	for r in v.path:
 		if dist > reach:
 			break
 		var m := lanes_of(r)
+		# a junction box ahead: one turn for the whole intersection, lanes from the mapped turn lanes
+		var bt := _box_turn(prev, v.path, k)
+		k += 1
+		if not bt.is_empty():
+			var lr := graph.lanes_for(prev, bt.side)
+			var np := lanes_of(prev)
+			if np == n:
+				return lr
+			# the approach has another lane count than where we are: keep to that side
+			if lr.x == 0 and lr.y == np - 1:
+				return Vector2i(0, n - 1)
+			if lr.y == np - 1:
+				return Vector2i(maxi(0, n - (lr.y - lr.x + 1)), n - 1) if np > n else Vector2i(n - 1, n - 1)
+			if lr.x == 0:
+				return Vector2i(0, mini(n - 1, lr.y)) if np > n else Vector2i(0, 0)
+			return Vector2i(0, n - 1)
+		if graph.box_of(graph.to_node(prev)) >= 0 and graph.box_of(graph.from_node(prev)) == graph.box_of(graph.to_node(prev)):
+			# inside a box: no lane changes
+			return Vector2i(v.lane, v.lane) if prev == v.ref else Vector2i(0, n - 1)
 		if _choices(prev) >= 2:
 			var side := _turn_side(prev, r)
 			if side == -1:
@@ -784,12 +804,29 @@ func _advance(v: TrafficVehicle, delta: float) -> bool:
 		if v.next_ref < 0:
 			return false
 		v.s -= L
+		var n_old := lanes_of(v.ref)
+		var bt := _box_turn(v.ref, v.path, 0)
+		if not bt.is_empty():
+			v.box_side = bt.side
+			v.box_exit = bt.exit
 		v.prev_ref = v.ref
 		v.ref = v.path.pop_front()
-		v.lane = clampi(v.lane, 0, lanes_of(v.ref) - 1)
-		v.lane_from = clampi(v.lane_from, 0, lanes_of(v.ref) - 1)
+		var n_new := lanes_of(v.ref)
+		if v.box_side == RoadGraph.SIDE_LEFT or v.box_side == RoadGraph.SIDE_UTURN:
+			# turning left: lanes count from the left (left lane -> left lane)
+			v.lane = clampi(n_new - 1 - (n_old - 1 - v.lane), 0, n_new - 1)
+			v.lane_from = clampi(n_new - 1 - (n_old - 1 - v.lane_from), 0, n_new - 1)
+		else:
+			v.lane = clampi(v.lane, 0, n_new - 1)
+			v.lane_from = clampi(v.lane_from, 0, n_new - 1)
+		if v.box_exit >= 0 and v.prev_ref == v.box_exit:
+			v.box_side = 0
+			v.box_exit = -1
 		_extend_path(v)
 		L = _geom(v.ref).len
+	if v.box_exit == v.ref and v.s > 12.0:
+		v.box_side = 0
+		v.box_exit = -1
 	return true
 
 
@@ -800,6 +837,9 @@ func _advance(v: TrafficVehicle, delta: float) -> bool:
 func _signal(v: TrafficVehicle) -> int:
 	if v.changing > 0.6:
 		return v.lc_side
+	if v.box_exit >= 0:
+		# inside a junction box (or 12 m past it): the indicator of the whole turn
+		return 1 if v.box_side == RoadGraph.SIDE_UTURN else v.box_side
 	if v.prev_ref >= 0 and v.s < 12.0:
 		var now := _turn_side(v.prev_ref, v.ref)
 		if now != 0:
@@ -807,9 +847,14 @@ func _signal(v: TrafficVehicle) -> int:
 	var reach := clampf(v.speed * 4.0 + 25.0, 30.0, 90.0)
 	var dist: float = _geom(v.ref).len - v.s
 	var prev := v.ref
+	var k := 0
 	for r in v.path:
 		if dist > reach:
 			break
+		var bt := _box_turn(prev, v.path, k)
+		k += 1
+		if not bt.is_empty():
+			return 1 if bt.side == RoadGraph.SIDE_UTURN else int(bt.side)
 		var side := _turn_side(prev, r)
 		if side != 0:
 			var rb_exit := (graph.e_flags[prev >> 1] & RoadGraph.ROUNDABOUT) != 0
@@ -819,6 +864,15 @@ func _signal(v: TrafficVehicle) -> int:
 		dist += _geom(r).len
 		prev = r
 	return 0
+
+
+## graph.box_turn for ref followed by path[k:], cached per (ref, exit) in the vehicle-independent
+## cache (the exit decides the turn).
+func _box_turn(ref: int, path: Array, k: int) -> Dictionary:
+	var b := graph.box_of(graph.to_node(ref))
+	if b < 0 or graph.box_of(graph.from_node(ref)) == b:
+		return {}
+	return graph.box_turn(ref, path.slice(k, k + 12))
 
 
 func _choices(ref: int) -> int:

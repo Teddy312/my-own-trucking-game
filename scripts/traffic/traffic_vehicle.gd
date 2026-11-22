@@ -49,6 +49,8 @@ var lc_cooldown := 0.0         # no new change before this runs out
 var lc_timer := 0.0            # next lane-change look
 var v0 := 0.0                  # desired speed from the last decision (m/s)
 var lane_changes := 0
+var box_side := 0              # the turn it is making through a junction box (RoadGraph.SIDE_*), 0 = none / straight
+var box_exit := -1             # the ref on which it leaves that box
 var place_every := 1           # physics ticks between body placements (far from the player: fewer)
 var gap_time := 1.4            # s, desired time gap (IDM T)
 # lamps: overlays of the model's own lamp faces (amber = indicators, tail red = brake), see add_lamps
