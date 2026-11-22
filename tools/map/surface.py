@@ -40,20 +40,48 @@ def resolve(roads, lines, prio, idx, polys, pts, tree=None):
         return h, owner
     ln = lines[idx]
     dist = shapely.distance(ln[ti], pp[pi])
-    order = np.lexsort((dist, -prio[idx][ti], pi))       # per point: best candidate first
-    pi, ti = pi[order], ti[order]
+    pr = prio[idx][ti]
+    order = np.lexsort((dist, -pr, pi))                  # per point: best candidate first
+    pi, ti, pr = pi[order], ti[order], pr[order]
     first = np.r_[True, pi[1:] != pi[:-1]]
-    pi, ti = pi[first], ti[first]
+    # height of every candidate of the top class at its point (grouped by road)
+    grp = np.cumsum(first) - 1
+    peer = pr == pr[first][grp]
+    pi, ti, first = pi[peer], ti[peer], first[peer]
     s = shapely.line_locate_point(ln[ti], pp[pi])
-    o2 = np.argsort(ti, kind="stable")               # group by owner (slices, not a mask per road)
-    pi, ti, s = pi[o2], ti[o2], s[o2]
-    cut = np.r_[0, np.nonzero(np.diff(ti))[0] + 1, len(ti)]
+    hc = np.full(len(pi), np.nan)
+    o2 = np.argsort(ti, kind="stable")
+    cut = np.r_[0, np.nonzero(np.diff(ti[o2]))[0] + 1, len(ti)]
     for a, b in zip(cut[:-1], cut[1:]):
-        r = roads[idx[ti[a]]]
+        m = o2[a:b]
+        r = roads[idx[ti[m[0]]]]
         if len(r["s"]) >= 2:
-            h[pi[a:b]] = np.interp(s[a:b], r["s"], r["h"])
-            owner[pi[a:b]] = idx[ti[a]]
+            hc[m] = np.interp(s[m], r["s"], r["h"])
+    fi = np.nonzero(first)[0]
+    h[pi[fi]] = hc[fi]
+    owner[pi[fi]] = np.where(np.isfinite(hc[fi]), idx[ti[fi]], -1)
+    # equal roads sharing the spot (parallel carriageways, merges, crossings of one class): one smooth
+    # surface instead of a step where the owner changes - each road's height weighted by how deep the
+    # point lies inside its surface (0 at its edge), so the blend is continuous. Roads more than
+    # BLEND_MAX apart are not one surface (the owner keeps the spot).
+    if len(pi) > len(fi):
+        grp = np.cumsum(first) - 1
+        multi = np.bincount(grp, minlength=len(fi))[grp] > 1
+        own_h = hc[fi][grp]
+        use = multi & np.isfinite(hc) & (np.abs(hc - own_h) <= BLEND_MAX)
+        if use.any():
+            geoms = tree.geometries
+            w = np.zeros(len(pi))
+            w[use] = shapely.distance(shapely.boundary(geoms[ti[use]]), pp[pi[use]])
+            sw = np.bincount(grp, weights=w, minlength=len(fi))
+            swh = np.bincount(grp, weights=np.where(use, w * np.where(np.isfinite(hc), hc, 0.0), 0.0), minlength=len(fi))
+            n_use = np.bincount(grp, weights=use.astype(float), minlength=len(fi))
+            ok = (sw > 1e-6) & (n_use > 1)
+            h[pi[fi[ok]]] = swh[ok] / sw[ok]
     return h, owner
+
+
+BLEND_MAX = 1.0
 
 
 def _order_key(prio, roads, i):

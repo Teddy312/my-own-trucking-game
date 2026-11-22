@@ -3501,6 +3501,40 @@ class Builder:
         hard = steep.any(axis=1)
         # deep below the ground = a trough with walls (tunnel approaches, underpasses), not a wide cutting
         hard |= np.minimum(D0, D1) < -float(E.get("wall_below", 99.0))
+        # tunnel approaches are concrete troughs: roads within reach of a tunnel (along the network)
+        TR = E.get("trough", {})
+        import heapq
+        fam = lambda c_: c_[:-5] if c_.endswith("_link") else c_
+        dist_t = {j: 0.0 for j, r in enumerate(roads) if r.get("H", 0) < 0 and len(r.get("s", ())) >= 2
+                  and r["cls"] in RANK and float(r["s"][-1]) >= float(TR.get("min_tunnel", 25.0))}
+        # (main-road tunnels: cycle / foot underpasses and building passages keep their banks)
+        heap = [(0.0, j) for j in dist_t]
+        heapq.heapify(heap)
+        reach = float(TR.get("reach", 250.0))
+        ends_ = defaultdict(list)                    # roads by end node (ways are split where the tunnel tag starts)
+        ekey = lambda r, at_end: tuple(np.round(r["line"].coords[-1 if at_end else 0][:2], 1))
+        for j, r in enumerate(roads):
+            if len(r.get("s", ())) >= 2:
+                ends_[ekey(r, False)].append(j)
+                ends_[ekey(r, True)].append(j)
+        while heap:
+            d_, j = heapq.heappop(heap)
+            if d_ > dist_t.get(j, np.inf):
+                continue
+            rj = roads[j]
+            for k_ in set(ends_[ekey(rj, False)]) | set(ends_[ekey(rj, True)]):
+                if k_ == j or roads[k_].get("H", 0) < 0 or fam(roads[k_]["cls"]) != fam(rj["cls"]):
+                    continue
+                nd = d_ + float(roads[k_]["s"][-1])
+                if nd - float(roads[k_]["s"][-1]) <= reach and nd < dist_t.get(k_, np.inf):
+                    dist_t[k_] = nd
+                    heapq.heappush(heap, (nd, k_))
+        appr = np.array(sorted(j for j in dist_t if roads[j].get("H", 0) == 0), dtype=np.int64)
+        trough = np.isin(I, appr) & (np.minimum(D0, D1) < -float(TR.get("depth", 1.0)))
+        # (not between the carriageways of one trough, or where another road's surface begins right there)
+        trough &= ~other[:, 0] & ~other[:, 1]
+        margin = np.where(trough & ~hard, float(TR.get("margin", 0.6)), 0.0)   # room for it: nothing is close
+        hard |= trough
         # the side runs onto another road's surface at about the same height (junction, merge, the next
         # piece of the same road): neither bank nor wall
         onto = (own4[:, 0] >= 0) & ~steep[:, 0] & (np.abs(ZM - np.where(own4[:, 0] >= 0, hr4[:, 0], ZM)) <= 0.65)
@@ -3527,8 +3561,10 @@ class Builder:
         # retaining walls
         for j in np.nonzero(kind == 2)[0]:
             i = int(I[j])
-            A0, A1 = P0[j] - O0[j] * 0.05, P1[j] - O1[j] * 0.05          # inner face, just inside the road edge
-            Q0, Q1 = P0[j] + O0[j] * WT, P1[j] + O1[j] * WT              # outer face
+            mg = float(margin[j])
+            E0_, E1_ = P0[j] - O0[j] * 0.05, P1[j] - O1[j] * 0.05         # just inside the road edge
+            A0, A1 = (P0[j] + O0[j] * mg, P1[j] + O1[j] * mg) if mg > 0 else (E0_, E1_)   # inner face
+            Q0, Q1 = A0 + O0[j] * WT, A1 + O1[j] * WT                     # outer face
             z0, z1, g0, g1 = float(Z0[j]), float(Z1[j]), float(G0[j]), float(G1[j])
             d0, d1 = z0 - g0, z1 - g1
             p0 = PARAPET * float(smoothstep((d0 - 0.5) / 0.8))
@@ -3545,19 +3581,26 @@ class Builder:
             if top0 > z0 + 0.03 or top1 > z1 + 0.03:
                 lit.append((inner, (-out[0], 0.0, -out[1]), C_PARAPET if (d0 > 0 or d1 > 0) else C_TUNNEL))
             lit.append((cap, (0.0, 1.0, 0.0), C_CONCRETE))
-            cut = np.array([[*A0, 0.0], [*A1, 0.0], [*Q1, 0.0], [*Q0, 0.0]])
+            cq_ = [inner] if (top0 > z0 + 0.1 or top1 > z1 + 0.1) else []
+            if mg > 0:      # trough: a concrete margin at road level between the road edge and the wall
+                shelf = np.array([[*E0_, z0], [*E1_, z1], [*A1, z1], [*A0, z0]])
+                lit.append((shelf, (0.0, 1.0, 0.0), C_CONCRETE))
+                cq_.append(shelf)
+            cut = np.array([[*E0_, 0.0], [*E1_, 0.0], [*Q1, 0.0], [*Q0, 0.0]])
             self._cands.append(dict(i=i, P0=P0[j], P1=P1[j], zlo=min(bot0, bot1), zhi=max(top0, top1),
                                     bin=self.elev_by_tile[tile_of(*M[j])], what="ramp walls", lit=lit,
-                                    cq=[inner] if (top0 > z0 + 0.1 or top1 > z1 + 0.1) else [], inst=[], cut=cut,
+                                    cq=cq_, inst=[], cut=cut,
                                     # a retaining wall only gives way to a road that really passes through
                                     # it (reaches 1 m inside the edge), not to one overlapping the edge
                                     T0=P0[j] - O0[j] * 1.0, T1=P1[j] - O1[j] * 1.0))
         km = lambda m: float(seglen[m].sum()) / 1000.0
         rules.log_counts[("earthworks", "bank", "m")] += int(seglen[kind == 1].sum())
         rules.log_counts[("earthworks", "wall", "m")] += int(seglen[kind == 2].sum())
-        self.earth_stats = {"bank_km": km(kind == 1), "wall_km": km(kind == 2), "onto_km": km(kind == 0)}
+        self.earth_stats = {"bank_km": km(kind == 1), "wall_km": km(kind == 2), "onto_km": km(kind == 0),
+                            "trough_km": km((kind == 2) & trough)}
         print(f"  earthworks: {N:,} road-side segments off the ground: bank {km(kind == 1):.1f} km, retaining wall "
-              f"{km(kind == 2):.1f} km, onto another road {km(kind == 0):.1f} km ({time.time() - t0:.0f}s)", flush=True)
+              f"{km(kind == 2):.1f} km (tunnel-approach troughs {km((kind == 2) & trough):.1f} km), onto another road "
+              f"{km(kind == 0):.1f} km ({time.time() - t0:.0f}s)", flush=True)
 
     def _cut_cands(self, cands, clearance=0.5):
         """Cut wall-like candidates (dicts: i, P0, P1, zlo, zhi, bin, what, lit [(quad, n, col)],

@@ -856,6 +856,13 @@
   "wall_thickness": 0.3,
   "min_height": 0.5,
   "max_toe": 24.0,
-  "wall_below": 99.0
+  "wall_below": 99.0,
+  "trough": {
+   "about": "Tunnel approaches (Jessie 2026-11-22: the realistic look): a main road (or its slip road) within reach m along the roads of a main-road tunnel of at least min_tunnel m gets retaining walls where it lies more than depth below the ground, with a concrete margin between the road edge and the wall. Cycle / foot underpasses and building passages keep their grass banks.",
+   "depth": 1.0,
+   "reach": 250.0,
+   "margin": 0.6,
+   "min_tunnel": 25.0
+  }
  }
 }

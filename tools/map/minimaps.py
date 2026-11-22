@@ -413,9 +413,8 @@ def signal_junction():
 
 @minimap
 def trough_beside_street():
-    """A tunnel approach (open trough) with a street 9 m beside it at ground level: no room for a
-    slope, so that side gets a retaining wall and the street keeps its own height; the open side gets
-    a slope."""
+    """A tunnel approach with a street 9 m beside it at ground level: the approach is a concrete trough
+    (retaining walls on both sides, rulebook earthworks.trough) and the street keeps its own height."""
     o = Osm()
     o.way(line((40, -500), (40, -60)), highway="primary", name="Tunnelweg")
     o.way(line((40, -60), (40, 60)), highway="primary", name="Tunnelweg", tunnel="yes", layer=-1)
@@ -427,8 +426,8 @@ def trough_beside_street():
         s = road(B, lambda r: r["cls"] == "residential")
         return float(np.abs(s["h"] - 1.0).max()) < 0.3 and not s["elev"]
     exp = {"errors": {},
-           "checks": [("retaining wall beside the street, slope on the open side",
-                       lambda B, P: B.earth_stats["wall_km"] > 0.03 and B.earth_stats["bank_km"] > 0.1),
+           "checks": [("the tunnel approach is a walled trough (both sides)",
+                       lambda B, P: B.earth_stats["trough_km"] > 0.5),
                       ("the street stays on the ground", street_flat),
                       ("the trough is a ground road (no ribbon)", lambda B, P: not any(
                           r["elev"] for r in roads_where(B, lambda r: r["cls"] == "primary" and "tunnel" not in r["tags"])))]}
@@ -455,6 +454,29 @@ def street_over_trough():
             and h_at(tr, 40, 95) < -2.0 and not tr["elev"]
     exp = {"errors": {}, "checks": [("the street is a deck over the trough, both keep their height", deck_there)]}
     return o, SynthTerrain(ground=lambda e, n: np.full_like(e, 1.0)), exp
+
+
+@minimap
+def equal_roads_blend():
+    """The surface rule on two equal roads sharing ground 0.5 m apart in height (parallel carriageways,
+    merges; given to surface.resolve directly, the generator itself keeps carriageways apart): one smooth
+    surface between the two heights instead of a step where the owner changes."""
+    o = Osm()
+    o.way(line((-100, 0), (100, 0)), highway="residential", name="Straat")
+
+    def blended(B, P):
+        import shapely
+        import surface
+        mk = lambda y, h: dict(c=np.array([[0.0, y], [200.0, y]]), s=np.array([0.0, 200.0]), h=np.array([h, h]))
+        roads = [mk(0.0, 0.0), mk(5.0, 0.5), mk(40.0, 3.0)]
+        lines = np.array([shapely.LineString(r["c"]) for r in roads])
+        polys = [l.buffer(4.5, cap_style="flat") for l in lines]
+        pts = np.array([[100.0, y] for y in (0.0, 1.0, 2.5, 4.0, 5.0)])
+        h, own = surface.resolve(roads, lines, np.array([5, 5, 5]), np.arange(3), polys, pts)
+        return abs(h[2] - 0.25) < 0.02 and np.all(np.diff(h) > -1e-6) and np.abs(np.diff(h)).max() < 0.2 \
+            and own[0] == 0 and own[4] == 1 and h[0] < 0.1 and h[4] > 0.4
+    exp = {"errors": {}, "checks": [("shared ground is one smooth surface between the two heights", blended)]}
+    return o, SynthTerrain(), exp
 
 
 def run(name, keep=None):

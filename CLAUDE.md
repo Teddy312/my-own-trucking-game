@@ -650,7 +650,26 @@ When the user reports a bug:
   63 -> 74, building on road 0 -> 5, slope 12 -> 15, bump 1 -> 3): the next scoreboard comparison starts from
   these numbers. Six builds on the way; the first cut was worse (869 -> 1,015: decks judged by the ground
   profile instead of the bare earth, tunnel mouths closed by the land above, roads lifted by _over_tunnels).
-  Not yet (part 2): ribbons (decks) still have lanes + shoulders only; conform() across deck / ground joints;
+  Part 2a (2026-11-22 evening). (1) Tunnel approaches are concrete troughs (Jessie: "the realistic look"; rulebook
+  earthworks.trough): from every main-road tunnel (cls in RANK, >= min_tunnel 25 m) a search along end nodes over
+  roads of the same class family (X / X_link) up to reach 250 m; their sides more than depth 1.0 m below the ground
+  get retaining walls with a 0.6 m concrete margin at road level between the road edge and the wall (shelf quad +
+  collision; the cut strip covers margin + wall) - not where another road's surface lies within the first two
+  probes (between the carriageways of one trough, at merges). Rotterdam: 29 km of trough walls (walls in all
+  82 km, banks 393 km). Cycle / foot underpasses and building passages keep their banks. (2) surface.resolve
+  blends equal roads: where several roads of the top class share a point and are within BLEND_MAX 1.0 m of the
+  owner's height, the surface = their heights weighted by how deep the point lies inside each surface (0 at its
+  edge), so it is continuous where the owner changes (parallel carriageways, merges, crossings of one class).
+  Build's own sweep: steps between roads 293 -> 186, surface errors 65 -> 40. minimaps (15): equal_roads_blend,
+  trough_beside_street now expects a walled trough. Godot lane sweep on the report tiles (before rebuild B ->
+  part 1 -> part 2a): problems 869 -> 825 -> 835, errors 151 -> 153 -> 160 (length 1,348 -> 1,164 -> 1,196 m),
+  warning length 7,560 -> 6,132 -> 6,156 m; report spots failing 22 -> 20 -> 19 of 51. The +10 problems are the
+  price of the trough walls (contacts in the Maastunnel / A20 approaches). tools/audit/sweep_places.py <sweep>
+  <dump> [error|warn] = sweep problems by what is built there; main-road errors after part 1: on decks 33 %
+  (parapet contacts on narrow two-way decks, merging decks at slightly different heights), plain 20 %, two
+  levels 13 %, deck/ground joints 10 %, earthworks 9 %, tunnels 9 %, overlapping ground roads 6 %.
+  Not yet (part 2b): ribbons (decks) still have lanes + shoulders only and overlap each other without a surface
+  rule (the biggest remaining share); conform() across deck / ground joints;
   steps where parallel trough carriageways of equal class overlap at slightly different heights (were two
   overlapping ribbons before, now one surface with a step: 295 in the build's own sweep, was 84 without the
   ramps counted); markings on mixed roads use the ribbon offset on their ground parts; bank strips are not
