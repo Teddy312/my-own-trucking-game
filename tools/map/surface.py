@@ -96,7 +96,7 @@ def _end_dirs(c):
     return a / max(na, 1e-9), b / max(nb, 1e-9)
 
 
-def conform(roads, polys, lines, prio, draped=None, log=print):
+def conform(roads, polys, lines, prio, draped=None, log=print, equal=False):
     """Draped roads take the height of the more important draped road whose surface their centre line
     lies on (see the module docstring). Roads are handled from the most to the least important, so an
     owner is final before the roads that follow it. Not touched: built roads (ribbons), the straight-on
@@ -144,8 +144,9 @@ def conform(roads, polys, lines, prio, draped=None, log=print):
         best = np.full(len(c), None, dtype=object)
         for t in np.unique(tk):
             j = int(draped[t])
-            if prio[j] <= prio[i]:
-                # only follow a road of a higher class. Equal roads crossing (parking aisles, two
+            if (keys[j] <= keys[i]) if equal else (prio[j] <= prio[i]):
+                # only follow a road of a higher class (equal=True, used for decks: also a bigger road
+                # of the same class - a deck merging onto a wider deck; decks don't cross at one level). Equal roads crossing (parking aisles, two
                 # residential streets) already share their node height and the surface rule picks the
                 # nearest centre line there; forcing one flat across the other only made kinks
                 continue

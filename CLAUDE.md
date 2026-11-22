@@ -668,8 +668,23 @@ When the user reports a bug:
   <dump> [error|warn] = sweep problems by what is built there; main-road errors after part 1: on decks 33 %
   (parapet contacts on narrow two-way decks, merging decks at slightly different heights), plain 20 %, two
   levels 13 %, deck/ground joints 10 %, earthworks 9 %, tunnels 9 %, overlapping ground roads 6 %.
-  Not yet (part 2b): ribbons (decks) still have lanes + shoulders only and overlap each other without a surface
-  rule (the biggest remaining share); conform() across deck / ground joints;
+  Part 2b (2026-11-22 night): decks. (1) Deck conform, right after the ground conform in Builder.__init__:
+  surface.conform(draped = motor roads with structure vertices, equal=True) - a deck whose centre-line vertices lie
+  in a bigger deck's surface (higher class, or the same class with more lanes / wider: conform's _order_key) takes
+  its height there; ribbons simply overlapped with a step. Guard "do no harm": a road whose worst kink (2 m + 2 m)
+  would grow by more than 0.1 m keeps its own profile (23 of 200 on Rotterdam; without the guard and with path
+  decks included: 696 roads changed, bump errors 3 -> 10, path clearance 6 -> 10 failing). Path decks are left
+  alone. (2) earthworks.deck_margin 0.5 m: deck ribbons (surface, collision, edge profile, underside) are that much
+  wider on both sides - a kerb strip between the lane edge and the parapet (lanes at the edge of narrow two-way
+  decks touched the parapet). road_polys / drive space of decks are unchanged. Godot lane sweep on the report tiles,
+  part 2a -> 2b: problems 835 -> 747, errors 160 -> 139 (obstacles 82 -> 63; length 1,196 -> 1,044 m), warning
+  length 6,156 -> 4,940 m, report spots 19 of 51 failing (same). Whole chain from before rebuild B: 869 -> 747
+  problems, error length 1,348 -> 1,044 m, warning length 7,560 -> 4,940 m, spots 22 -> 19. Build's own checks vs
+  2a: clearance errors 12 -> 11, slope errors 15 -> 14, bump warnings 58 -> 64, max-grade rule 101 -> 109 (decks
+  that follow another deck get slightly steeper), marking errors 74 -> 80. No minimap for the deck conform yet
+  (a synthetic surface model can't give two overlapping decks different heights).
+  Not yet (part 2c): decks have no junction corners / swept paving (road_polys of decks are not drawn); equal decks
+  side by side are still two ribbons; deck / ground joints (10 % of main-road errors);
   steps where parallel trough carriageways of equal class overlap at slightly different heights (were two
   overlapping ribbons before, now one surface with a step: 295 in the build's own sweep, was 84 without the
   ramps counted); markings on mixed roads use the ribbon offset on their ground parts; bank strips are not

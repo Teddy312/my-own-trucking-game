@@ -1000,6 +1000,36 @@ class Builder:
         n_conf = len(surface.conform(R.roads, self.road_polys, self.road_lines, self.road_prio,
                                      log=lambda m: print(m, flush=True)))
         rules.log_counts[("profile", "surface_conform", "roads")] += n_conf
+        # the same among decks: a deck running onto a bigger deck (slip road joining a viaduct, two
+        # carriageways merging on a flyover) takes its height there - ribbons simply overlapped, with a
+        # step where the lane passes from one to the other
+        # (motor roads only: path decks keep the heights the clearance rule gave them)
+        dk = [i for i, r in enumerate(R.roads) if len(r.get("c", ())) >= 2 and r.get("elev") and r.get("H", 0) >= 0
+              and r["cls"] not in SLOW_CLS and self.road_polys[i] is not None and not self.road_polys[i].is_empty]
+        old_h = {i: R.roads[i]["h"].copy() for i in dk}
+
+        def kink(r_, h_):
+            """Worst change of height over 2 m + 2 m along the road (what the bump check measures)."""
+            s_ = np.asarray(r_["s"], float)
+            if s_[-1] < 6.0:
+                return 0.0
+            u = np.arange(0.0, s_[-1], 2.0)
+            v = np.interp(u, s_, h_)
+            return float(np.abs(v[2:] - 2 * v[1:-1] + v[:-2]).max()) if len(v) >= 3 else 0.0
+        ch = surface.conform(R.roads, self.road_polys, self.road_lines, self.road_prio, draped=dk, equal=True,
+                             log=lambda m: print(m.replace("surface", "decks"), flush=True))
+        n_back = 0
+        for i in ch:
+            r_ = R.roads[i]
+            # do no harm: a deck that would get a worse kink than it had keeps its own profile
+            if kink(r_, r_["h"]) > max(kink(r_, old_h[i]), 0.2) + 0.1:
+                r_["h"] = old_h[i]
+                n_back += 1
+            self._set_rel(r_)
+        del old_h
+        print(f"  decks: {len(ch) - n_back} follow the bigger deck they join, {n_back} kept their own profile "
+              f"(the change would kink them)", flush=True)
+        rules.log_counts[("profile", "deck_conform", "roads")] += len(ch) - n_back
         self._decks_over_roads()
         trim_memory("after heights + surfaces")
         # drive space (tools/map/drivespace.py): nothing may be placed inside a road's drive space
@@ -3150,6 +3180,7 @@ class Builder:
         edge_c = []                # ground segments off the terrain: (i, k, side, P0, P1, o0, o1, z0, z1, g0, g1)
         E = rules.data().get("earthworks", {})
         MIN_H = float(E.get("min_height", 0.5))
+        DECK_M = float(E.get("deck_margin", 0.5))
         for i, r in enumerate(roads):
             if len(r["c"]) < 2 or not (self._offgrade(r) or r["elev"]):
                 continue
@@ -3203,6 +3234,9 @@ class Builder:
                 # height) and only its sides are treated below (bank or retaining wall)
                 deep = (not is_tunnel) and bool(bl[k] and bl[k + 1])
                 ground = not deep and not is_tunnel
+                if deep and DECK_M > 0:      # a deck carries a kerb strip between the lane edge and the parapet
+                    L0, L1 = L0 + nv[k] * DECK_M, L1 + nv[k + 1] * DECK_M
+                    R0, R1 = R0 - nv[k] * DECK_M, R1 - nv[k + 1] * DECK_M
                 bin_ = self.elev_by_tile[tile]
                 if ground:
                     if r["elev"]:
