@@ -79,7 +79,7 @@ def place_yards(B, companies, connected, road_class):
     """Returns a list of yard dicts (see module docstring)."""
     roads = B.R.roads
     T = B.T
-    entry = [i for i in connected if roads[i]["cls"] in ENTRY_CLASSES and not roads[i]["elev"]
+    entry = [i for i in connected if roads[i]["cls"] in ENTRY_CLASSES and not B._offgrade(roads[i])
              and roads[i].get("H", 0) == 0 and len(roads[i]["c"]) >= 2 and len(roads[i]["s"]) >= 2]
     entry_lines = [LineString(np.asarray(roads[i]["c"])[:, :2]) for i in entry]
     entry_tree = shapely.STRtree(entry_lines)
@@ -88,7 +88,7 @@ def place_yards(B, companies, connected, road_class):
     obst_road = []
     for i, r in enumerate(roads):
         # private / unconnected service roads inside a site may be paved over
-        if r["elev"] or r.get("H", 0) != 0 or (road_class(r["cls"]) != "path" and i in connected):
+        if B._offgrade(r) or (road_class(r["cls"]) != "path" and i in connected):
             obst.append(B.road_polys[i])
             obst_road.append(i)
     n_roads = len(obst)

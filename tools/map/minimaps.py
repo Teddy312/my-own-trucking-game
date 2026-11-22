@@ -217,8 +217,30 @@ def _viaduct(deck_seen):
                       ("motorway ramps within the rulebook grade (+0.5 %)",
                        lambda B, P: max(max_grade(r) for r in roads_where(B, lambda r: r["cls"] == "motorway"))
                        <= (bm.rules.rule("motorway", "max_grade") or (0, 0, 0.045))[2] + 0.005),
-                      ("road below stays on the ground", lambda B, P: abs(h_at(road(B, lo), 0, 0)) < 0.3)]}
+                      ("road below stays on the ground", lambda B, P: abs(h_at(road(B, lo), 0, 0)) < 0.3),
+                      ("ramps lie on the ground with banks, no retaining walls in open land",
+                       lambda B, P: B.earth_stats["bank_km"] > 0.2 and B.earth_stats["wall_km"] == 0.0
+                       and not any(r["elev"] for r in roads_where(B, lambda r: "bridge" not in r["tags"]
+                                                                  and np.max(r["rel"]) < bm.DEEP_BRIDGE))),
+                      ("terrain beside a ramp is fitted to it (1:2 bank)", _bank_fitted)]}
     return o, SynthTerrain(dsm_extra=deck), exp
+
+
+def _bank_fitted(B, P):
+    """2 m outside the north edge of the westbound ramp, where it is 1.5-3 m up: the ground is the bank
+    (road height - 0.5 x 2 m), not the flat land."""
+    import shapely
+    r = road(B, lambda r: r["cls"] == "motorway" and "bridge" not in r["tags"] and r["c"][0][1] > N0
+             and r["c"][:, 0].min() > E0)
+    left, right, z = B._edges(r)
+    edge = left if left[:, 1].mean() > right[:, 1].mean() else right
+    k = int(np.argmin(np.abs(z - 2.2)))
+    if not 1.5 < z[k] < 3.0:
+        return False
+    p = np.array([[edge[k][0], edge[k][1] + 2.0]])
+    h = np.zeros(1)
+    B._fit_terrain(p, shapely.points(p), h, np.ones(1, bool))
+    return abs(h[0] - (z[k] - 1.0)) < 0.2
 
 
 @minimap
@@ -334,7 +356,9 @@ def tunnel_under_canal():
                road(B, lambda r: r["tags"].get("tunnel") == "yes"), 0, 0) <= 0.3 - 8.0),
                       ("ramps within the rulebook grade (+0.5 %)", lambda B, P: max(
                           max_grade(r) for r in roads_where(B, lambda r: r["cls"] == "primary"))
-                       <= (bm.rules.rule("primary", "max_grade") or (0, 0, 0.06))[2] + 0.005)]}
+                       <= (bm.rules.rule("primary", "max_grade") or (0, 0, 0.06))[2] + 0.005),
+                      ("the approaches lie on the ground and stop at the tunnel mouths", lambda B, P: len(B.cover_clip) == 2
+                       and not any(r["elev"] for r in roads_where(B, lambda r: "tunnel" not in r["tags"])))]}
     return o, SynthTerrain(ground=lambda e, n: np.full_like(e, 1.0)), exp
 
 
@@ -385,6 +409,52 @@ def signal_junction():
                       ("stop lines on the four approaches", lambda B, P: sum(
                           1 for s in B.sign_spots if s["kind"] == "signals") == 4)]}
     return o, SynthTerrain(), exp
+
+
+@minimap
+def trough_beside_street():
+    """A tunnel approach (open trough) with a street 9 m beside it at ground level: no room for a
+    slope, so that side gets a retaining wall and the street keeps its own height; the open side gets
+    a slope."""
+    o = Osm()
+    o.way(line((40, -500), (40, -60)), highway="primary", name="Tunnelweg")
+    o.way(line((40, -60), (40, 60)), highway="primary", name="Tunnelweg", tunnel="yes", layer=-1)
+    o.way(line((40, 60), (40, 500)), highway="primary", name="Tunnelweg")
+    o.way(line((52, 62), (52, 400)), highway="residential", name="Kadestraat")
+    o.area([(-400, -30), (400, -30), (400, 30), (-400, 30)], natural="water", water="canal")
+
+    def street_flat(B, P):
+        s = road(B, lambda r: r["cls"] == "residential")
+        return float(np.abs(s["h"] - 1.0).max()) < 0.3 and not s["elev"]
+    exp = {"errors": {},
+           "checks": [("retaining wall beside the street, slope on the open side",
+                       lambda B, P: B.earth_stats["wall_km"] > 0.03 and B.earth_stats["bank_km"] > 0.1),
+                      ("the street stays on the ground", street_flat),
+                      ("the trough is a ground road (no ribbon)", lambda B, P: not any(
+                          r["elev"] for r in roads_where(B, lambda r: r["cls"] == "primary" and "tunnel" not in r["tags"])))]}
+    return o, SynthTerrain(ground=lambda e, n: np.full_like(e, 1.0)), exp
+
+
+@minimap
+def street_over_trough():
+    """A street crossing a tunnel approach (open trough, ~5 m down) without a bridge tag or a shared
+    node: two roads can't share the ground 2 m or more apart, so the street is a deck there and both
+    keep their own height."""
+    o = Osm()
+    o.way(line((40, -500), (40, -60)), highway="primary", name="Tunnelweg")
+    o.way(line((40, -60), (40, 60)), highway="primary", name="Tunnelweg", tunnel="yes", layer=-1)
+    o.way(line((40, 60), (40, 500)), highway="primary", name="Tunnelweg")
+    o.way(line((-200, 95), (300, 95)), highway="residential", name="Overstraat")
+    o.area([(-400, -30), (400, -30), (400, 30), (-400, 30)], natural="water", water="canal")
+
+    def deck_there(B, P):
+        s = road(B, lambda r: r["cls"] == "residential")
+        k = int(np.argmin(np.abs(s["c"][:, 0] - (E0 + 40))))
+        tr = road(B, lambda r: r["cls"] == "primary" and "tunnel" not in r["tags"] and r["c"][:, 1].min() > N0)
+        return bool(s["built"][k]) and not s["built"][0] and abs(s["h"][k] - 1.0) < 0.3 \
+            and h_at(tr, 40, 95) < -2.0 and not tr["elev"]
+    exp = {"errors": {}, "checks": [("the street is a deck over the trough, both keep their height", deck_there)]}
+    return o, SynthTerrain(ground=lambda e, n: np.full_like(e, 1.0)), exp
 
 
 def run(name, keep=None):

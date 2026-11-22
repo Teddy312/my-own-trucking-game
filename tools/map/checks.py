@@ -914,9 +914,9 @@ def placement(B, add):
             if why:
                 gr_r[why] += float(seg[miss].sum())
             else:
-                built = (np.abs(B._pad_ends(r, r["rel"])) >= bm.LOW_RAMP) if r["elev"] else np.zeros(len(P), bool)
+                built = B._pad_ends(r, r["built"]) if r["elev"] else np.zeros(len(P), bool)
                 bm_ = built[:-1] | built[1:]
-                gr_r["built part (ramp / trough walls)"] += float(seg[miss & bm_].sum())
+                gr_r["structure (deck / tunnel)"] += float(seg[miss & bm_].sum())
                 gr_r["another road begins there / run under 12 m"] += float(seg[miss & ~bm_].sum())
             # one spot per missing run of >= 30 m
             k = 0

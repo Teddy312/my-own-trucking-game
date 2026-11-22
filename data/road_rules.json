@@ -848,5 +848,14 @@
   "dig_slow": 2.0,
   "dig_road": 0.0,
   "slow_tunnel_cover": 0.4
+ },
+ "earthworks": {
+  "about": "One road-surface builder (2026-11-22): a road that is not a structure (deck with air below, tunnel) lies on the ground; where it is min_height or more above/below the terrain beside it, the terrain is fitted to it with a bank at side_slope (rise per metre out, 0.5 = 1:2). Only where a neighbour (another road, building, rail) is so close that the bank would be steeper than wall_slope, a retaining wall of wall_thickness closes the side. A side more than wall_below under the ground is always a wall (a concrete trough instead of a grass cutting); 99 = off: on the 52 test tiles 3.0 gave 37 more lane-sweep contacts (walls at the lane edge) than cuttings.",
+  "side_slope": 0.5,
+  "wall_slope": 1.0,
+  "wall_thickness": 0.3,
+  "min_height": 0.5,
+  "max_toe": 24.0,
+  "wall_below": 99.0
  }
 }

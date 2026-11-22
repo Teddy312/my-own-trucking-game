@@ -89,12 +89,10 @@ When the user reports a bug:
   max ground + _structure_height (6 m per layer, 10 m over >250 m water, 3.5 m over 40-250 m). Tunnels:
   ground min - 8, or min(ground, 0) - 14 under water. Ramps spread via multi-source Dijkstra over the road
   vertex graph (4-8% grades) until they meet the real ground; per road h = max(g, ramp cones) (min for
-  tunnels), so real embankments are used as-is and dips in g can't add to a ramp. Ramp parts within
-  LOW_RAMP (0.5 m) of g are draped like at-grade roads (low_by_tile), only the rest is built.
-  elev = structure or |h - g| > 0.3: built as ribbons (sections 7 LIT + 8 COLL). Deep spans (>= 3.5 m, bridges
-  >= 2 m) get deck slab + pillars over the ground; other ribbon segments cut the ground away and get walls
-  down/up to the AHN ground (+ abutments where they meet a span). Walls/pillars inside another road at that
-  height are left out.
+  tunnels), so real embankments are used as-is and dips in g can't add to a ramp.
+  What is built as a ribbon (sections 7 LIT + 8 COLL) and what lies on the ground: see "One road-surface
+  builder" (2026-11-22) - only decks with air below (>= 3.5 m, bridges >= 2 m: slab + pillars) and tunnels
+  are ribbons; ramps and troughs lie in the ground cover with banks or retaining walls.
 - tests/data/routes.json points are [E, N, height NAP, height above ground]; `--routes` re-heights them.
 - Bug report heading_deg is a compass bearing (0 = north) since 2026-11-18; older reports used atan2(x, z).
 - Height fixes 2026-11-19 (Botlek reports): bridge-tagged ways never take the DSM for their ground profile g
@@ -601,6 +599,62 @@ When the user reports a bug:
   298 of 4.9 M points off; report spots 23 -> 22 failing. The scoreboard caught two regressions on the way (fades
   reaching a road's far end: joints 2 -> 15; equal roads forced flat: bumps). checks.markings: a built
   road's own line is tested against that road (stacked false alarms). minimaps: side_road_on_slope, stacked_roads, signal_junction (12 maps).
+- One road-surface builder (2026-11-22, audit rebuild B part 1; rulebook "earthworks"). Before: a road more
+  than 0.3 m off its ground profile was "elev" = a ribbon of lanes + shoulders with the ground cut away under it and
+  concrete walls to the ground on both sides (no junction corners, seams against the draped roads, ribbons
+  overlapping). Now ONE rule, Builder._built_mask -> r["built"] per vertex: a structure only where it is a tunnel
+  (H < 0, the whole way) or a deck with air below it (h - bare-earth DTM under the centre line r["gd"] >= DEEP_BRIDGE
+  3.5 m, bridges H > 0 >= 2 m; a road following its own ground profile g within LOW_RAMP is never a deck, g may
+  be the surface model on a sand body). r["elev"] = the road has structure vertices (NOT "off the ground" any
+  more: use Builder._offgrade(r) for that). Everything else is a ground road: its road_polys surface (with junction
+  corners, swept paving) is drawn in the ground cover at the road's own height, it takes part in conform(), junction
+  detection, the surface sweep. _set_rel refreshes rel / built / elev. Mixed roads (deck + ground parts): the
+  ground segments go into the cover per segment (low_by_tile), the deck segments are ribbons as before.
+  Builder._decks_over_roads (after conform): a ground road whose surface (centre or edges) lies >= 2 m above
+  another ground road's surface is a deck there (a street over a trough whose bridge way is mapped too short,
+  a ramp over a sunken road), not for roads it joins (pred / succ / nbrs: gores). Rotterdam: ~880 vertices of
+  ~370 roads.
+  Builder._earthworks (end of _build_elevated): every side of a ground road >= min_height 0.5 m above / below the
+  terrain beside it (153k segments) is a bank, a wall, or nothing. 4 probe points out to the toe (height /
+  side_slope 0.5 = 1:2): another road's ground surface whose height differs more than wall_slope 1.0 x distance +
+  0.3, a building or rail the bank would move by > 0.3 m, or a tunnel the bank would dig into -> retaining wall
+  (inner face / parapet, top cap, outer face; stands in a 0.35 m strip cut out of the ground at the edge:
+  cut_by_tile; goes through _cut_cands with test line 1 m inside the edge, so it only gives way to a road that
+  really passes through, not one overlapping the edge by a sliver). Probe at 0.35 m on another road's surface at
+  about the same height -> nothing (junction, merge). Else a bank: fit_by_tile rows (strip quad + edge heights);
+  build_tile adds the strips as a grass verge layer (toe vertices) and Builder._fit_terrain (in _heights, also for
+  tree heights) keeps free terrain within side_slope x distance of the road height. Rotterdam: bank 415 km,
+  retaining wall 55 km, onto another road 45 km.
+  Tunnels: the approach roads now lie on the ground at tunnel level, so (1) cover_clip: a ground road at a
+  tunnel's level stops at the tunnel footprint (unpadded edges) in the ground cover; (2) a 0.5 m strip is cut
+  across the road just inside each portal (the land over the tube was joined to the approach like a curtain);
+  (3) _over_tunnels lifts only free points whose NATURAL height is > tunnel road + 2.5 m (roads keep their own
+  height; ground at tunnel level beside the tube is not "over" it).
+  Memory (7 GB cloud box, killed around 5.5 GB): build_map now builds the tiles first, drops the tile-only bins,
+  then runs the checking pass; trim_memory() (gc + malloc_trim) prints the footprint per stage. A full
+  NLMAP_DUMP_ROADS no longer fits: set NLMAP_DUMP_TILES="tx0,ty0,tx1,ty1;..." (same format as --only) to dump
+  only those tiles' roads; tools/audit/probe_point.py <dump> e,n [e,n ...] [R] lists what the generator has at a
+  point (roads with H / elev / h / rel / reld / built, bank strips, cut strips, tunnel-mouth clips) - use it
+  with tests/probe_profile.tscn (raycasts of the finished surface) before guessing.
+  minimaps (14): viaduct maps check banks + fitted terrain, tunnel_under_canal the mouth clip,
+  trough_beside_street (wall on the street side, slope on the open side), street_over_trough (deck over).
+  Rulebook earthworks.wall_below (99 = off): sides deeper than that under the ground are always walls (concrete
+  trough instead of a grass cutting); 3.0 was measured: +37 sweep contacts on the report tiles, so off.
+  Result on the 52 report tiles, Godot lane sweep of the finished map (lane_sweep_test `tiles=` takes the same
+  ";"-separated ranges as --only; same pack, before -> after): problems 869 -> 825; error length 1,348 -> 1,164 m
+  (count 151 -> 153), warning length 7,560 -> 6,132 m; surface steps on main roads 424 -> 276 m, obstacles
+  660 -> 576 m, no surface 64 -> 108 m (A20 near E 424.58k: a link 2 m above the motorway it joins; A15 E 417.68k:
+  an estimated link deck 2 m over the motorway; A24 Blankenburg); report spots 22 -> 20 of 51 failing (15-22-57,
+  15-24-35 fixed, none broken). The build's own checks count MORE now, mostly because ramps are measured as
+  ground roads for the first time (surface errors 11 -> 65, junction marks in boxes 146 -> 160, marking errors
+  63 -> 74, building on road 0 -> 5, slope 12 -> 15, bump 1 -> 3): the next scoreboard comparison starts from
+  these numbers. Six builds on the way; the first cut was worse (869 -> 1,015: decks judged by the ground
+  profile instead of the bare earth, tunnel mouths closed by the land above, roads lifted by _over_tunnels).
+  Not yet (part 2): ribbons (decks) still have lanes + shoulders only; conform() across deck / ground joints;
+  steps where parallel trough carriageways of equal class overlap at slightly different heights (were two
+  overlapping ribbons before, now one surface with a step: 295 in the build's own sweep, was 84 without the
+  ramps counted); markings on mixed roads use the ribbon offset on their ground parts; bank strips are not
+  clipped where they run under another road's deck (piers stand on the natural ground).
 - Clearance for every layer (2026-11-21, Jessie's clearance reports 15-19-10 .. 15-25-02 + skybridge 15-39-49):
   _compute_heights: steps/elevators are never decks (H 0, ramps at the steps' grade: rulebook steps max_grade.normal
   0.5); cycle/foot tunnels sit free height + light deck + clearance.slow_tunnel_cover (0.4) below the ground (~3.5 m,

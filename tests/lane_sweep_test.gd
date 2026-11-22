@@ -7,7 +7,7 @@ extends Node
 ## road surface near the road graph's height (missing or misplaced road).
 ## The map is processed in CELL x CELL squares: load the tiles around the square, sweep the lanes
 ## inside it, move on.
-##   -- [area=e0,n0,e1,n1 | tiles=tx0,ty0,tx1,ty1] [step=4] [main]
+##   -- [area=e0,n0,e1,n1 | tiles=tx0,ty0,tx1,ty1[;...]] [step=4] [main]
 ## Prints "SWEEP {json}" per problem and a summary; writes res://sweep_runs/<time>.json + latest.json
 ## (Ctrl+N in-game visits them after the map problems and the bot events).
 
@@ -25,6 +25,7 @@ var map: MapStreamer
 var step := 4.0
 var main_only := false
 var area := Rect2()            # grid E/N, empty = whole graph
+var areas: Array[Rect2] = []   # several tile ranges (tiles=a;b;c): only points inside one of them
 var cells: Array = []          # [Vector2i cell, Array of edges]
 var ci := -1
 var wait := 0
@@ -42,9 +43,14 @@ func _ready() -> void:
 			var v := a.substr(5).split(",")
 			area = Rect2(float(v[0]), float(v[1]), float(v[2]) - float(v[0]), float(v[3]) - float(v[1]))
 		elif a.begins_with("tiles="):
-			var v := a.substr(6).split(",")
-			area = Rect2(float(v[0]) * 1000.0, float(v[1]) * 1000.0, (float(v[2]) - float(v[0]) + 1.0) * 1000.0,
-				(float(v[3]) - float(v[1]) + 1.0) * 1000.0)
+			# one range, or several separated by ";" (the same string as build_map --only)
+			for part in a.substr(6).split(";", false):
+				var v := part.split(",")
+				areas.append(Rect2(float(v[0]) * 1000.0, float(v[1]) * 1000.0, (float(v[2]) - float(v[0]) + 1.0) * 1000.0,
+					(float(v[3]) - float(v[1]) + 1.0) * 1000.0))
+			area = areas[0]
+			for r in areas:
+				area = area.merge(r)
 		elif a.begins_with("step="):
 			step = float(a.substr(5))
 		elif a == "main":
@@ -81,6 +87,15 @@ func _physics_process(_d: float) -> void:
 	wait = 3                   # let the physics space take the new bodies
 
 
+func _in_area(p: Vector2) -> bool:
+	if areas.is_empty():
+		return not area.has_area() or area.has_point(p)
+	for r in areas:
+		if r.has_point(p):
+			return true
+	return false
+
+
 # --- planning ----------------------------------------------------------------------
 
 func _plan() -> void:
@@ -92,7 +107,7 @@ func _plan() -> void:
 		for k in graph.e_np[e]:
 			var x := graph.pts[(p0 + k) * 3] + graph.base_e
 			var y := graph.pts[(p0 + k) * 3 + 1] + graph.base_n
-			if area.has_area() and not area.has_point(Vector2(x, y)):
+			if area.has_area() and not _in_area(Vector2(x, y)):
 				continue
 			var c := Vector2i(floori(x / CELL), floori(y / CELL))
 			if not by.has(c):
@@ -182,7 +197,7 @@ func _sweep_line(e: int, ref: int, lane: int, sh: PackedVector3Array, off: float
 			_off_now = o
 		x += right.x * o
 		y += right.y * o
-		if rect.has_point(Vector2(x, y)):
+		if rect.has_point(Vector2(x, y)) and _in_area(Vector2(x, y)):
 			_probe(e, ref, lane, x, y, h, dir2, (b.z - a.z) / maxf(L, 1e-6), q)
 		d += step
 
