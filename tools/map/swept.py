@@ -378,7 +378,8 @@ def run(B, pave=False):
                     continue
                 _, off, onc, wp, bc = best
                 ri_, ro_ = roads[t[1]["road"]], roads[t[2]["road"]]
-                if pave and off > 0.3 and ri_["cls"] in PAVE and ro_["cls"] in PAVE:
+                if pave and off > 0.3 and ri_["cls"] in PAVE and ro_["cls"] in PAVE and not (
+                        ri_.get("bgt_surf") and ro_.get("bgt_surf")):       # (real corners: nothing to pave)
                     sp = _swept_poly(pts[k + bc], node)
                     if sp is not None:
                         add = shapely.intersection(sp.buffer(0.3), area).difference(surf)

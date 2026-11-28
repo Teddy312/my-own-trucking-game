@@ -575,6 +575,39 @@ def equal_roads_blend():
     return o, SynthTerrain(), exp
 
 
+@minimap
+def bgt_pavement():
+    """The real pavement (BGT) lies 2 m beside the mapped centre line and is 6 m wide; the side street's
+    is 4 m wide: centre lines move onto it, widths follow it, the drawn surface is the pavement."""
+    from shapely import box
+    o = Osm()
+    o.way(line((-300, 0), (0, 0), (300, 0)), highway="tertiary", name="Hoofdweg")
+    o.way(line((0, 0), (0, -250)), highway="residential", name="Zijstraat")
+    pave = [box(E0 - 320, N0 - 1.0, E0 + 320, N0 + 5.0), box(E0 - 1.0, N0 - 260, E0 + 3.0, N0 - 1.0)]
+
+    def region(R):
+        R.bgt = {"decks": [], "deck_meta": [], "piers": [], "abutments": [],
+                 "roads": (pave, ["rijbaan lokale weg"] * 2, [0, 0])}
+
+    def main_on_pavement(B, P):
+        r = road(B, lambda r: r["tags"].get("name") == "Hoofdweg")
+        mid = r["c"][len(r["c"]) // 4: -len(r["c"]) // 4]
+        return abs(float(np.mean(mid[:, 1])) - (N0 + 2.0)) < 0.3 and 5.5 < r["width"] < 6.5
+
+    def surface_is_pavement(B, P):
+        from shapely import union_all
+        U = union_all(pave).buffer(0.2)
+        for i, r in enumerate(B.R.roads):
+            if not r.get("bgt_surf") or B.road_polys[i].difference(U).area > 6.0:
+                return False
+        return abs(union_all(B.road_polys).area - union_all(pave).area) < 0.05 * union_all(pave).area
+    exp = {"errors": {}, "region": region,
+           "checks": [("centre line on the real pavement, real width", main_on_pavement),
+                      ("drawn road surface = the real pavement", surface_is_pavement),
+                      ("side street 4 m wide", lambda B, P: 3.6 < road(B, lambda r: r["tags"].get("name") == "Zijstraat")["width"] < 4.4)]}
+    return o, SynthTerrain(), exp
+
+
 def run(name, keep=None):
     o, T, exp = MAPS[name]()
     tmp = keep or tempfile.mkdtemp(prefix=f"minimap_{name}_")
@@ -588,6 +621,8 @@ def run(name, keep=None):
     with contextlib.redirect_stdout(log):
         R = bm.load_region(src)
         R.patches = {"ways": {}, "ignore": []}
+        if "region" in exp:
+            exp["region"](R)                    # extra inputs (BGT pavement, ...)
         B = bm.Builder(R, T)
         ppath = os.path.join(tmp, name + ".problems.json")
         checks.run(B, ppath)

@@ -98,9 +98,10 @@ def tile_trees(B, tb, land, rng, road_idx, water_u, blds, lu, query, tree_nodes=
     tbb = tb.buffer(5.0)
     main = {"motorway", "trunk", "primary", "secondary", "motorway_link", "trunk_link", "primary_link"}
     road_polys = [B.road_polys[i] for i in road_idx]
-    crown_cut = unary_union([p.buffer(4.0 if roads[i]["cls"] in main else 2.0, quad_segs=1).intersection(tbb)
+    import shapely as _sh
+    crown_cut = unary_union([_sh.make_valid(p.buffer(4.0 if roads[i]["cls"] in main else 2.0, quad_segs=1)).intersection(tbb)
                              for i, p in zip(road_idx, road_polys)]) if len(road_idx) else None
-    kerb_cut = unary_union([p.buffer(1.4, quad_segs=1).intersection(tbb) for p in road_polys]) \
+    kerb_cut = unary_union([_sh.make_valid(p.buffer(1.4, quad_segs=1)).intersection(tbb) for p in road_polys]) \
         if len(road_idx) else None
     bld_u = unary_union([b.buffer(2.0, quad_segs=1) for b in blds]) if blds else None
     obst = [g for g in (water_u, bld_u) if g is not None and not g.is_empty]

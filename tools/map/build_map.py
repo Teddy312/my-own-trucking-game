@@ -83,6 +83,7 @@ import infra  # noqa: E402
 import drivespace  # noqa: E402
 import buildings  # noqa: E402
 import report  # noqa: E402
+import bgtroads  # noqa: E402
 _tr = Transformer.from_crs(4326, GRID_CRS, always_xy=True)
 
 # ---------------------------------------------------------------- palette (sRGB)
@@ -151,6 +152,7 @@ LANDUSE = {
     "parking":    (rgb("#6a6b6e"), -0.040),
     "concrete":   (rgb("#a3a29c"), -0.045),
     "apron":      (rgb("#9b968c"), -0.030),     # roundabout truck apron (junction template)
+    "asphalt":    (rgb("#4b4c51"), -0.034),     # paved area with no road on it (BGT carriageway, bgtroads.py)
 }
 
 def landuse_class(t):
@@ -999,10 +1001,16 @@ class Builder:
             if self._offgrade(r, 0.5):
                 r["pave"] = self._median_pave(i, r)
         self.road_polys = [self._road_polygon(r) for r in R.roads]
+        bgtroads.surfaces(self, SLOW_CLS)       # ground roads the BGT knows: the real pavement
+        self.bgt_surf = None                    # (the dissolved pavement is big: not kept / checkpointed)
+        if getattr(R, "bgt", None) and R.bgt.get("roads"):
+            R.bgt["roads"] = None
         # junction templates: rounded corners (added to the bigger road's surface), roundabout aprons
         self.junctions = junctions.find(R.roads, RANK, getattr(R, "signals", []))
         n_corners = junctions.corners(self.junctions, R.roads, self.road_polys, [b[0] for b in R.buildings])
         R.landuse["apron"] = junctions.aprons(self.rings, R.roads)
+        if getattr(self, "bgt_spare", None):
+            R.landuse["asphalt"] = list(R.landuse.get("asphalt", [])) + self.bgt_spare
         self.split_quads = junctions.splitters(self.junctions, R.roads, self.road_polys, GROUND_MARK)
         # swept path of the design semi through every truck turn; corners between main roads that it
         # can't make are paved out to its swept area (the result is reported by the checking pass)
@@ -1472,6 +1480,8 @@ class Builder:
                 r["s"] = cumdist(r["c"])
         self._separate_carriageways()
         self._merge_tapers()
+        # the real pavement (BGT) decides where a carriageway lies and how wide it is (bgtroads.py)
+        bgtroads.fit(self, eff_layer, RANK, SLOW_CLS)
 
     def _opposite_pairs(self, idx, roads):
         """For each one-way main carriageway (index into idx): per vertex, the distance to the
@@ -1721,7 +1731,7 @@ class Builder:
                 r["fade"] = np.minimum(r["fade"], 0.15 + 0.85 * smoothstep(x))
 
     def _drive_half(self, r):
-        return r["lanes"] * ROAD[r["cls"]][1] / 2
+        return r["lanes"] * r.get("lane_w", ROAD[r["cls"]][1]) / 2
 
     def _drive_half_profile(self, r):
         c = r["c"]
@@ -1745,7 +1755,7 @@ class Builder:
         return h
 
     def _shoulders(self, r):
-        extra = max(0.0, r["width"] - r["lanes"] * ROAD[r["cls"]][1])
+        extra = max(0.0, r["width"] - r["lanes"] * r.get("lane_w", ROAD[r["cls"]][1]))
         if r["cls"] == "motorway":
             return 0.8, max(0.0, extra - 0.8)       # narrow left verge, hard shoulder right
         return extra / 2, extra / 2
@@ -1803,8 +1813,13 @@ class Builder:
             L, Rr = L + np.maximum(bw, 0.0), Rr + np.maximum(-bw, 0.0)
         if r.get("aux"):
             # added acceleration / exit lane: the paved right side is at least that lane + 0.3 m
-            aw = junctions.aux_profile(r, ROAD[r["cls"]][1], rules.normal(r["cls"], "lane_drop_taper", TAPER))
+            aw = junctions.aux_profile(r, r.get("lane_w", ROAD[r["cls"]][1]), rules.normal(r["cls"], "lane_drop_taper", TAPER))
             Rr = np.where(aw > 0.0, np.maximum(Rr, aw + 0.3), Rr)
+        if "bgt_lr" in r and r["cls"] in RANK and r["oneway"]:
+            # the real pavement edges (BGT): shoulder = edge - lanes, so (half + shoulder) x fade = edge
+            f = np.maximum(r["fade"], 0.15)
+            L = np.maximum(r["bgt_lr"][0] / f - r["half"], 0.0)
+            Rr = np.maximum(r["bgt_lr"][1] / f - r["half"], 0.0)
         return L, Rr
 
     def _yoff(self, r):
@@ -4309,7 +4324,7 @@ class Builder:
             quads = []
             edges = []          # edge lines (stop at side roads), the rest are lane/centre lines
             if r["oneway"] and r["cls"] in RANK:
-                lane_w = ROAD[r["cls"]][1]
+                lane_w = r.get("lane_w", ROAD[r["cls"]][1])
                 edges.append(stripe_var(c, n, h, 0.10 if kind == "motorway" else 0.08, hgt=z))
                 ew = 0.10 if kind == "motorway" else 0.08
                 if r.get("aux"):
@@ -5244,6 +5259,9 @@ def main():
     ap.add_argument("--patches", help="hand fixes (default data/map_patches.json in the repo)")
     ap.add_argument("--routes", help="tests/data/routes.json to re-height (old heights were relative)")
     ap.add_argument("--bgt", help="folder with the BGT extract (default <game root>/data/bgt; 'none' = don't use)")
+    ap.add_argument("--bgt-roads", action="store_true",
+                    help="trial: road surfaces from the BGT pavement (bgtroads.py); off by default until the "
+                         "report tiles score better with it than without")
     ap.add_argument("--official", help="official road data extract (default <game root>/data/official_rotterdam.ndjson.gz,"
                                        " from tools/map/extract_official.bat); 'none' = OSM only")
     args = ap.parse_args()
@@ -5265,7 +5283,7 @@ def main():
     off = args.official or os.path.join(game_root, "data", "official_rotterdam.ndjson.gz")
     bdir = args.bgt or os.path.join(game_root, "data", "bgt")
     args_key = {"src": os.path.basename(args.src), "area": args.area, "official": off != "none" and os.path.exists(off),
-                "bgt": bdir != "none" and os.path.isdir(bdir), "patches": _file_sha(patches_path)}
+                "bgt": bdir != "none" and os.path.isdir(bdir), "bgt_roads": args.bgt_roads, "patches": _file_sha(patches_path)}
     save_cp = not args.no_checkpoints
 
     from terrain import Terrain
@@ -5299,7 +5317,8 @@ def main():
         R.bgt = None
         if bdir != "none" and os.path.isdir(bdir):
             import bgt
-            R.bgt = bgt.load(bdir)
+            R.bgt = bgt.load(bdir, roads=args.bgt_roads, bounds=(
+                (area[0] - 1500, area[1] - 1500, area[2] + 1500, area[3] + 1500) if area else None))
         if R.bgt is None:
             print("  BGT: not used (run tools/map/extract_bgt.bat)", flush=True)
         R.patches = patches.load(patches_path)

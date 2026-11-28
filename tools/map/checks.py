@@ -197,7 +197,7 @@ def run(B, out_path=None):
     # -- lane widths: every road's width must fit its class (mapped widths outside are clamped)
     for i, r in enumerate(roads):
         lw = rules.rule(r["cls"], "lane_width")
-        if not lw or len(r["c"]) < 2:
+        if not lw or len(r["c"]) < 2 or "bgt_lr" in r:      # (a width measured from the BGT is the real one)
             continue
         sh = sum((rules.rule(r["cls"], k) or (0, 0, 0))[2] for k in ("shoulder_right", "shoulder_left")) + 1.0 + 0.8
         lo = r["lanes"] * lw[1] - 0.01

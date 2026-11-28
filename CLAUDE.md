@@ -859,6 +859,54 @@ When the user reports a bug:
   checked by eye. Still open from the reports: Botlek junction (21-19-08), deck end overhanging the embankment (14-10-04, A15 bridge
   way H 5.8 next to the tunnel approach near 420175, 5749875), road suddenly wider (21-25-53). AI junction curves:
   worst body jump 0.16 m per tick in lights_test (new check "junction curves: no jumps").
+- BGT road surfaces (2026-11-28 evening, Fable 5.2; reliability plan step 2, part 1; tools/map/bgtroads.py). Jessie ran
+  extract_bgt.bat: <game root>/data/bgt/bgt_wegdeel.ndjson.gz (56 MB; cloud copy in /home/claude/mapwork/bgt) =
+  435k surfaces with fn (rijbaan autosnelweg / autoweg / regionale weg / lokale weg, woonerf, OV-baan, fietspad,
+  voetpad, parkeervlak, inrit ...), phys, lvl (relatieve hoogteligging). bgt.load(folder, roads, bounds) ->
+  R.bgt["roads"] = (polygons, fn, lvl) of the motor carriageways (87k; not OV-baan: tram beds beside a road
+  counted as its width). A TRIAL, OFF BY DEFAULT: only with build_map --bgt-roads (so Jessie's normal build is
+  unchanged). Full report-tile test (v20, 52 tiles, Godot lane sweep, v19 -> with BGT): 708 -> 789 problems, errors
+  126 -> 135 (obstacle errors 56 -> 56 but 84 m shorter, no-surface 17 -> 20, steps 40 -> 49, headroom 5 -> 2),
+  warnings: narrow lanes 142 -> 175, obstacles 291 -> 329. Turn it on by default only when this beats 708 / 126.
+  Next to look at: the 81 extra problems by place (tools/audit/sweep_places.py), joints with decks, narrow town
+  streets (two "lanes" on 4 m of real pavement: the lane model, not the surface).
+  fit(B) at the end of _link_roads: Surface = dissolved lvl-0 pavement + its boundary in 24-vertex chunks; per
+  centre-line vertex a +-35 m chord -> (left, right) distance to the pavement edge of the piece the vertex lies in
+  (or within 3 m of). A surface shared with a PARALLEL road (other centre line crossing the chord, |dot| > 0.87,
+  further than own half + 0.5 x its half) is split by the nominal half widths. Per road: running-median + 1 m cap
+  (junction mouths, bays), valid = width 0.45 .. 2.2 x nominal (+ 3 m), fitted when >= 60 % valid. One-way main
+  carriageways: lanes must fit - r["lane_w"] (>= 2.6 m; Builder._drive_half, markings, road graph use it) when
+  25th-percentile width - 0.6 < lanes x rulebook width, fewer lanes (r["lanes_osm"] keeps the mapped count) when
+  even 2.6 m lanes don't fit; centre line moved (<= 4 m, others 3 m; targets > limit + 1 = "beside this pavement",
+  invalid) so the lane block sits with the rulebook's left : right shoulder ratio; r["bgt_lr"] = real (left, right)
+  edges per vertex -> _shoulder_profile returns edge / fade - half. Other roads: centre of the pavement, r["width"] =
+  25th percentile (0.75 .. 1.4 x the old). pred / succ share the shift at their joint. Skipped: SLOW classes, tunnels,
+  layer < 0, bridge-tagged ways and vertices lying on lvl > 0 pavement (decks: one BGT deck carries several roads and
+  crossing decks dissolve into one surface), and everything within 250 m of a tunnel mouth along the network
+  (800 m along motorway / trunk: near_tunnel; trough levels don't map onto OSM's simply; Maastunnel / Blaak churned).
+  A fitted road that carries straight on (dot < -0.8 at the shared OSM node) into an UNFITTED one (tunnel, deck,
+  trough, unknown to the BGT) fades its shift and edges back to the generator's over FADE 60 m: without it every
+  such joint had a sideways step of up to 4 m (the first full test: report tiles 708 -> 992 problems).
+  surfaces(B) right after road_polys: pure ground roads (not r["elev"]) with a fit: road_polys[i] = union(BGT pieces
+  inside the corridor of its real edges + 0.6 m) (+ a thin centre strip; + the generator polygon when < 90 % valid);
+  unclaimed pavement = BGT minus EVERY motor road's surface (also the unfitted ones: a neighbour that took a trough's
+  pavement drew its own height there -> "no surface", steps, walls) -> pieces < 1500 m2 go to a fitted road whose
+  surface they touch (nearest centre line), the rest = B.bgt_spare -> landuse "asphalt". _clean(): polygons only,
+  opened by 0.05 m (slivers from cuts along shared edges made GEOS buffers invalid -> tile build crashed in trees.py).
+  Point-in-surface tests go against the small BGT pieces, never the dissolved surface (one 100k-vertex polygon: the
+  full map hung for 10+ min); per-road loops over pair arrays must be grouped by sort, not masked per road. r["bgt_surf"] = True: junctions.corners (both roads), splitters and swept-path paving skip them
+  (the real corners / islands are in the outline). B.bgt_surf and R.bgt["roads"] are dropped after surfaces().
+  checks "road width" skips measured roads. minimap bgt_pavement (20 maps; exp["region"] = extra inputs hook).
+  Measured (area builds, Godot lane sweep, same code without -> with --bgt-roads; before the fade / unclaimed-pavement fixes): A15 fork / Hartelkruis 2 x 2 km:
+  70 -> 66 problems, errors 23 -> 15, fork spot kink 0.16 -> 0.01 m; Rotterdam west (Westzeedijk / Maastunnel
+  north, 428811,5753561): 210 -> 214, errors 33 -> 38 (all churn inside the Maastunnel entrance complex 428600-
+  428900 x 5753520-5753890 and the Rochussenstraat trough 429060-429120 x 5754280-5754340: REWORK SPOTS), markings
+  off the pavement 371 -> 322, swept-path "semi stays on the road" 75 -> 174 (real corners are tighter than the
+  paved-out ones; reality, but AI / bot lines may need it). Debug: /tmp/jx/bgtplot.py <cache> <out> e,n,r (before /
+  after outlines), bgtprobe.py <cache> e0,n0,e1,n1, area_build.sh / area2.sh (area build + sweep).
+  Not yet (part 2): decks (lvl > 0) and troughs, BGT fietspad / voetpad surfaces (sidewalks!), parkeervlak / inrit,
+  kerb islands as raised geometry, lane markings that follow the real edge on two-way roads, OV-baan for busways,
+  scheiding (walls / fences / barriers), using the real outline for junction boxes / stop lines.
 - Known limits: open North Sea missing (extractor skips natural=coastline), rail bridges are not raised
   (rails follow the AHN ground). AHN only covers the Rotterdam blocks above.
 

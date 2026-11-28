@@ -244,6 +244,8 @@ def corners(junctions, roads, road_polys, buildings=()):
             if fill.is_empty or fill.area < 0.5:
                 continue
             big = a["road"] if rules.normal(ra["cls"], "corner_radius", 0) >= rules.normal(rb["cls"], "corner_radius", 0) else b["road"]
+            if ra.get("bgt_surf") and rb.get("bgt_surf"):
+                continue        # both surfaces are the real pavement (BGT): the real corner is in it
             add[big].append(fill)
             n_done += 1
     for i, fills in add.items():
@@ -987,6 +989,8 @@ def splitters(junctions, roads, road_polys, mark_z):
                 d0 += 0.5
             if d0 >= 30.0:
                 continue
+            if r.get("bgt_surf"):
+                continue        # real pavement (BGT): a real island is a hole in it already
             half = r["width"] / 2
             ds = np.arange(d0 - 1.5, d0 + length + 0.01, 1.0)
             pts, nrms, ws, zs = [], [], [], []

@@ -192,7 +192,8 @@ def export(B, path, base_e, base_n):
                 p = p[::-1]
                 a, b = b, a
             length = float(np.hypot(*np.diff(p[:, :2], axis=0).T).sum())
-            lane_w = min(float(rules.normal(r["cls"], "lane_width", 3.0) or 3.0), r["width"] / max(1, r["lanes"]))
+            lane_w = min(float(rules.normal(r["cls"], "lane_width", 3.0) or 3.0), r["width"] / max(1, r["lanes"]),
+                         r.get("lane_w", 99.0))
             edges.append((a, b, npts, len(p), flags, DRIVABLE.index(r["cls"]), min(r["lanes"], 255),
                           min(spd, 255), name_id[nm], length,
                           int(np.clip(round(r["width"] * 10), 0, 255)), int(np.clip(round(lane_w * 10), 0, 255)),
