@@ -38,6 +38,12 @@ func _ready() -> void:
 		var sw = JSON.parse_string(FileAccess.get_file_as_string("res://sweep_runs/latest.json"))
 		if sw is Dictionary:
 			problems.append_array(sw.get("problems", []))
+	# a hand-picked tour (sweep_runs/visit.json, git-ignored; delete the file to get the full list back):
+	# Ctrl+N then visits only these spots
+	if FileAccess.file_exists("res://sweep_runs/visit.json"):
+		var tour = JSON.parse_string(FileAccess.get_file_as_string("res://sweep_runs/visit.json"))
+		if tour is Dictionary and not (tour.get("problems", []) as Array).is_empty():
+			problems = tour.get("problems", [])
 	_card = PanelContainer.new()
 	_card.theme = UiTheme.get_theme()
 	_card.set_anchors_preset(Control.PRESET_CENTER_TOP)
