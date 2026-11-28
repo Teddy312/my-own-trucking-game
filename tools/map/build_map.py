@@ -3,8 +3,16 @@ Map builder: turns an extracted OSM region (extract_region.py output) into a
 streamable tile pack for the game.
 
   python build_map.py <region.ndjson.gz> <out_dir> [--name rotterdam_a15] [--only tx,ty,tx,ty]
+         [--area e0,n0,e1,n1 | e,n | tiles:tx0,ty0,tx1,ty1] [--from region|roads|place|tiles|export]
+
+  Stages + checkpoints (stages.py): region -> roads -> place -> tiles -> export; a checkpoint is saved
+  after region, roads and place, and --from <stage> starts there (start at the first stage you changed).
+  --area prepares only a small area (+ 1.5 km margin) and builds/checks the tiles inside it (a 2 x 2 km
+  area: ~2-3 min in the cloud instead of ~45).
 
 Output (out_dir):
+  <name>.build.log      everything the build printed (+ code version), <name>.timings.json per stage
+  <name>.score.json     scoreboard (scoreboard.py): counts per check / rule test, compared to the last build
   <name>.nlmap   binary pack: header + tile index + zlib-compressed tile blobs
   <name>.json    manifest: tile list, bounds, spawn point
   <name>.problems.json  checking pass (checks.py): problems with coordinates, Ctrl+N in-game
@@ -956,6 +964,13 @@ def _load_way(R, o, t):
 # ---------------------------------------------------------------- build
 class Builder:
     def __init__(self, R, terrain):
+        """The whole preparation (stages "roads" + "place", see stages.py); build_map main runs the two
+        stages itself so it can save a checkpoint after each."""
+        self.stage_roads(R, terrain)
+        self.stage_place()
+
+    def stage_roads(self, R, terrain):
+        """Stage "roads": road lines, heights, surfaces, junctions, swept paths, conform."""
         self.placement = report.reset()       # placement report (report.py hooks, checks.py table)
         self.P = getattr(R, "patches", None) or {"ways": {}, "ignore": []}
         self.R = R
@@ -1050,6 +1065,12 @@ class Builder:
         rules.log_counts[("profile", "deck_conform", "roads")] += len(ch) - n_back
         self._decks_over_roads()
         trim_memory("after heights + surfaces")
+
+    def stage_place(self):
+        """Stage "place": drive space, buildings, markings, structures, furniture (everything placed on
+        and beside the roads)."""
+        R = self.R
+        t0 = time.time()
         # drive space (tools/map/drivespace.py): nothing may be placed inside a road's drive space
         drivespace.stats.clear()
         self.ds = drivespace.DriveSpace(self)
@@ -5092,8 +5113,10 @@ _B = None
 
 
 def _build_one(t):
-    blob, stats = _B.build_tile(*t)
-    return t, zlib.compress(blob, 6), len(blob), stats
+    # --jobs 1 goes through the same tile job as the workers: building straight from the whole Builder
+    # gave slightly different triangles (the job clips its shapes to the tile first), so the pack
+    # depended on the worker count (found 2026-11-28; heights were the same)
+    return _build_job(_B.make_job(*t))
 
 
 def road_height_at(B, e, n, hint=None, prev=None):
@@ -5135,16 +5158,88 @@ def _parallel(B, tiles, jobs):
             yield pending.pop(k).result()
 
 
+def clip_region(R, area, margin=1500.0):
+    """Small-area build (--area e0,n0,e1,n1): keep only what lies within the box + margin. Whole objects
+    are kept (a road crossing the edge stays whole), so heights / junctions inside the box come out as in
+    a full build; only tiles inside the box itself are built and checked."""
+    e0, n0, e1, n1 = area
+    clip = box(e0 - margin, n0 - margin, e1 + margin, n1 + margin)
+
+    def keep(gs, get=lambda x: x):
+        if not gs:
+            return gs
+        geoms = np.array([get(x) for x in gs], dtype=object)
+        ok = shapely.intersects(geoms, clip)
+        return [x for x, k in zip(gs, ok) if k]
+
+    def keep_xy(items, ex=lambda x: (x[0], x[1])):
+        return [x for x in items if clip.bounds[0] <= ex(x)[0] <= clip.bounds[2]
+                and clip.bounds[1] <= ex(x)[1] <= clip.bounds[3]]
+    n_before = len(R.roads)
+    R.roads = keep(R.roads, lambda r: r["line"])
+    if R.rails:
+        pairs = keep(list(zip(R.rails, R.rail_kinds)), lambda x: x[0])
+        R.rails = [x[0] for x in pairs]
+        R.rail_kinds = [x[1] for x in pairs]
+    R.water = keep(R.water)
+    R.waterlines = keep(R.waterlines, lambda x: x[0])
+    R.land_extra = keep(R.land_extra)
+    R.buildings = keep(R.buildings, lambda b: b[0])
+    R.trees_src = keep(R.trees_src)
+    for k in list(R.landuse):
+        R.landuse[k] = keep(R.landuse[k])
+    R.features = keep(R.features, lambda f: f["geom"])
+    R.furniture = keep(R.furniture, lambda f: f["geom"])
+    R.tree_rows = keep(R.tree_rows)
+    R.turbines = keep_xy(R.turbines)
+    R.signals = keep_xy(R.signals)
+    R.exits = keep_xy(R.exits)
+    R.tree_nodes = keep_xy(R.tree_nodes)
+    R.power_nodes = {k: v for k, v in R.power_nodes.items() if clip.bounds[0] <= k[0] <= clip.bounds[2]
+                     and clip.bounds[1] <= k[1] <= clip.bounds[3]}
+    print(f"  area {e0:.0f},{n0:.0f} - {e1:.0f},{n1:.0f} (+ {margin:.0f} m): {len(R.roads):,} of {n_before:,} roads, "
+          f"{len(R.buildings):,} buildings", flush=True)
+
+
+def _parse_area(s):
+    """--area: "e0,n0,e1,n1" (grid metres), "e,n" (+- 1 km around a point), or "tiles:tx0,ty0,tx1,ty1"."""
+    if s.startswith("tiles:"):
+        x0, y0, x1, y1 = (int(v) for v in s[6:].split(","))
+        return (x0 * TILE, y0 * TILE, (x1 + 1) * TILE - 1e-3, (y1 + 1) * TILE - 1e-3)
+    v = [float(x) for x in s.split(",")]
+    if len(v) == 2:
+        return (v[0] - 1000.0, v[1] - 1000.0, v[0] + 1000.0, v[1] + 1000.0)
+    if len(v) != 4:
+        raise SystemExit("--area takes e0,n0,e1,n1 or e,n or tiles:tx0,ty0,tx1,ty1")
+    return (min(v[0], v[2]), min(v[1], v[3]), max(v[0], v[2]), max(v[1], v[3]))
+
+
+def _file_sha(p):
+    import hashlib
+    try:
+        with open(p, "rb") as f:
+            return hashlib.sha1(f.read()).hexdigest()[:12]
+    except OSError:
+        return None
+
+
 def main():
     global _B
+    import stages
     ap = argparse.ArgumentParser()
     ap.add_argument("src")
     ap.add_argument("out_dir")
-    ap.add_argument("--name", default="rotterdam_a15")
+    ap.add_argument("--name", help="output name (default rotterdam_a15; rotterdam_a15_area with --area, so a "
+                                   "small-area build never replaces the full map)")
     ap.add_argument("--ahn", required=True, help="folder with AHN dtm_*/dsm_* GeoTIFFs")
-    ap.add_argument("--only", help="tx0,ty0,tx1,ty1 inclusive tile range (debug)")
+    ap.add_argument("--only", help="tx0,ty0,tx1,ty1 inclusive tile range (debug); several ranges separated by ';'")
+    ap.add_argument("--area", help="small-area build: e0,n0,e1,n1 | e,n (2 x 2 km) | tiles:tx0,ty0,tx1,ty1 - "
+                                   "prepares only that area (+ 1.5 km) and builds / checks its tiles")
+    ap.add_argument("--from", dest="start", choices=stages.ORDER, default="region",
+                    help="start at this stage, from the checkpoint the previous build left (see stages.py)")
+    ap.add_argument("--stages", help="checkpoint folder (default <game root>/data/build_cache/<name>[_area])")
+    ap.add_argument("--no-checkpoints", action="store_true", help="don't save stage checkpoints")
     ap.add_argument("--jobs", type=int, default=0, help="worker processes (0 = automatic)")
-    ap.add_argument("--cache", help="debug: pickle the prepared builder here and reuse it")
     ap.add_argument("--companies", help="companies.json (default: data/companies.json in the repo)")
     ap.add_argument("--patches", help="hand fixes (default data/map_patches.json in the repo)")
     ap.add_argument("--routes", help="tests/data/routes.json to re-height (old heights were relative)")
@@ -5152,64 +5247,110 @@ def main():
     ap.add_argument("--official", help="official road data extract (default <game root>/data/official_rotterdam.ndjson.gz,"
                                        " from tools/map/extract_official.bat); 'none' = OSM only")
     args = ap.parse_args()
+    if not args.name:
+        args.name = "rotterdam_a15" + ("_area" if args.area else "")
 
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    here = os.path.dirname(os.path.abspath(__file__))
+    sys.path.insert(0, here)
+    repo = os.path.dirname(os.path.dirname(here))
+    game_root = os.path.dirname(os.path.dirname(repo))
+    os.makedirs(args.out_dir, exist_ok=True)
+    log_path = os.path.join(args.out_dir, args.name + ".build.log")
+    stages.tee(log_path, " ".join(sys.argv[1:]))
+    timer = stages.Timer()
+    area = _parse_area(args.area) if args.area else None
+    tag = args.name
+    stage_dir = args.stages or os.path.join(game_root, "data", "build_cache", tag)
+    patches_path = args.patches or os.path.join(repo, "data", "map_patches.json")
+    off = args.official or os.path.join(game_root, "data", "official_rotterdam.ndjson.gz")
+    bdir = args.bgt or os.path.join(game_root, "data", "bgt")
+    args_key = {"src": os.path.basename(args.src), "area": args.area, "official": off != "none" and os.path.exists(off),
+                "bgt": bdir != "none" and os.path.isdir(bdir), "patches": _file_sha(patches_path)}
+    save_cp = not args.no_checkpoints
+
     from terrain import Terrain
     terrain = Terrain(args.ahn)
-    if args.cache and os.path.exists(args.cache):
-        import pickle
-        with open(args.cache, "rb") as f:
-            B = pickle.load(f)
-        B.T = terrain
-        R = B.R
-        B.P = patches.load(args.patches or os.path.join(
-            os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "data", "map_patches.json"))
-        print(f"Loaded builder from {args.cache} (way patches need a fresh prep)", flush=True)
-    else:
+    R = B = None
+    cp = {"region": None, "roads": "region", "place": "roads", "tiles": "place", "export": "place"}[args.start]
+    if cp:
+        data = stages.load(stage_dir, cp, args_key)
+        stages.restore_state(data["state"], data.get("B"))
+        if "B" in data:
+            B = data["B"]
+            B.T = terrain
+            R = B.R
+        else:
+            R = data["R"]
+        del data
+        trim_memory("after loading the checkpoint")
+    if args.start == "region":
+        timer.start("region")
         R = load_region(args.src)
-        off = args.official or os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
-            os.path.dirname(os.path.abspath(__file__)))))), "data", "official_rotterdam.ndjson.gz")
+        if area:
+            clip_region(R, area)
         if off != "none" and os.path.exists(off):
             import official
             official.apply(R, off, rules)
         else:
             print("  official road data: not used (run tools/map/extract_official.bat)", flush=True)
-        bdir = args.bgt or os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
-            os.path.dirname(os.path.abspath(__file__)))))), "data", "bgt")
+        if area and getattr(R, "hectopunten", None):
+            R.hectopunten = [h for h in R.hectopunten if area[0] - 1500 <= h[0] <= area[2] + 1500
+                             and area[1] - 1500 <= h[1] <= area[3] + 1500]
         R.bgt = None
         if bdir != "none" and os.path.isdir(bdir):
             import bgt
             R.bgt = bgt.load(bdir)
         if R.bgt is None:
             print("  BGT: not used (run tools/map/extract_bgt.bat)", flush=True)
-        R.patches = patches.load(args.patches or os.path.join(
-            os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "data", "map_patches.json"))
+        R.patches = patches.load(patches_path)
         patches.apply_ways(R, R.patches, road_geometry)
-        B = Builder(R, terrain)
-        if args.cache:
-            import pickle
+        timer.stop()
+        if save_cp:
+            stages.save(stage_dir, "region", {"R": R}, args_key)
+    if ORDER_LE(args.start, "roads"):
+        timer.start("roads")
+        B = Builder.__new__(Builder)
+        B.stage_roads(R, terrain)
+        timer.stop()
+        if save_cp:
             B.T = None
-            B.elev_by_tile = dict(B.elev_by_tile)
-            with open(args.cache, "wb") as f:
-                pickle.dump(B, f, protocol=5)
+            stages.save(stage_dir, "roads", {"B": B}, args_key)
             B.T = terrain
+    B.P = patches.load(patches_path)           # "ignore" entries may change between runs
     import yards as yards_mod
-    from road_graph import DRIVABLE, truck_allowed
-    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    comp_path = args.companies or os.path.join(root, "data", "companies.json")
-    yards = []
-    if os.path.exists(comp_path):
-        with open(comp_path, encoding="utf-8") as f:
-            companies = json.load(f)
-        print("Placing company yards...", flush=True)
-        net = yards_mod.main_network(B, DRIVABLE, truck_allowed)
-        yards = yards_mod.place_yards(B, companies, net, lambda cls: ROAD[cls][2])
-        yards_mod.apply_yards(B, yards, tile_of)
+    if ORDER_LE(args.start, "place"):
+        timer.start("place")
+        B.stage_place()
+        from road_graph import DRIVABLE, truck_allowed
+        comp_path = args.companies or os.path.join(repo, "data", "companies.json")
+        B.yard_list = []
+        if os.path.exists(comp_path):
+            with open(comp_path, encoding="utf-8") as f:
+                companies = json.load(f)
+            print("Placing company yards...", flush=True)
+            net = yards_mod.main_network(B, DRIVABLE, truck_allowed)
+            B.yard_list = yards_mod.place_yards(B, companies, net, lambda cls: ROAD[cls][2])
+            yards_mod.apply_yards(B, B.yard_list, tile_of)
+        timer.stop()
+        if save_cp:
+            need = 2.5          # GB free the pickle needs on top of the builder (measured in the cloud: ~1-2 GB)
+            free = stages.mem_available_gb()
+            if free is not None and free < need:
+                print(f"  checkpoint place: not saved ({free:.1f} GB memory free, needs ~{need} GB)", flush=True)
+            else:
+                B.T = None
+                B.elev_by_tile = dict(B.elev_by_tile)      # (a defaultdict with a lambda doesn't pickle)
+                stages.save(stage_dir, "place", {"B": B}, args_key)
+                B.T = terrain
+    yards = getattr(B, "yard_list", [])
     _B = B
-    # tile range = extent of roads (the extract bbox)
+    # tile range = extent of roads (the extract bbox); --area: the tiles inside the area; --only: those
     allb = shapely.total_bounds(B.road_polys)
     tx0, ty0 = tile_of(allb[0], allb[1])
     tx1, ty1 = tile_of(allb[2], allb[3])
+    if area:
+        tx0, ty0 = tile_of(area[0], area[1])
+        tx1, ty1 = tile_of(area[2], area[3])
     tiles = [(x, y) for y in range(ty0, ty1 + 1) for x in range(tx0, tx1 + 1)]
     if args.only:
         # "tx0,ty0,tx1,ty1" or several ranges separated by ";"
@@ -5221,42 +5362,59 @@ def main():
         tx1, ty1 = max(t[0] for t in tiles), max(t[1] for t in tiles)
     print(f"Tiles {tx0}..{tx1} x {ty0}..{ty1}", flush=True)
 
-    os.makedirs(args.out_dir, exist_ok=True)
     pack_path = os.path.join(args.out_dir, args.name + ".nlmap")
-    # checking pass over the whole prepared map (also with --only): Ctrl+N in-game visits them
-    import checks
-    print("Checking the map...", flush=True)
-    index = []
-    t0 = time.time()
+    man_path = os.path.join(args.out_dir, args.name + ".json")
     totals = defaultdict(int)
-    if args.jobs <= 0:
-        args.jobs = _auto_jobs()
-    print(f"Building {len(tiles)} tiles with {args.jobs} worker(s)", flush=True)
-    if args.jobs > 1:
-        results = _parallel(B, tiles, args.jobs)
+    if args.start == "export":
+        # the pack of the previous build is kept; its tile range + stats come from its manifest
+        with open(man_path) as f:
+            old_man = json.load(f)
+        tt = old_man["tiles"]
+        tx0, ty0, tx1, ty1 = tt["x0"], tt["y0"], tt["x1"], tt["y1"]
+        tiles = [None] * tt["count"]
+        totals.update(old_man.get("stats", {}))
+        print(f"  --from export: keeping {pack_path} ({tt['count']} tiles)", flush=True)
     else:
-        results = map(_build_one, tiles)
-    with open(pack_path, "wb") as f:
-        header_size = 4 + 4 + 4 + len(tiles) * (4 + 4 + 8 + 4 + 4)
-        f.write(b"\0" * header_size)
-        for i, ((tx, ty), comp, rlen, stats) in enumerate(results):
-            index.append((tx, ty, f.tell(), len(comp), rlen))
-            f.write(comp)
-            for k, v in stats.items():
-                totals[k] += v
-            if (i + 1) % 20 == 0 or i + 1 == len(tiles):
-                el = time.time() - t0
-                print(f"  {i + 1}/{len(tiles)} tiles  {el:.0f}s  (eta {el / (i + 1) * (len(tiles) - i - 1):.0f}s)  "
-                      f"{f.tell() / 1e6:.0f} MB", flush=True)
-        f.seek(0)
-        f.write(b"NLMP" + struct.pack("<II", 2, len(tiles)))
-        for tx, ty, off, clen, rlen in index:
-            f.write(struct.pack("<iiQII", tx, ty, off, clen, rlen))
+        timer.start("tiles", f"{len(tiles)} tiles")
+        index = []
+        t0 = time.time()
+        if args.jobs <= 0:
+            args.jobs = _auto_jobs()
+        print(f"Building {len(tiles)} tiles with {args.jobs} worker(s)", flush=True)
+        if args.jobs > 1:
+            results = _parallel(B, tiles, args.jobs)
+        else:
+            results = map(_build_one, tiles)
+        with open(pack_path + ".tmp", "wb") as f:
+            header_size = 4 + 4 + 4 + len(tiles) * (4 + 4 + 8 + 4 + 4)
+            f.write(b"\0" * header_size)
+            for i, ((tx, ty), comp, rlen, stats) in enumerate(results):
+                index.append((tx, ty, f.tell(), len(comp), rlen))
+                f.write(comp)
+                for k, v in stats.items():
+                    totals[k] += v
+                if (i + 1) % 20 == 0 or i + 1 == len(tiles):
+                    el = time.time() - t0
+                    print(f"  {i + 1}/{len(tiles)} tiles  {el:.0f}s  (eta {el / (i + 1) * (len(tiles) - i - 1):.0f}s)  "
+                          f"{f.tell() / 1e6:.0f} MB", flush=True)
+            f.seek(0)
+            f.write(b"NLMP" + struct.pack("<II", 2, len(tiles)))
+            for tx, ty, off_, clen, rlen in index:
+                f.write(struct.pack("<iiQII", tx, ty, off_, clen, rlen))
+        os.replace(pack_path + ".tmp", pack_path)       # the game never sees half a pack
+        timer.stop()
 
+    timer.start("export")
+    import checks
     from road_graph import export as export_roads
     export_roads(B, os.path.join(args.out_dir, args.name + ".roads"), tx0 * TILE, ty0 * TILE)
 
-    spawn = find_spawn(R)
+    if area:
+        spawn = _area_spawn(B, area)
+        if spawn is None:
+            raise SystemExit("No main road in the area for the spawn")
+    else:
+        spawn = find_spawn(R)
     spawn["h"] = round(road_height_at(B, spawn["e"], spawn["n"], 0.0), 2)
     manifest = {
         "name": args.name, "version": 2, "tile_size": TILE, "crs": GRID_CRS, "heights": "m NAP (AHN)",
@@ -5266,10 +5424,11 @@ def main():
         "spawn": spawn,
         "yards": yards_mod.manifest_entries(yards),
         "built": time.strftime("%Y-%m-%d %H:%M"),
+        "area": args.area,
         "stats": dict(totals),
         "attribution": "Map data (c) OpenStreetMap contributors, ODbL; heights AHN (CC0)",
     }
-    with open(os.path.join(args.out_dir, args.name + ".json"), "w") as f:
+    with open(man_path, "w") as f:
         json.dump(manifest, f, indent=2)
     if args.routes:
         with open(args.routes) as f:
@@ -5290,18 +5449,58 @@ def main():
     for k_ in ("elev_by_tile", "kit_by_tile", "cut_by_tile", "low_by_tile", "fit_by_tile", "texts_by_tile"):
         setattr(B, k_, {})
     trim_memory("after tiles")
-    checks.run(B, os.path.join(args.out_dir, args.name + ".problems.json"))
+    print("Checking the map...", flush=True)
+    B.check_area = area
+    prob_path = os.path.join(args.out_dir, args.name + ".problems.json")
+    checks.run(B, prob_path)
     trim_memory("after checks")
     import scoreboard          # one score per build, compared with the previous build into this folder
-    scoreboard.after_checks(args.out_dir, args.name, os.path.join(args.out_dir, args.name + ".problems.json"),
-                            args.only)
+    scoreboard.after_checks(args.out_dir, args.name, prob_path, args.only or (("area " + args.area) if area else None))
     import signals
     signals.export(B, os.path.join(args.out_dir, args.name + ".signals.json"))
     import signage
     signage.export(os.path.join(args.out_dir, args.name + ".matrix.json"))
     size = os.path.getsize(pack_path) / 1e6
     print(f"Done: {pack_path} ({size:.1f} MB), {dict(totals)}, spawn {spawn}")
+    timer.summary(os.path.join(args.out_dir, args.name + ".timings.json"),
+                  {"built": time.strftime("%Y-%m-%d %H:%M"), "from": args.start, "area": args.area,
+                   "only": args.only, "tiles": len(tiles)})
+    print(f"Build log: {log_path}", flush=True)
+
+
+def ORDER_LE(start, stage):
+    """True when a build starting at `start` runs `stage`."""
+    import stages
+    return stages.ORDER.index(start) <= stages.ORDER.index(stage)
+
+
+def _area_spawn(B, area):
+    """Spawn for a small-area build: the middle of the longest main road inside the area."""
+    clip = box(*area)
+    best = None
+    for i, r in enumerate(B.R.roads):
+        if r["cls"] not in RANK or len(r["c"]) < 2 or r.get("elev"):
+            continue
+        seg = B.road_lines[i].intersection(clip)
+        if seg.is_empty or seg.length < 60.0:
+            continue
+        if best is None or (RANK[r["cls"]], seg.length) > best[0]:
+            p = seg.interpolate(0.5, normalized=True) if seg.geom_type == "LineString" else \
+                max(seg.geoms, key=lambda g: g.length).interpolate(0.5, normalized=True)
+            line = B.road_lines[i]
+            d = line.project(p)
+            q = line.interpolate(min(d + 5.0, line.length))
+            best = ((RANK[r["cls"]], seg.length), p, q)
+    if best is None:
+        return None
+    _, p, q = best
+    hd = math.degrees(math.atan2(q.x - p.x, q.y - p.y)) % 360.0
+    return {"e": round(p.x, 2), "n": round(p.y, 2), "heading_deg": round(hd, 1)}
 
 
 if __name__ == "__main__":
-    main()
+    # run as the module "build_map", not "__main__": checkpoints then pickle build_map.Builder, which
+    # offline scripts (and stages.load anywhere) can unpickle
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import build_map
+    build_map.main()

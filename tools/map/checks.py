@@ -311,6 +311,12 @@ def run(B, out_path=None):
         n0 = len(probs)
         probs[:] = [p for p in probs if not patches.ignored(P, p)]
         print(f"  checks: {n0 - len(probs)} problems ignored (data/map_patches.json)", flush=True)
+    area = getattr(B, "check_area", None)
+    if area:            # small-area build (build_map --area): only problems inside the area itself
+        n0 = len(probs)
+        probs[:] = [p for p in probs if area[0] <= p["e"] <= area[2] and area[1] <= p["n"] <= area[3]]
+        print(f"  checks: {n0 - len(probs)} problems outside the area left out (rule tests count the whole "
+              f"prepared area)", flush=True)
     order = {"error": 0, "warn": 1}
     rank = {"clearance": 0, "joint": 1, "bump": 2, "slope": 3, "building": 4, "swept": 5, "overlap": 6, "marking": 7, "rule": 8,
             "official": 9, "missing": 10}

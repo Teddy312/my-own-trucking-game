@@ -2,6 +2,7 @@
 setlocal
 rem Builds the game map (map_data\rotterdam_a15.nlmap) from the OSM extract and the AHN heights.
 rem Uses Blender's bundled Python; installs the map libraries into data\pylib the first time.
+rem Saves stage checkpoints in data\build_cache (several GB); --no-checkpoints turns that off.
 
 set "ROOT=%~dp0..\..\..\.."
 for %%I in ("%ROOT%") do set "ROOT=%%~fI"
@@ -54,11 +55,14 @@ set "OSM_PYLIB=%LIB%"
 "%PY%" "%~dp0build_map.py" "%SRC%" "%OUT%" --ahn "%AHN%" %*
 if errorlevel 1 (
     echo.
-    echo ERROR: the map build failed. Send Claude a screenshot of this window.
+    echo ERROR: the map build failed. Tell Claude; the whole log is in
+    echo   %OUT%\rotterdam_a15.build.log
     pause
     exit /b 1
 )
 
 echo.
 echo Finished! The new map is in map_data. Start the game from Godot.
+echo Log, timings and score: map_data\rotterdam_a15.build.log / .timings.json / .score.json
+echo Faster rebuilds after a small code change: build_map.bat --from roads  (or place / tiles / export)
 pause

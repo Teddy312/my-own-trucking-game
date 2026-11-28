@@ -17,7 +17,7 @@ At the start of a session and before starting the next work-order item: db_list 
 updatedAt newer than the last check below, and search the project's chats (recent_chats / conversation_search
 "brainstorm") for new decisions. Fold changes into the work order in the project doc
 `claude/architecture-and-setup.md`, tell Jessie what changed, then update the date here.
-Last check: 2026-11-28 10:10 UTC (board + chats: nothing new since 2026-11-22; Jessie asked for a 3 h scenery session: trees, road scenery, lived-in world, real sign text).
+Last check: 2026-11-28 15:20 UTC (board + chats: nothing new; Jessie agreed to step 1 of the reliability plan: fast testing / build stages).
 
 ## Bug reports
 The user presses B in-game (not F8: the Godot editor uses F7-F9 to pause/stop the game). Reports land in
@@ -59,8 +59,32 @@ When the user reports a bug:
   `data\rotterdam_a15.ndjson.gz` (~60 MB). Stage that plus `data\ahn\*.tif` (450 files, stage in batches of 50)
   and build here (needs scipy, tifffile, shapely 2.2, pyproj):
   `python3 tools/map/build_map.py rotterdam_a15.ndjson.gz <out> --ahn <ahn dir> [--routes tests/data/routes.json]`
-  (~5 min prep + ~16 min for 1029 tiles with --jobs 2 in the cloud). `--cache builder.pkl` pickles the prepared builder so
-  tile-only changes rebuild fast (delete it after changing anything before build_tile). `--only tx0,ty0,tx1,ty1`.
+  `--only tx0,ty0,tx1,ty1`. Cloud data already here: /home/claude/mapwork/{rotterdam_a15.ndjson.gz, ahn,
+  official_rotterdam.ndjson.gz, bgt} (pass --official / --bgt / --stages explicitly: the defaults look in the game root).
+- Build stages (2026-11-28, tools/map/stages.py, "make testing fast"): region (load + official + BGT + patches, ~1.5 min)
+  -> roads (Builder.stage_roads: lines, heights, junctions, swept paths, conform; ~12.5 min in the cloud) -> place
+  (Builder.stage_place + company yards; ~8.5 min) -> tiles -> export (road graph, manifest, checks, scoreboard, signals,
+  matrix; ~5.5 min). Checkpoints after region (0.17 GB), roads (0.8 GB) and place (only saved when >= 2.5 GB memory is
+  free: never in the 7 GB cloud box on the full map) in --stages (default <game root>/data/build_cache/<name>/).
+  `--from <stage>` starts there (start at the FIRST stage whose code you changed; the load prints the files changed
+  since the checkpoint). `--from export` keeps the existing pack. Module accumulators (rules counts, placement report,
+  signage boards, drive space / building stats) travel with the checkpoint. The old --cache is gone.
+  Small-area build: `--area e0,n0,e1,n1 | e,n (2 x 2 km) | tiles:tx0,ty0,tx1,ty1` clips the region to the box + 1.5 km
+  (whole objects kept) and builds / checks only the tiles inside; output name defaults to rotterdam_a15_area (never
+  replaces the full map), spawn = middle of the longest main road in the area. 2 x 2 km: 2 min 20 s from scratch,
+  1 min `--from place`; tiles came out byte-identical to the full build's (v19). Use it to try a fix on a spot, then
+  run the report tiles / full build for the score. Problems outside the area are dropped from problems.json (rule
+  tests still count the whole prepared area). Every build writes <out>/<name>.build.log (all output + code version)
+  and <name>.timings.json (seconds + peak memory per stage); on Jessie's PC they sit in map_data\ next to .score.json,
+  so after her full build stage map_data\rotterdam_a15.build.log / .score.json / .timings.json instead of asking.
+  Packs are written to .tmp and renamed (the game never reads half a pack). build_map runs as the module
+  "build_map" (its __main__ block imports itself), so checkpoints unpickle in any script (stages.load).
+  --jobs 1 builds through the same make_job -> TileJob path as the workers (building straight from the whole
+  Builder gave different triangulations: tiles depended on the worker count; now identical).
+  Cloud memory: a full-map `--from place` does NOT fit the 7 GB box (a resumed process sits ~0.5 GB above a fresh
+  one: 5.6 vs 5.1 GB after earthworks; killed twice at ~6.3 GB). In the cloud use --area builds (2.2 GB peak) or a
+  fresh full build; on Jessie's PC resuming is fine. Verified 2026-11-28: a fresh area build and the chain
+  region -> --from place -> --from tiles give byte-identical tiles, .roads, problems, signals and matrix json.
 - Deliver `<name>.nlmap` + `<name>.json` to the checkout's `map_data\` with device_commit_files (git-ignored;
   files over the commit limit go SendUserFile -> fileUuid).
 - Game grid (since 2026-11-19) = ETRS89 Transverse Mercator, lon_0 5.5 E, x_0 500000 (terrain.GRID_CRS; works
@@ -142,8 +166,8 @@ When the user reports a bug:
   (run from build_map main after prep, also with --only): clearance / joint / bump / slope / building ->
   map_data/<name>.problems.json (errors first). Game: scripts/debug/problem_browser.gd, Ctrl+N next problem,
   Ctrl+Shift+N back (teleports the truck onto the spot, cancels any job). tests/problem_test.tscn [-- n].
-  Fast iteration: pickle a builder with --cache, then re-run B._compute_heights() + checks.run(B, path) on it
-  (~1 min) instead of a full prep. Counts on the Rotterdam map, without -> with the rule: clearance 326 -> ~28
+  Fast iteration: `--area` builds of the spot (see "Build stages"), or offline: stages.load the region checkpoint,
+  run Builder.stage_roads on it, then checks.run(B, path). Counts on the Rotterdam map, without -> with the rule: clearance 326 -> ~28
   errors, joints 31 -> 5, bumps ~60, slopes ~70 (mostly short heuristic pieces / data), buildings on roads 87.
   Cover fix: a difference in the ground-cover loop can leave a GeometryCollection with line slivers, and the
   next intersection then failed ("mixed-dimension") and dropped the whole layer: cycle paths, footways and
@@ -152,7 +176,7 @@ When the user reports a bug:
   drop / tags (null removes) / width / deck (h or [h0, h1], H forced > 0, locked: the clearance rule and
   join_decks leave it alone, neighbours join to it) / no_dsm (ground profile g from the DTM only)}, "ignore":
   [{kind, e, n, r}] drops checking-pass problems. apply_ways runs right after load_region (R.patches -> B.P);
-  way patches need a fresh prep (not --cache), ignore works with --cache too. --patches <file> overrides the
+  way patches need the region stage (not --from roads or later), ignore works with any --from. --patches <file> overrides the
   path. Every problem carries "ways" (OSM ids). In-game Ctrl+M on the current problem appends it to "ignore"
   (only when res:// is writable, i.e. editor runs; Ctrl+I would also toggle the engine via polling).
 - Road rulebook (2026-11-20, step 0b): data/road_rules.json = Dutch design values per OSM class as {normal, min,
