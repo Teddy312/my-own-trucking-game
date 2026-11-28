@@ -238,6 +238,16 @@ func _make_tile_node(t: Vector2i, data: Dictionary) -> Node3D:
 	if data.has("kit"):
 		for mmi in _kit_instances(data.kit):
 			node.add_child(mmi)
+	if data.has("texts"):
+		var tm := SignText.tile_mesh(data.texts)
+		if tm:
+			var ti := MeshInstance3D.new()
+			ti.name = "SignText"
+			ti.mesh = tm
+			ti.material_override = SignText.material()
+			ti.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			ti.visibility_range_end = TEXT_RANGE
+			node.add_child(ti)
 	if data.has("props") and data.props.size() > 0:
 		for mmi in _props(data.props, data.get("props_stride", 6)):
 			node.add_child(mmi)
@@ -385,11 +395,15 @@ func _trees(tr: PackedFloat32Array) -> Array:
 		cum.append(acc)
 	for i in count:
 		var k := i * 4
-		var h := absi(hash(Vector2i(int(tr[k] * 10.0), int(tr[k + 1] * 10.0)))) % 10000
-		var r := float(h) / 10000.0 * acc
 		var kind := 0
-		while kind < cum.size() - 1 and r > cum[kind]:
-			kind += 1
+		if tr[k + 3] >= 10.0:
+			# since 2026-11-28 the generator picks the species: scale = 10 * (species + 1) + s
+			kind = clampi(int(tr[k + 3] / 10.0) - 1, 0, Props.TREES.size() - 1)
+		else:
+			var h := absi(hash(Vector2i(int(tr[k] * 10.0), int(tr[k + 1] * 10.0)))) % 10000
+			var r := float(h) / 10000.0 * acc
+			while kind < cum.size() - 1 and r > cum[kind]:
+				kind += 1
 		if not by_kind.has(kind):
 			by_kind[kind] = []
 		by_kind[kind].append(i)
@@ -403,7 +417,7 @@ func _trees(tr: PackedFloat32Array) -> Array:
 		mm.instance_count = ids.size()
 		for j in ids.size():
 			var k: int = ids[j] * 4
-			var s := tr[k + 3]
+			var s := fmod(tr[k + 3], 10.0) if tr[k + 3] >= 10.0 else tr[k + 3]
 			var yaw := fmod(tr[k] * 13.37 + tr[k + 1] * 7.1, TAU)
 			var b := Basis(Vector3.UP, yaw).scaled(Vector3(s, s * (0.9 + fmod(tr[k] * 3.1, 0.2)), s))
 			mm.set_instance_transform(j, Transform3D(b, Vector3(tr[k], tr[k + 2] - 0.1, tr[k + 1])))
@@ -468,9 +482,13 @@ static func _kit_instances(k: Dictionary) -> Array:
 	return out
 
 
+## Sign text (place names, direction panels, exit numbers) is drawn within this range.
+const TEXT_RANGE := 700.0
+
 ## Kit parts drawn only within 450 m (small repeat pieces, street furniture).
 const KIT_NEAR := ["railing_post", "guardrail_post", "drain_spout", "bollard", "sign_", "fence_", "hedge",
-	"bus_stop", "cattle_grid", "traffic_light", "mv_pole", "abutment/Bearing"]
+	"bus_stop", "cattle_grid", "traffic_light", "mv_pole", "abutment/Bearing", "cow_", "sheep", "bench",
+	"waste_bin", "underground_container", "post_box", "flagpole", "picnic_table", "car_", "van/"]
 static var _glass: StandardMaterial3D
 
 

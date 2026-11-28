@@ -212,6 +212,7 @@ def apply(R, path, rules=None):
         t = dict(r["tags"])
         n = len(samples)
         speed, kom, lit, toll, width, lanes = Counter(), 0, Counter(), Counter(), [], Counter()
+        kom_name = Counter()
         limits = {"WKD_HOOGTEBPV2": [], "WKD_LASTBPV2": [], "WKD_LENGTEBPV2": []}
         cond = Counter()
         rails = []
@@ -230,6 +231,8 @@ def apply(R, path, rules=None):
             for p in recs.get("WKD_KOM_BORDEN", []):
                 if _in(p, off, "KOM_VAN", "KOM_TOT"):
                     kom += 1
+                    if p.get("KOM_PLAATS"):
+                        kom_name[(p["KOM_PLAATS"], p.get("KOM_GMNAAM") or "")] += 1
                     break
             for p in recs.get("WKD_verlichtin", []):
                 if p.get("KWALITEIT_KOPPELING") not in (None, "-") and p.get("VERLICHTING") in ("Ja", "Nee", "Beperkt"):
@@ -284,6 +287,12 @@ def apply(R, path, rules=None):
         if kom >= 0.5 * n:
             t["nl:kom"] = "yes"
             stats["inside built-up area"] += 1
+            if kom_name:
+                # the place on the H1 sign (woonplaats) and its municipality (small text when different)
+                (pl, gm), _ = kom_name.most_common(1)[0]
+                t["nl:kom:place"] = pl
+                if gm and gm != pl:
+                    t["nl:kom:municipality"] = gm
         if lit:
             v = lit.most_common(1)[0][0]
             t["lit"] = {"Ja": "yes", "Nee": "no", "Beperkt": "limited"}[v]

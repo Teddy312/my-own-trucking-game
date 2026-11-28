@@ -17,7 +17,7 @@ At the start of a session and before starting the next work-order item: db_list 
 updatedAt newer than the last check below, and search the project's chats (recent_chats / conversation_search
 "brainstorm") for new decisions. Fold changes into the work order in the project doc
 `claude/architecture-and-setup.md`, tell Jessie what changed, then update the date here.
-Last check: 2026-11-22 09:40 UTC (board + chats: nothing new since the audit; Jessie approved the audit order, steps 1-3 done).
+Last check: 2026-11-28 10:10 UTC (board + chats: nothing new since 2026-11-22; Jessie asked for a 3 h scenery session: trees, road scenery, lived-in world, real sign text).
 
 ## Bug reports
 The user presses B in-game (not F8: the Godot editor uses F7-F9 to pause/stop the game). Reports land in
@@ -722,6 +722,62 @@ When the user reports a bug:
   _raise_buildings / B_SKYBRIDGE path was dropped at the merge (2026-11-21) - building_gen.gd still draws kind 10
   (ribbon windows, closed underside) and checks skip it, but nothing emits kind 10 now. Path report spots carry "headroom": 2.5 (a
   path's free height, not a truck's).
+- Sign text (2026-11-28): tile section 12 = u32 string count, strings (u16 length + utf-8), u32 n, u32 stride 10,
+  rows (string idx, x, z, y, yaw, cap height, max width (0 = any; longer text is condensed), rgb24, align 0 centre /
+  1 starts at the anchor / 2 ends there, flags 1 = bold). Anchor on the baseline; text faces local -Z of
+  Basis(UP, yaw) and reads towards -X (same frame as the kit sign faces). Generator: furniture.Placer.label(txt, base,
+  az, x, y, z, cap, rgb, align, max_w, bold) -> B.texts_by_tile (make_job copies it). Game: scripts/map/sign_text.gd
+  (SignText: one TextMesh per character, cached in cap-height units; Barlow Semi Condensed SemiBold/Bold, SIL OFL, in
+  assets/fonts/; tile_mesh() -> one MeshInstance "SignText" per tile, MapStreamer.TEXT_RANGE 700 m; cull disabled;
+  tri() keeps Godot's winding). tools/map/pack_texts.py <pack> [substring] lists the text rows (E N y yaw cap text).
+  Placer.put takes colour= (rgb 0..1) for per-instance tinted nodes.
+  Uses: H1 place-name signs (name = official WKD_KOM_BORDEN KOM_PLAATS -> tag nl:kom:place, "Gem. X" when
+  KOM_GMNAAM differs -> nl:kom:municipality; back face = H2 with a red bar), exit numbers at gores, direction panels.
+- Motorway signage (2026-11-28, tools/map/signage.py, called from furniture.build): (1) for every B.ramps exit off a
+  motorway/trunk: a gantry_cantilever ~300 m before the diverge (on the upstream main piece, leg 1.6 m right of the
+  paved edge, free of other roads / drive space) with a blue Panel over the right lane: the slip road's OSM destination
+  (";" lines, max 3), the exit number (junction:ref, else the motorway_junction node within 60 m: R.exits) in black
+  on a white plate, destination:ref boxes (A red / N yellow / else white); a second panel over the other lanes with
+  the main carriageway's destination after the diverge when mapped; (2) sign_exit with the number at the gore;
+  (3) MSI matrix gantries: cantilever with one Matrix per lane on ground pieces of one-way motorway carriageways
+  (>= 2 lanes), greedy >= 750 m apart per direction. build_map writes map_data/<name>.matrix.json (face centre E/N,
+  y, kit yaw, lane, lanes). Game: scripts/traffic/matrix_boards.gd (MatrixBoards, node in main next to
+  TrafficLights): heads within 1.5 km get a node; blank, or 50 / 70 in a red ring with flashing amber lamps when >= 3
+  AI vehicles 0-600 / 600-1300 m ahead in that direction average < 40 km/h. Not yet: lane crosses / arrows, the panel
+  at the gore, route shields on main carriageway panels without destinations, panels on trunk roads.
+- Scenery kit (2026-11-28): tools/models/build_scenery.py -> assets/models/scenery/*.glb + data/scenery_kit.json
+  (KitMeshes.KIT_FILES): cow_holstein, cow_brown, sheep, bench, waste_bin, underground_container, post_box,
+  flagpole, picnic_table, plate (unit white sign plate, tinted per instance); parts car_hatch/estate/suv/city, van
+  point at the traffic glbs (Paint tinted per instance, Fixed). All in MapStreamer.KIT_NEAR (450 m).
+  tools/map/scenery.py (from furniture.build): OSM points bench / waste_basket / recycling (container) / post_box /
+  flagpole / picnic_table (loader _furniture_kind) facing the nearest road, stepped 1 m off a road they are mapped on;
+  parked cars in amenity=parking areas (landuse "parking": rows of 2.5 x 5 m stalls back to back + 6.5 m aisles along
+  the long side of the minimum rectangle, 55 % occupied by position hash, Dutch colour mix, never on a road surface /
+  building / water, max 700 per tile); herds: ~32 % of meadows > 6000 m2 get 6-24 cows (18 % brown), some sheep,
+  rare sheep on big grass areas, clustered around a point, 6 m inside the field edge.
+- Trees (2026-11-28, tools/map/trees.py tile_trees, called from build_tile): forest stands (one stand type per polygon:
+  mixed broadleaf / conifer plantation / birch-poplar, 7.5 m (conifer 6.5 m) jittered grid, patchy clearings), street
+  trees (one species per street, ~11-13 m both sides 2.4 m beyond the kerb, ~50 % of residential/tertiary/... streets
+  inside landuse=residential), rural avenues (~30 % of unclassified/tertiary/secondary outside: oak / lime / poplar
+  (7 m), 9 m), pollard willows along ~18 % of small water bodies outside towns, farmyard windbreaks on the W/SW edges
+  + yard trees, park / cemetery clumps, garden trees in residential areas, orchards (small oaks in rows), OSM
+  natural=tree nodes (genus/leaf_type -> species) and natural=tree_row lines (R.tree_nodes / R.tree_rows; the extract
+  keeps natural=* since 2026-11-28: re-run extract_rotterdam.bat). Caps 5000 forest + 4000 other per tile. Section 5
+  scale = 10 x (species + 1) + s (species = Props.TREES index); older packs (scale < 10) still pick by position hash.
+- Dual carriageway splits (2026-11-28, _separate_carriageways): where a one-way main carriageway ends at a node with
+  exactly one two-way road (+ its opposite half), its shift there = two-way drive half - own drive half (right edges
+  in line), fading to its own shift over 60 m (minimap dual_split). Markings at T junctions (_t_side): the road that
+  ends on a node another road runs through drops its lines inside that road whatever the classes; the through road
+  keeps its own.
+- Scenery session results (2026-11-28, report tiles, v16/v17 builds): Rotterdam totals: 101 exit panels (158 panels),
+  498 matrix heads, 16 gore exit numbers, 710 place-name signs with names, 45,810 parked cars, 5,325 cows + 3,461
+  sheep, 5,339 benches, 3,582 underground containers, 2,113 bins, 434 post boxes, 331 flagpoles; 1,293 carriageway
+  halves start beside a two-way road. Lane sweep 747 -> 752 problems (kit warnings +2, obstacle +1 error / +4 warn;
+  no tree contacts), report spots unchanged (28 of 81 failing), scoreboard: marking errors 80 -> 84, junction marks in
+  boxes 160 -> 163, marking warnings 161 -> 150. tests/text_probe.gd (godot -s) checks glyph metrics + meshes.
+  Left for Fable (deck/ground structure): low bridges over water lie on the ground with no railings (reports
+  2026-11-22_21-24-12 / 21-25-06: bare-earth under water = filled bank height, so a bridge 1-2 m above the water is
+  not a deck), Botlek multi-level junction overlaps (21-19-08). Not looked at yet: road suddenly wider (21-25-53).
 - Known limits: open North Sea missing (extractor skips natural=coastline), rail bridges are not raised
   (rails follow the AHN ground). AHN only covers the Rotterdam blocks above.
 

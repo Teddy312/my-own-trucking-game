@@ -274,6 +274,51 @@ def slip_road_merge():
 
 
 @minimap
+def motorway_exit():
+    """A motorway exit with OSM destinations and an exit number: a direction panel with the destinations and
+    the number stands ~300 m before the diverge, the number also on the gore, and the carriageway gets
+    matrix gantries (signage.py, sign text = tile section 12)."""
+    o = Osm()
+    t = dict(highway="motorway", ref="A98", oneway="yes")
+    o.way(line((-1400, 0), (0, 0)), lanes=2, **t)
+    o.way(line((0, 0), (1400, 0)), lanes=2, **t)
+    o.way(line((0, 0), (60, -6), (200, -30), (500, -60)), highway="motorway_link", oneway="yes", lanes=1,
+          destination="Testdorp;Proefstad", **{"junction:ref": "12a", "destination:ref": "N999"})
+
+    def texts(B):
+        return [row[0] for lst in B.texts_by_tile.values() for row in lst]
+    exp = {"errors": {}, "checks": [
+        ("the panel shows both destinations", lambda B, P: {"Testdorp", "Proefstad"} <= set(texts(B))),
+        ("the exit number is shown (panel + gore)", lambda B, P: texts(B).count("12a") >= 2),
+        ("the route number box", lambda B, P: "N999" in texts(B))]}
+    return o, SynthTerrain(ground=lambda e, n: 0.5 + 0 * e), exp
+
+
+@minimap
+def dual_split():
+    """A two-way main road splitting into a dual carriageway (Jessie's reports 2026-11-22_21-26-42 /
+    21-28-48): each half starts in its own half of the two-way road, right edges in line, instead of both
+    starting on the centre line (overlapping, edge lines diagonally across the lanes)."""
+    o = Osm()
+    t = dict(highway="secondary", name="Splitweg")
+    o.way(line((-400, 0), (0, 0)), lanes=2, **t)
+    o.way(line((0, 0), (60, -4), (400, -4)), oneway="yes", lanes=1, **t)       # eastbound half (right)
+    o.way(line((400, 4), (60, 4), (0, 0)), oneway="yes", lanes=1, **t)        # westbound half
+    exp = {"errors": {}, "checks": []}
+
+    def starts_beside(B, P):
+        east = road(B, lambda r: r["oneway"] and r["c"][0][0] < r["c"][-1][0])
+        west = road(B, lambda r: r["oneway"] and r["c"][0][0] > r["c"][-1][0])
+        two = road(B, lambda r: not r["oneway"])
+        h2 = float(np.min(two["half"]))
+        ok_e = abs((east["c"][0][1] - N0) - (-(h2 - float(np.max(east["half"]))))) < 0.25
+        ok_w = abs((west["c"][-1][1] - N0) - (h2 - float(np.max(west["half"])))) < 0.25
+        return ok_e and ok_w
+    exp["checks"].append(("each half starts in its own half of the two-way road", starts_beside))
+    return o, SynthTerrain(ground=lambda e, n: 0.5 + 0 * e), exp
+
+
+@minimap
 def side_road_on_slope():
     """A side street coming down from higher ground onto a main road: inside the main road's surface the
     side street takes the main road's height (one surface per place), so nothing floats or steps."""

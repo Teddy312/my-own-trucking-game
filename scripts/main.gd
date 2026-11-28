@@ -13,6 +13,7 @@ var jobs: JobManager
 var saves: SaveManager
 var traffic: TrafficManager
 var lights: TrafficLights
+var matrix: MatrixBoards
 
 
 func _ready() -> void:
@@ -62,6 +63,11 @@ func _ready() -> void:
 			if lights:
 				add_child(lights)
 				traffic.lights = lights
+			matrix = MatrixBoards.load_for(MapWorld.MAP_DIR, str((world as MapWorld).pack.manifest.roads), map)
+			if matrix:
+				matrix.traffic = traffic
+				matrix.truck = truck
+				add_child(matrix)
 
 	cam = TruckCamera.new()
 	cam.name = "Camera"

@@ -34,6 +34,7 @@ static func build(blob: PackedByteArray) -> Dictionary:
 			8: out.road_collision = p.slice(4).to_vector3_array()
 			9: bstyle = p
 			11: out.kit = _kit(p)
+			12: out.texts = _texts(p)
 			10:
 				out.props = p.slice(4).to_float32_array()
 				var np_ := p.decode_u32(0)
@@ -136,6 +137,23 @@ static func _kit(p: PackedByteArray) -> Dictionary:
 		stride = 8
 		o += 4
 	return {"names": names, "stride": stride, "data": p.slice(o, o + n * stride * 4).to_float32_array()}
+
+
+## Sign text (section 12, 2026-11-28): u32 string count, strings (u16 length + utf-8), u32 n, u32 stride (10),
+## then n x f32 rows (string idx, x, z, y, yaw, cap height, max width (0 = any), rgb24, align, flags).
+## Anchor = on the baseline; the text faces local -Z after Basis(UP, yaw), reading towards -X (SignText).
+static func _texts(p: PackedByteArray) -> Dictionary:
+	var ns := p.decode_u32(0)
+	var o := 4
+	var strs := PackedStringArray()
+	for k in ns:
+		var ln := p.decode_u16(o)
+		strs.append(p.slice(o + 2, o + 2 + ln).get_string_from_utf8())
+		o += 2 + ln
+	var n := p.decode_u32(o)
+	var stride := p.decode_u32(o + 4)
+	o += 8
+	return {"strings": strs, "stride": stride, "data": p.slice(o, o + n * stride * 4).to_float32_array()}
 
 
 ## Non-indexed, flat-shaded triangle buffer.

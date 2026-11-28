@@ -761,6 +761,9 @@ class Region:
         self.features = []     # port/industry objects for the port kit: {kind, geom, tags} (port.py)
         self.furniture = []    # road furniture sources for furniture.py: {kind, geom, tags}
         self.power_nodes = {}  # (round e, round n) -> tags of power=tower/pole nodes
+        self.exits = []        # highway=motorway_junction nodes: (E, N, tags) - exit numbers + destinations
+        self.tree_nodes = []   # natural=tree nodes: (E, N, tags)   (extracts from 2026-11-28 on)
+        self.tree_rows = []    # natural=tree_row ways: LineString
 
 
 def load_region(path):
@@ -801,10 +804,18 @@ def load_region(path):
                 if kind == "a":
                     _load_area(R, o, t)
                 elif kind == "w":
+                    if t.get("natural") == "tree_row" and len(o["c"]) >= 2:
+                        R.tree_rows.append(LineString(proj(o["c"])))
                     _load_way(R, o, t)
                 elif kind == "n":
                     if t.get("highway") == "traffic_signals":
                         R.signals.append(tuple(proj([o["c"]])[0]))
+                    elif t.get("highway") == "motorway_junction":
+                        e_, n_ = proj([o["c"]])[0]
+                        R.exits.append((e_, n_, t))
+                    elif t.get("natural") == "tree":
+                        e_, n_ = proj([o["c"]])[0]
+                        R.tree_nodes.append((e_, n_, t))
                     if t.get("power") == "generator" and t.get("generator:source") == "wind":
                         e, n = proj([o["c"]])[0]
                         h = parse_float(t.get("height"), None) or parse_float(t.get("generator:height"), None) or 100.0
@@ -828,6 +839,13 @@ def _furniture_kind(t):
         return pw
     if t.get("man_made") == "windmill":
         return "windmill"
+    am = t.get("amenity")
+    if am in ("bench", "waste_basket", "post_box") or t.get("leisure") == "picnic_table":
+        return am or "picnic_table"
+    if am == "recycling" and t.get("recycling_type", "container") == "container":
+        return "recycling"
+    if t.get("man_made") == "flagpole":
+        return "flagpole"
     hw = t.get("highway")
     if hw in ("bus_stop", "stop"):
         return hw
@@ -1091,6 +1109,7 @@ class Builder:
               f"{sum(1 for r in R.roads if r.get('aux'))} main pieces with an added lane", flush=True)
         self.elev_by_tile = defaultdict(lambda: {"flat": [], "lit": [], "coll": []})
         self.kit_by_tile = defaultdict(list)      # infra kit part instances (tile section 11)
+        self.texts_by_tile = defaultdict(list)    # sign text rows (tile section 12, furniture.Placer.label)
         self.cut_by_tile = defaultdict(list)     # ground cut away under ramps/troughs
         self.low_by_tile = defaultdict(list)     # (road, quad): ground parts of roads with structure parts, draped
         self.cover_clip = defaultdict(list)      # road -> tunnel footprints its ground surface stops at
@@ -1501,16 +1520,43 @@ class Builder:
         # Continuity: where two pieces of the same carriageway meet (pred/succ) both blend to
         # the same shift; at any other end (junction, where the halves join into one road,
         # slip roads attached) the shift fades to zero, so nothing tears apart.
+        # Where a dual carriageway begins / ends at a single two-way road (the road splits into two
+        # halves), each half starts in its own half of the two-way road: right edges in line (Jessie's
+        # reports 2026-11-22_21-26-42 / 21-28-48: both halves started on the two-way road's centre line,
+        # overlapping each other with edge lines running diagonally across the lanes).
+        ends_at = defaultdict(list)
+        for k, r in enumerate(roads):
+            if r["cls"] in RANK and len(r["c"]) >= 2:
+                co = r["line"].coords
+                ends_at[(round(co[0][0], 1), round(co[0][1], 1))].append(k)
+                ends_at[(round(co[-1][0], 1), round(co[-1][1], 1))].append(k)
+
+        def split_target(i, at_end):
+            r = roads[i]
+            co = r["line"].coords
+            key = (round(co[-1 if at_end else 0][0], 1), round(co[-1 if at_end else 0][1], 1))
+            others = [k for k in ends_at.get(key, []) if k != i]
+            two = [k for k in others if not roads[k]["oneway"] and not roads[k]["cls"].endswith("_link")]
+            ones = [k for k in others if roads[k]["oneway"]]
+            if len(two) != 1 or len(ones) != 1 or len(others) != 2:
+                return None
+            h2 = float(np.min(roads[two[0]]["half"])) if np.ndim(roads[two[0]]["half"]) else float(roads[two[0]]["half"])
+            h1 = float(np.max(r["half"])) if np.ndim(r["half"]) else float(r["half"])
+            return float(np.clip(h2 - h1, 0.0, 4.0))
+
         def end_target(i, at_end):
             r = roads[i]
             j = r["succ"] if at_end else r["pred"]
             mine = shifts[i][-1 if at_end else 0] if i in shifts else 0.0
             if j is None:
-                return 0.0
+                st = split_target(i, at_end)
+                return 0.0 if st is None else st
             theirs = shifts[j][0 if at_end else -1] if j in shifts else 0.0
             return 0.5 * (mine + theirs)
         targets = {}
-        for i in set(shifts) | {roads[i]["pred"] for i in shifts if roads[i]["pred"] is not None} \
+        splits = {i for i in idx for e in (False, True) if (roads[i]["succ"] if e else roads[i]["pred"]) is None
+                  and split_target(i, e)}
+        for i in set(shifts) | splits | {roads[i]["pred"] for i in shifts if roads[i]["pred"] is not None} \
                 | {roads[i]["succ"] for i in shifts if roads[i]["succ"] is not None}:
             if i in idx_set:
                 targets[i] = (end_target(i, False), end_target(i, True))
@@ -1540,6 +1586,7 @@ class Builder:
             r["n"] = vertex_normals(r["c"])
             r["s"] = cumdist(r["c"])
         self._opp = self._opposite_pairs(idx, roads)       # after moving: for median guardrails
+        print(f"  carriageways: {len(splits)} halves start beside a two-way road's centre line (splits)", flush=True)
         print(f"  carriageways: {moved} of {len(idx)} one-way main roads moved apart from the opposite side "
               f"(max {max([w[0] for w in worst], default=0)} m)", flush=True)
         for w in sorted(worst, reverse=True)[:8]:
@@ -4079,6 +4126,15 @@ class Builder:
                     continue
                 if j in r.get("nbrs", ()) and not self._crosses_at(i, j, centres[p_idx]):
                     continue                    # slip road merging / splitting: keep its lines
+                # T junctions (2026-11-28, report 2026-11-22_21-28-58): the road that ends there gives way
+                # in the markings too, whatever the classes - its lines stop at the through road, the
+                # through road's lines carry on (a bigger road ending at a smaller one ran its lines across)
+                tj = self._t_side(i, j, centres[p_idx])
+                if tj == "ends":
+                    keep[p_idx] = False
+                    continue
+                if tj == "through":
+                    continue
                 if RANK[roads[j]["cls"]] >= my_rank:
                     o = roads[j]
                     if r["elev"] or o["elev"]:          # different levels: flyover, not a junction
@@ -4121,6 +4177,40 @@ class Builder:
                 self.marks_meta[k].append(("line", i, is_edge[keep][sel]))
         print(f"  markings: {kept:,} kept, {dropped:,} dropped inside other roads ({in_box:,} inside junction boxes)", flush=True)
 
+    def _t_side(self, i, j, pt, reach=30.0):
+        """At a junction near pt between roads i and j: "ends" when i ends there on a node j runs
+        through (j carries on past it), "through" when it is the other way round, else None."""
+        roads = self.R.roads
+        if not hasattr(self, "_node_cache"):
+            self._node_cache = {}
+
+        def info(k):
+            v = self._node_cache.get(k)
+            if v is None:
+                r = roads[k]
+                co = np.asarray(r["line"].coords)
+                inner = {(round(x, 2), round(y, 2)) for x, y in co[1:-1]}
+                ends = [((round(co[0][0], 2), round(co[0][1], 2)), r["pred"]),
+                        ((round(co[-1][0], 2), round(co[-1][1], 2)), r["succ"])]
+                v = (inner, ends, co[0], co[-1])
+                self._node_cache[k] = v
+            return v
+
+        def ends_on(a, b):
+            ia, ea, a0, a1 = info(a)
+            ib, eb, _, _ = info(b)
+            for (key, nxt), p in zip(ea, (a0, a1)):
+                if nxt is not None or np.hypot(p[0] - pt[0], p[1] - pt[1]) > reach:
+                    continue
+                if key in ib or any(key == kb and nb is not None for kb, nb in eb):
+                    return True
+            return False
+        if ends_on(i, j):
+            return "ends"
+        if ends_on(j, i):
+            return "through"
+        return None
+
     def _query(self, tree, geoms, area):
         if tree is None:
             return []
@@ -4144,13 +4234,15 @@ class Builder:
         ids = sorted(set(self.road_tree.query(tb, predicate="intersects").tolist()) | {i for i, _ in low})
         remap = {g: k for k, g in enumerate(ids)}
         J.R = Region.__new__(Region)
-        J.R.roads = [{k: self.R.roads[i][k] for k in ("c", "cls", "elev", "h", "s", "H")} for i in ids]
+        J.R.roads = [{k: self.R.roads[i].get(k) for k in ("c", "cls", "elev", "h", "s", "H", "width")} for i in ids]
         J.road_polys = [self.road_polys[i] for i in ids]
         J.road_lines = self.road_lines[ids] if ids else np.array([], dtype=object)
         J.road_prio = self.road_prio[ids] if ids else np.zeros(0, dtype=np.int64)
         J.rail_polys = clip(self._query(self.rail_tree, self.rail_polys, tb))
         J.R.land_extra = clip(self._query(self.extra_tree, self.R.land_extra, tb))
         J.R.trees_src = clip(self._query(self.trees_tree, self.R.trees_src, tb))
+        J.R.tree_nodes = [t_ for t_ in getattr(self.R, "tree_nodes", []) if e0 <= t_[0] < e0 + TILE and n0 <= t_[1] < n0 + TILE]
+        J.R.tree_rows = [ln for ln in getattr(self.R, "tree_rows", []) if ln.intersects(tb)]
         J.lu = {}
         for cls, (geoms, tree) in self.lu_trees.items():
             hits = self._query(tree, geoms, tb)
@@ -4161,6 +4253,7 @@ class Builder:
         J.turb_by_tile = {key: self.turb_by_tile.get(key, [])}
         J.props_by_tile = {key: getattr(self, "props_by_tile", {}).get(key, [])}
         J.kit_by_tile = {key: getattr(self, "kit_by_tile", {}).get(key, [])}
+        J.texts_by_tile = {key: getattr(self, "texts_by_tile", {}).get(key, [])}
         J.marks_by_tile = {key: self.marks_by_tile.get(key, [])}
         J.cut_by_tile = {key: self.cut_by_tile.get(key, [])}
         J.low_by_tile = {key: [(remap[i], q) for i, q in low]}
@@ -4585,39 +4678,27 @@ class Builder:
                 pts.extend((e - e0, -(n - n0)))
             offs.append(offs[-1] + len(c))
 
-        # ---- trees
-        tree_pts = []
-        # trees keep their crowns off the road: 4 m clear of main roads, 2.5 m of others
-        tbb = tb.buffer(5.0)
-        road_cut = unary_union([self.road_polys[i].buffer(4.0 if self.R.roads[i]["cls"] in RANK else 2.5,
-                                                          quad_segs=1).intersection(tbb)
-                                for i in road_idx]) if len(road_idx) else None
-        ntrees = 0
-        for g in self._query(self.trees_tree, self.R.trees_src, tb):
-            g2 = g.intersection(tb)
-            if land_polys:
-                g2 = g2.intersection(land)
-            for p in polys_of(g2):
-                if road_cut is not None and not road_cut.is_empty:
-                    p = p.difference(road_cut)
-                    if p.is_empty:
-                        continue
-                cap = 5000 - ntrees
-                if cap <= 0:
-                    break
-                sp = scatter_points(p, 9.0, rng, cap)
-                if len(sp):
-                    tree_pts.append(sp)
-                    ntrees += len(sp)
-            if ntrees >= 5000:
-                break
+        # ---- trees (tools/map/trees.py, 2026-11-28): forests, street trees, avenues, ditch willows, farmyards,
+        # parks, gardens, orchards, mapped trees; species per row, encoded in the scale (10 * (species + 1) + s)
+        import trees as trees_mod
+        self._tile_water = wpieces
+
+        def _lu(cls):
+            if cls not in self.lu_trees:
+                return []
+            geoms, tree_ = self.lu_trees[cls]
+            return self._query(tree_, geoms, tb)
+        tnodes = [t_ for t_ in getattr(self.R, "tree_nodes", []) if e0 <= t_[0] < e0 + TILE and n0 <= t_[1] < n0 + TILE]
+        trows = [ln for ln in getattr(self.R, "tree_rows", []) if ln.intersects(tb)]
+        tr_ = trees_mod.tile_trees(self, tb, land, rng, road_idx, water_u, [b[0] for b in blds], None, _lu,
+                                   tnodes, trows)
         trees = []
-        if tree_pts:
-            tp = np.concatenate(tree_pts)
+        if len(tr_):
+            tp = tr_[:, :2].copy()
             ty_ = self.T.raster(tp[:, 0], tp[:, 1])
             self._fit_terrain(tp, shapely.points(tp), ty_, np.ones(len(tp), bool))    # trees on a bank stand on it
-            sc = rng.uniform(0.75, 1.3, len(tp))
-            trees = np.column_stack([tp[:, 0] - e0, -(tp[:, 1] - n0), ty_, sc]).ravel().tolist()
+            enc = 10.0 * (tr_[:, 2] + 1.0) + tr_[:, 3]
+            trees = np.column_stack([tp[:, 0] - e0, -(tp[:, 1] - n0), ty_, enc]).ravel().tolist()
 
         props = []
         for pr in getattr(self, "props_by_tile", {}).get((tx, ty), []):
@@ -4655,6 +4736,19 @@ class Builder:
                 nm, e, n, y, yaw, sx, sy, sz = inst[:8]
                 vals.extend((nidx[nm], e - e0, -(n - n0), y, yaw, sx, sy, sz, inst[8] if len(inst) > 8 else -1.0))
             sections.append((11, head + struct.pack("<II", len(kit_inst), 9) + np.asarray(vals, np.float32).tobytes()))
+        txt = getattr(self, "texts_by_tile", {}).get((tx, ty), [])
+        if txt:
+            strs = sorted({t[0] for t in txt})
+            sidx = {st_: j for j, st_ in enumerate(strs)}
+            head = struct.pack("<I", len(strs))
+            for st_ in strs:
+                b_ = st_.encode()[:65000]
+                head += struct.pack("<H", len(b_)) + b_
+            vals = []
+            for t in txt:
+                st_, e, n, y, yaw, cap, maxw, col, align, flags = t[:10]
+                vals.extend((sidx[st_], e - e0, -(n - n0), y, yaw, cap, maxw, col, align, flags))
+            sections.append((12, head + struct.pack("<II", len(txt), 10) + np.asarray(vals, np.float32).tobytes()))
         if trees:
             sections.append((5, struct.pack("<I", len(trees) // 4) + np.asarray(trees, np.float32).tobytes()))
         if turbines:
@@ -4958,7 +5052,7 @@ def main():
         print(f"Re-heighted routes in {args.routes}")
     # the checking pass comes after the tiles (2026-11-22): the tile-only bins are dropped first, so
     # the prepared region + the checks fit in memory (the 7 GB cloud box was killed in the checks)
-    for k_ in ("elev_by_tile", "kit_by_tile", "cut_by_tile", "low_by_tile", "fit_by_tile"):
+    for k_ in ("elev_by_tile", "kit_by_tile", "cut_by_tile", "low_by_tile", "fit_by_tile", "texts_by_tile"):
         setattr(B, k_, {})
     trim_memory("after tiles")
     checks.run(B, os.path.join(args.out_dir, args.name + ".problems.json"))
@@ -4968,6 +5062,8 @@ def main():
                             args.only)
     import signals
     signals.export(B, os.path.join(args.out_dir, args.name + ".signals.json"))
+    import signage
+    signage.export(os.path.join(args.out_dir, args.name + ".matrix.json"))
     size = os.path.getsize(pack_path) / 1e6
     print(f"Done: {pack_path} ({size:.1f} MB), {dict(totals)}, spawn {spawn}")
 

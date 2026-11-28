@@ -4,7 +4,8 @@ extends RefCounted
 ## looked up in data/infra_kit.json (and later kits) -> glb file -> child node. Loaded once, cached.
 ## Thread-safe enough for the main thread only (the streamer builds MultiMeshes there).
 
-const KIT_FILES := ["res://data/infra_kit.json", "res://data/port_kit.json", "res://data/road_kit.json"]
+const KIT_FILES := ["res://data/infra_kit.json", "res://data/port_kit.json", "res://data/road_kit.json",
+	"res://data/scenery_kit.json"]
 
 static var _files := {}      # part -> res:// glb path
 static var _meshes := {}     # "part/Node" -> Mesh (null when missing)

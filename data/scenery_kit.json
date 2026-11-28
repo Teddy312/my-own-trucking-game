@@ -1,0 +1,342 @@
+{
+ "about": "Written by tools/models/build_scenery.py: livestock, street furniture and parked-car parts (pointing at the traffic models) for the map generator. Same format as data/road_kit.json. Do not hand-edit: change the script and re-run it.",
+ "frames": {
+  "point": "+Y up, origin on the ground, +Z = front of the animal / object, +X its left"
+ },
+ "palette": {},
+ "materials": {},
+ "parts": {
+  "cow_holstein": {
+   "file": "res://assets/models/scenery/cow_holstein.glb",
+   "kind": "animal",
+   "tris": 419,
+   "nodes": {
+    "Body": {
+     "tris": 419,
+     "bounds": [
+      [
+       -0.427,
+       0.0,
+       -1.101
+      ],
+      [
+       0.427,
+       1.538,
+       1.46
+      ]
+     ]
+    }
+   },
+   "about": "Holstein-Friesian (zwartbont) cow, ~2.4 m long",
+   "use": {
+    "data": "landuse=meadow herds"
+   }
+  },
+  "cow_brown": {
+   "file": "res://assets/models/scenery/cow_brown.glb",
+   "kind": "animal",
+   "tris": 419,
+   "nodes": {
+    "Body": {
+     "tris": 419,
+     "bounds": [
+      [
+       -0.436,
+       0.0,
+       -1.101
+      ],
+      [
+       0.399,
+       1.529,
+       1.46
+      ]
+     ]
+    }
+   },
+   "about": "Brown-and-white (roodbont / MRIJ) cow",
+   "use": {
+    "data": "landuse=meadow herds"
+   }
+  },
+  "sheep": {
+   "file": "res://assets/models/scenery/sheep.glb",
+   "kind": "animal",
+   "tris": 172,
+   "nodes": {
+    "Body": {
+     "tris": 172,
+     "bounds": [
+      [
+       -0.282,
+       0.0,
+       -0.548
+      ],
+      [
+       0.278,
+       0.914,
+       0.693
+      ]
+     ]
+    }
+   },
+   "about": "Sheep (Texelaar), ~1.1 m long",
+   "use": {
+    "data": "dikes, meadows near water"
+   }
+  },
+  "bench": {
+   "file": "res://assets/models/scenery/bench.glb",
+   "kind": "furniture",
+   "tris": 108,
+   "nodes": {
+    "Body": {
+     "tris": 108,
+     "bounds": [
+      [
+       -0.95,
+       0.0,
+       -0.27
+      ],
+      [
+       0.95,
+       0.85,
+       0.18
+      ]
+     ]
+    }
+   },
+   "about": "Park bench, seat facing +Z",
+   "use": {
+    "data": "amenity=bench"
+   }
+  },
+  "waste_bin": {
+   "file": "res://assets/models/scenery/waste_bin.glb",
+   "kind": "furniture",
+   "tris": 60,
+   "nodes": {
+    "Body": {
+     "tris": 60,
+     "bounds": [
+      [
+       -0.259,
+       0.0,
+       -0.259
+      ],
+      [
+       0.259,
+       1.0,
+       0.259
+      ]
+     ]
+    }
+   },
+   "use": {
+    "data": "amenity=waste_basket"
+   }
+  },
+  "underground_container": {
+   "file": "res://assets/models/scenery/underground_container.glb",
+   "kind": "furniture",
+   "tris": 112,
+   "nodes": {
+    "Body": {
+     "tris": 112,
+     "bounds": [
+      [
+       -0.85,
+       0.0,
+       -0.85
+      ],
+      [
+       0.85,
+       1.42,
+       0.85
+      ]
+     ]
+    }
+   },
+   "use": {
+    "data": "amenity=recycling + recycling_type=container"
+   }
+  },
+  "post_box": {
+   "file": "res://assets/models/scenery/post_box.glb",
+   "kind": "furniture",
+   "tris": 74,
+   "nodes": {
+    "Body": {
+     "tris": 74,
+     "bounds": [
+      [
+       -0.22,
+       0.0,
+       -0.2
+      ],
+      [
+       0.22,
+       1.45,
+       0.215
+      ]
+     ]
+    }
+   },
+   "about": "Post box (orange, generic)",
+   "use": {
+    "data": "amenity=post_box"
+   }
+  },
+  "flagpole": {
+   "file": "res://assets/models/scenery/flagpole.glb",
+   "kind": "furniture",
+   "tris": 54,
+   "nodes": {
+    "Body": {
+     "tris": 54,
+     "bounds": [
+      [
+       -0.104,
+       0.0,
+       -0.12
+      ],
+      [
+       0.104,
+       8.08,
+       0.12
+      ]
+     ]
+    }
+   },
+   "use": {
+    "data": "man_made=flagpole"
+   }
+  },
+  "picnic_table": {
+   "file": "res://assets/models/scenery/picnic_table.glb",
+   "kind": "furniture",
+   "tris": 68,
+   "nodes": {
+    "Body": {
+     "tris": 68,
+     "bounds": [
+      [
+       -0.9,
+       -0.019,
+       -0.73
+      ],
+      [
+       0.9,
+       0.77,
+       0.73
+      ]
+     ]
+    }
+   },
+   "use": {
+    "data": "leisure=picnic_table"
+   }
+  },
+  "plate": {
+   "file": "res://assets/models/scenery/plate.glb",
+   "kind": "sign",
+   "tris": 12,
+   "nodes": {
+    "Body": {
+     "tris": 12,
+     "bounds": [
+      [
+       -0.5,
+       0.0,
+       -0.012
+      ],
+      [
+       0.5,
+       1.0,
+       0.0
+      ]
+     ]
+    }
+   },
+   "about": "Unit sign plate (1 x 1 m, face at z -0.012 looking -Z), tinted per instance: route-number boxes (A red, N yellow, S/E), exit-number boxes on direction panels",
+   "assembly": {
+    "Body": {
+     "scale": [
+      "w",
+      "h",
+      1
+     ]
+    }
+   }
+  },
+  "car_hatch": {
+   "file": "res://assets/models/traffic/car_hatch.glb",
+   "kind": "parked_car",
+   "nodes": {
+    "Paint": {
+     "tint": "per-instance body colour"
+    },
+    "Fixed": {}
+   },
+   "dims": {
+    "length": 4.2
+   },
+   "about": "AI traffic model (tools/models/build_traffic.py) used as a parked car"
+  },
+  "car_estate": {
+   "file": "res://assets/models/traffic/car_estate.glb",
+   "kind": "parked_car",
+   "nodes": {
+    "Paint": {
+     "tint": "per-instance body colour"
+    },
+    "Fixed": {}
+   },
+   "dims": {
+    "length": 4.7
+   },
+   "about": "AI traffic model (tools/models/build_traffic.py) used as a parked car"
+  },
+  "car_suv": {
+   "file": "res://assets/models/traffic/car_suv.glb",
+   "kind": "parked_car",
+   "nodes": {
+    "Paint": {
+     "tint": "per-instance body colour"
+    },
+    "Fixed": {}
+   },
+   "dims": {
+    "length": 4.6
+   },
+   "about": "AI traffic model (tools/models/build_traffic.py) used as a parked car"
+  },
+  "car_city": {
+   "file": "res://assets/models/traffic/car_city.glb",
+   "kind": "parked_car",
+   "nodes": {
+    "Paint": {
+     "tint": "per-instance body colour"
+    },
+    "Fixed": {}
+   },
+   "dims": {
+    "length": 3.6
+   },
+   "about": "AI traffic model (tools/models/build_traffic.py) used as a parked car"
+  },
+  "van": {
+   "file": "res://assets/models/traffic/van.glb",
+   "kind": "parked_car",
+   "nodes": {
+    "Paint": {
+     "tint": "per-instance body colour"
+    },
+    "Fixed": {}
+   },
+   "dims": {
+    "length": 5.6
+   },
+   "about": "AI traffic model (tools/models/build_traffic.py) used as a parked car"
+  }
+ }
+}

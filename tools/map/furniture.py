@@ -68,16 +68,30 @@ class Placer:
         self.K = infra.kit("road_kit")
         self.stats = Counter()
 
-    def put(self, name, base, az, x, y, z, s=(1.0, 1.0, 1.0), yaw=None):
+    def put(self, name, base, az, x, y, z, s=(1.0, 1.0, 1.0), yaw=None, colour=None):
         """Node `part/Node` with its origin at base + X*x + Z*z (local frame: +Z = az, +X = its left)."""
         az = np.asarray(az, float)
         ax = np.array([-az[1], az[0]])
         if yaw is None:
             yaw = infra.yaw_of(az)
         tmp = []
-        infra._place(tmp, name, np.asarray(base, float), ax, az, x, y, z, yaw, s)
+        infra._place(tmp, name, np.asarray(base, float), ax, az, x, y, z, yaw, s, colour)
         for inst in tmp:
             self.B.kit_by_tile[tile_of(inst[1], inst[2])].append(inst)
+
+    def label(self, txt, base, az, x, y, z, cap, rgb=(1, 1, 1), align=0, max_w=0.0, bold=0):
+        """Real text (tile section 12, game SignText): anchor on the baseline at base + X*x + Z*z, height
+        base_z + y; faces local -Z like the kit sign faces, reads towards -X (the reader's right). align
+        0 = centred, 1 = starts at the anchor, 2 = ends there; max_w condenses longer text to fit."""
+        if not txt:
+            return
+        az = np.asarray(az, float)
+        ax = np.array([-az[1], az[0]])
+        p = np.asarray(base[:2], float) + ax * x + az * z
+        row = (str(txt), float(p[0]), float(p[1]), float(base[2] + y), infra.yaw_of(az), float(cap),
+               float(max_w), infra.rgb24(rgb), float(align), float(bold))
+        self.B.texts_by_tile[tile_of(p[0], p[1])].append(row)
+        self.stats["text"] += 1
 
     def text(self, base, az, centre, h, colour, txt, scale=1.0):
         """Glyphs (sign_digits) on a face looking -Z with its centre at `centre` (local x, y, z)."""
@@ -286,6 +300,7 @@ def road_signs(B, P):
                     P.put("sign_place/Poles", pb, t, 0, 0, 0, (1, 2.0 + 0.275, 1))
                     P.put("sign_place/Sign", pb, t, 0, 2.0, 0)
                     P.stats["sign_place"] += 1
+                    place_name(P, r, pb, t)
                     continue
                 s = _size(r)
                 if Y is None:
@@ -300,6 +315,37 @@ def road_signs(B, P):
                         P.text(base + np.array([0, 0, Y]), t, (c[0] * s, c[1] * s, c[2] * s),
                                nf["glyph_height"] * s, nf["glyphs"], txt)
                     P.stats[part] += 1
+
+
+BLACK = (0.06, 0.06, 0.07)
+RED = (0.78, 0.07, 0.09)
+
+
+WHITE = (0.96, 0.96, 0.96)
+
+
+def place_name(P, r, pb, t):
+    """H1 (blue, white letters): the place name (WKD komgrens KOM_PLAATS, else OSM addr / is_in) + 'Gem. X'
+    when the municipality has another name; H2 back (leaving the place): the name with a red bar through it."""
+    tg = r["tags"]
+    name = tg.get("nl:kom:place") or tg.get("addr:city") or tg.get("is_in:city")
+    if not name:
+        return
+    gm = tg.get("nl:kom:municipality")
+    A = P.K["parts"]["sign_place"]["attach"]
+    F = A["name_face"]
+    fy = 2.0 + F["centre"][1]
+    W = F["size"][0] - 0.08
+    for az, zf, back in ((t, F["centre"][2] - 0.002, False), (-t, -A["name_face_back"]["centre"][2] - 0.002, True)):
+        if gm and not back:
+            P.label(name, pb, az, 0, fy - 0.03, zf, 0.17, WHITE, max_w=W, bold=1)
+            P.label("Gem. " + gm, pb, az, 0, fy - 0.17, zf, 0.075, WHITE, max_w=W)
+        else:
+            P.label(name, pb, az, 0, fy - 0.1, zf, 0.2, WHITE, max_w=W, bold=1)
+        if back:
+            # red bar across the name (H2: end of the built-up area)
+            P.put("plate/Body", pb, az, 0, fy - 0.025, zf + 0.008, (W, 0.05, 1), colour=RED)
+        P.stats["place_names"] += 1
 
 
 def _chords(line, step):
@@ -597,5 +643,9 @@ def build(B):
     power(B, P, feats, getattr(R, "power_nodes", {}))
     points(B, P, feats)
     hm_numbers(B, P)
+    import signage
+    signage.build(B, P)
+    import scenery
+    scenery.build(B, P, feats)
     s = P.stats
     print("  road furniture: " + ", ".join(f"{k} {int(v):,}" for k, v in sorted(s.items())), flush=True)

@@ -20,10 +20,11 @@ if os.environ.get("OSM_PYLIB"):          # set by extract_rotterdam.bat
     sys.path.insert(0, os.environ["OSM_PYLIB"])
 import osmium  # noqa: E402
 
-LINE_KEYS = ("highway", "railway", "waterway", "barrier", "power", "aerialway", "route")
+LINE_KEYS = ("highway", "railway", "waterway", "barrier", "power", "aerialway", "route", "natural")
 AREA_KEYS = ("building", "landuse", "natural", "water", "leisure", "amenity", "man_made",
              "aeroway", "place", "industrial", "harbour", "bridge", "area:highway", "landcover")
-NODE_KEYS = ("highway", "railway", "barrier", "power", "amenity", "man_made", "traffic_signals", "crossing")
+NODE_KEYS = ("highway", "railway", "barrier", "power", "amenity", "man_made", "traffic_signals", "crossing",
+             "natural")     # natural: single trees (2026-11-28; tree rows + coastline come in as lines)
 ALL_KEYS = tuple(sorted(set(LINE_KEYS + AREA_KEYS + NODE_KEYS)))
 
 
