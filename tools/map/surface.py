@@ -19,6 +19,10 @@ import numpy as np
 import shapely
 from shapely import LineString
 
+PAR_DELTA = 1.0        # m: the same for two parallel one-way carriageways of one class
+EXT_DELTA = 0.6        # m: a road only touching a bigger one with its edge follows it up to this difference
+MERGE_CLS = {"motorway", "trunk", "primary", "secondary", "tertiary", "motorway_link", "trunk_link", "primary_link",
+             "secondary_link", "tertiary_link"}
 MAX_DELTA = 2.0        # m: bigger differences between overlapping roads are real levels / data errors
 FADE_MIN, FADE_MAX = 15.0, 60.0
 FADE_GRADE = 0.02      # the leftover difference fades out at about this extra grade
@@ -115,6 +119,27 @@ def conform(roads, polys, lines, prio, draped=None, log=print, equal=False):
     start = np.r_[0, np.cumsum(counts)]
     allc = np.concatenate([np.asarray(roads[i]["c"], float) for i in draped])
     pi, ti = tree.query(shapely.points(allc), predicate="within")
+    # + merges / diverges (2026-11-28, report 2026-11-28_14-10-31 "sharp height differences in road"): a
+    # one-way main road or slip road running alongside a bigger main road with their surfaces touching
+    # (an exit lane beside the carriageway, before the gore) has its centre line OUTSIDE that surface, so
+    # it kept its own profile and the two surfaces met with a fold. Such vertices (within their own half
+    # width of the other surface) follow the bigger road too, when they are within EXT_DELTA of it.
+    is_m = np.array([roads[i].get("cls") in MERGE_CLS for i in draped])
+    one = np.array([bool(roads[i].get("oneway")) for i in draped]) & is_m
+    pt_road = np.repeat(np.arange(len(draped)), counts)
+    sel = np.nonzero(one[pt_road])[0] if not equal else np.zeros(0, dtype=np.int64)     # (ground roads only)
+    ext_pairs = set()
+    if len(sel):
+        reach = np.array([float(roads[i].get("width") or 6.0) / 2.0 + 0.3 for i in draped])[pt_road[sel]]
+        qi, tj = tree.query(shapely.points(allc[sel]), predicate="dwithin", distance=reach)
+        ok = is_m[tj] & (pt_road[sel[qi]] != tj)
+        qi, tj = sel[qi[ok]], tj[ok]
+        have = set(zip(pi.tolist(), ti.tolist()))
+        new = [(a, b) for a, b in zip(qi.tolist(), tj.tolist()) if (a, b) not in have]
+        if new:
+            ext_pairs = set(new)
+            pi = np.r_[pi, np.array([a for a, _ in new], dtype=pi.dtype)]
+            ti = np.r_[ti, np.array([b for _, b in new], dtype=ti.dtype)]
     rid = np.searchsorted(start, pi, side="right") - 1          # which road (position in draped) each point is of
     keep = rid != ti
     pi, ti, rid = pi[keep], ti[keep], rid[keep]
@@ -131,7 +156,7 @@ def conform(roads, polys, lines, prio, draped=None, log=print, equal=False):
         co = roads[i]["line"].coords
         for p in (co[0], co[-1]):
             ends.setdefault((round(p[0], 1), round(p[1], 1)), []).append(int(i))
-    changed, n_vert, n_skip_big = [], 0, 0
+    changed, n_vert, n_skip_big, n_ext, n_par = [], 0, 0, 0, 0
     for k in sorted(by_road, key=lambda k: keys[int(draped[k])], reverse=True):
         i = int(draped[k])
         r = roads[i]
@@ -144,7 +169,14 @@ def conform(roads, polys, lines, prio, draped=None, log=print, equal=False):
         best = np.full(len(c), None, dtype=object)
         for t in np.unique(tk):
             j = int(draped[t])
-            if (keys[j] <= keys[i]) if equal else (prio[j] <= prio[i]):
+            par = False
+            if not equal and prio[j] == prio[i] and keys[j] > keys[i] and one[k] and one[t] \
+                    and roads[j].get("cls") == r.get("cls"):
+                # two one-way carriageways of one class side by side (a carriageway splitting towards an
+                # exit, report 2026-11-28_14-10-31): the smaller follows the bigger where they run
+                # parallel and are within PAR_DELTA - crossings of equal roads are still left alone
+                par = True
+            if not par and ((keys[j] <= keys[i]) if equal else (prio[j] <= prio[i])):
                 # only follow a road of a higher class (equal=True, used for decks: also a bigger road
                 # of the same class - a deck merging onto a wider deck; decks don't cross at one level). Equal roads crossing (parking aisles, two
                 # residential streets) already share their node height and the surface rule picks the
@@ -166,6 +198,31 @@ def conform(roads, polys, lines, prio, draped=None, log=print, equal=False):
             if cont:
                 continue
             vs = vk[tk == t]
+            if par:
+                pr_ = shapely.line_locate_point(lines[j], shapely.points(c[vs]))
+                oc_, os_ = np.asarray(oroad["c"], float), np.asarray(oroad["s"], float)
+                kj = np.clip(np.searchsorted(os_, pr_), 1, len(oc_) - 1)
+                tj = oc_[kj] - oc_[kj - 1]
+                tj = tj / np.maximum(np.hypot(tj[:, 0], tj[:, 1]), 1e-6)[:, None]
+                ki = np.clip(vs, 1, len(c) - 1)
+                ti_ = c[ki] - c[ki - 1]
+                ti_ = ti_ / np.maximum(np.hypot(ti_[:, 0], ti_[:, 1]), 1e-6)[:, None]
+                okp = ((ti_ * tj).sum(axis=1) > 0.9) & (np.abs(np.interp(pr_, os_, oroad["h"]) - h[vs]) <= PAR_DELTA)
+                vs = vs[okp]
+                n_par += int(okp.sum())
+                if not len(vs):
+                    continue
+            elif ext_pairs:
+                # vertices that only touch j's surface with their own edge: follow it for small differences
+                gp = vs + start[k]
+                only = np.array([(int(a), int(t)) in ext_pairs for a in gp])
+                if only.any():
+                    pr_ = shapely.line_locate_point(lines[j], shapely.points(c[vs]))
+                    near_ = np.abs(np.interp(pr_, oroad["s"], oroad["h"]) - h[vs]) <= EXT_DELTA
+                    vs = vs[~only | near_]
+                    n_ext += int((only & near_).sum())
+                    if not len(vs):
+                        continue
             # + the first vertex outside at either end of the overlap: the owner's cross-section is level,
             # so holding its height one vertex (~4 m) on keeps the two roads equal right up to its edge
             # (a line from the last inside vertex to a free outside one already differed there)
@@ -238,7 +295,7 @@ def conform(roads, polys, lines, prio, draped=None, log=print, equal=False):
         changed.append(i)
         n_vert += int(m.sum())
     log(f"  surface: {len(changed)} draped roads take the height of the road they run onto "
-        f"({n_vert} vertices; {n_skip_big} overlaps over {MAX_DELTA:.0f} m left alone)")
+        f"({n_vert} vertices, {n_ext} beside a merge / diverge, {n_par} beside a parallel carriageway; {n_skip_big} overlaps over {MAX_DELTA:.0f} m left alone)")
     return changed
 
 

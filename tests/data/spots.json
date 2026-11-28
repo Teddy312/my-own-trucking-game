@@ -1024,6 +1024,149 @@
    "n": 5757967.06,
    "heading": 96.0,
    "h": -4.89
+  },
+  {
+   "id": "report_2026-11-22_21-19-08",
+   "kind": "report",
+   "group": "2026-11-28",
+   "e": 417863.13,
+   "n": 5749517.05,
+   "h": 9.93,
+   "heading": 303,
+   "name": "roads, bike paths, fences and bridges are overlapping, misaligned and sudden drops in roads",
+   "desc": "roads, bike paths, fences and bridges are overlapping, misaligned and sudden drops in roads"
+  },
+  {
+   "id": "report_2026-11-22_21-24-12",
+   "kind": "report",
+   "group": "2026-11-28",
+   "e": 412225.54,
+   "n": 5753003.75,
+   "h": 5.67,
+   "heading": 167,
+   "name": "missing bridge railings",
+   "desc": "missing bridge railings"
+  },
+  {
+   "id": "report_2026-11-22_21-25-06",
+   "kind": "report",
+   "group": "2026-11-28",
+   "e": 412460.72,
+   "n": 5752345.95,
+   "h": 5.29,
+   "heading": 78,
+   "name": "missing bridge side railings",
+   "desc": "missing bridge side railings"
+  },
+  {
+   "id": "report_2026-11-22_21-25-53",
+   "kind": "report",
+   "group": "2026-11-28",
+   "e": 412630.02,
+   "n": 5752003.51,
+   "h": 5.46,
+   "heading": 82,
+   "name": "weird road transition (The road gets suddenly wider)",
+   "desc": "weird road transition (The road gets suddenly wider)"
+  },
+  {
+   "id": "report_2026-11-22_21-26-42",
+   "kind": "report",
+   "group": "2026-11-28",
+   "e": 412956.35,
+   "n": 5751570.31,
+   "h": 5.46,
+   "heading": 122,
+   "name": "weird road transition",
+   "desc": "weird road transition"
+  },
+  {
+   "id": "report_2026-11-22_21-27-03",
+   "kind": "report",
+   "group": "2026-11-28",
+   "e": 413203.19,
+   "n": 5751468.22,
+   "h": 5.44,
+   "heading": 106,
+   "name": "weird road transition",
+   "desc": "weird road transition"
+  },
+  {
+   "id": "report_2026-11-22_21-28-48",
+   "kind": "report",
+   "group": "2026-11-28",
+   "e": 414484.03,
+   "n": 5751048.02,
+   "h": 4.62,
+   "heading": 94,
+   "name": "road transition overlaps",
+   "desc": "road transition overlaps"
+  },
+  {
+   "id": "report_2026-11-22_21-28-58",
+   "kind": "report",
+   "group": "2026-11-28",
+   "e": 414531.76,
+   "n": 5751052.19,
+   "h": 4.44,
+   "heading": 81,
+   "name": "road markings go out too far",
+   "desc": "road markings go out too far"
+  },
+  {
+   "id": "report_2026-11-28_13-57-33",
+   "kind": "report",
+   "group": "2026-11-28",
+   "e": 417139.19,
+   "n": 5749336.32,
+   "h": 4.24,
+   "heading": 95,
+   "name": "kink in road",
+   "desc": "kink in road"
+  },
+  {
+   "id": "report_2026-11-28_13-59-55",
+   "kind": "report",
+   "group": "2026-11-28",
+   "e": 419815.97,
+   "n": 5749716.33,
+   "h": 8.68,
+   "heading": 93,
+   "name": "floating bridge pillars under overpasses",
+   "desc": "floating bridge pillars under overpasses"
+  },
+  {
+   "id": "report_2026-11-28_14-10-04",
+   "kind": "report",
+   "group": "2026-11-28",
+   "e": 420162.11,
+   "n": 5749845.81,
+   "h": -3.96,
+   "heading": 68,
+   "name": "overlapping bits over the road edges",
+   "desc": "overlapping bits over the road edges"
+  },
+  {
+   "id": "report_2026-11-28_14-10-31",
+   "kind": "report",
+   "group": "2026-11-28",
+   "e": 420244.76,
+   "n": 5749883.12,
+   "h": -0.57,
+   "heading": 60,
+   "name": "sharp height differences in road",
+   "desc": "sharp height differences in road"
+  },
+  {
+   "id": "report_2026-11-28_14-13-55",
+   "kind": "report",
+   "group": "2026-11-28",
+   "e": 423968.52,
+   "n": 5749756.34,
+   "h": -0.33,
+   "heading": 75,
+   "name": "Floating lamp posts",
+   "desc": "Floating lamp posts"
   }
  ]
 }

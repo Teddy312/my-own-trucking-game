@@ -51,6 +51,10 @@ var v0 := 0.0                  # desired speed from the last decision (m/s)
 var lane_changes := 0
 var box_side := 0              # the turn it is making through a junction box (RoadGraph.SIDE_*), 0 = none / straight
 var box_exit := -1             # the ref on which it leaves that box
+# lane path through a junction box (TrafficManager._plan_turn): a smooth curve from its lane on the approach
+# to its lane on the exit, instead of the mapped connectors' centre lines + a sliding offset
+var turn := {}                 # {a, da, b, db, c1, c2, ha, hb, len, lead, base, exit, lane} or empty
+var turn_ref := -1             # the ref the last turn check was made on
 var place_every := 1           # physics ticks between body placements (far from the player: fewer)
 var gap_time := 1.4            # s, desired time gap (IDM T)
 # lamps: overlays of the model's own lamp faces (amber = indicators, tail red = brake), see add_lamps

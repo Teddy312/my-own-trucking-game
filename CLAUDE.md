@@ -781,6 +781,41 @@ When the user reports a bug:
   Saved for the generator session (Jessie 2026-11-28, made on b007e2e4): 2026-11-28_13-57-33 "kink in road" (A15,
   grid 417139, 5749336, heading 95) and 2026-11-28_13-59-55 "floating bridge pillars under overpasses" (grid 419816,
   5749716, heading 93); staged copies in /mnt/user-data/uploads/.../bug_reports/.
+- Generator session 2026-11-28 (Fable 5.2, 2 h; Jessie's reports 2026-11-22_21-* and 2026-11-28_13-57 .. 14-13):
+  (1) Low bridges over water are decks: Builder._bridges_over_water (start of _compute_heights) gives bridge-tagged
+  ways r["wl"] (water level under / within 4 m of each vertex) + r["wdrop"]; _water_deck(r) = h - wl >= 0.7 m (0.5 m
+  inside a BGT deck outline), OR-ed into r["built"] in finish() and _set_rel; water spans < 8 m (4 m with BGT) stay
+  causeways. (The bare-earth model under water is filled from the banks, so reld said "on the ground".)
+  (2) BGT: Jessie's download is in the checkout's data/bgt/*.gml (git-ignored, 15 GB; wegdeel 3.2 GB can't be staged).
+  tools/map/extract_bgt.bat -> extract_bgt.py (stdlib, regex over cityObjectMember blocks, skips ended objects) writes
+  <game root>/data/bgt/bgt_<layer>.ndjson.gz ({cls, fn, phys, type, kind, lvl, mov, t p|l|pt, g} in RD New) for
+  overbruggingsdeel, tunneldeel, kunstwerkdeel, wegdeel, ondersteunendwegdeel, waterdeel, ... tools/map/bgt.py load()
+  -> R.bgt = {decks, deck_meta, piers, abutments} in the grid (via official._to_grid); build_map --bgt <dir|none>.
+  Used: deck outlines for (1); real pier rows: Builder._bgt_pier_rows(i) - a deck road inside a BGT deck outline
+  gets its piers where BGT pijler centroids lie in its surface (rows = centroids within 6 m along the road; no
+  sliding, dropped on a drive-space clash; no BGT piers = single span, none), else the 35 m rule as before.
+  Not used yet: wegdeel (real road outlines; needs Jessie to run extract_bgt.bat), landhoofd, scheiding, kunstwerk.
+  (3) Pier footings: Builder._ground_at(p, skip) = terrain fitted to the ground roads within 25 m (bank slope x
+  distance; on a road: its height) instead of the raw terrain (piers floated above cuttings / sunken roads).
+  (4) Props (lamps, hm posts) stand on the fitted terrain in build_tile when it is 0.4-2.5 m off the road height.
+  (5) Forks: _separate_carriageways - where a one-way carriageway splits in two / two merge (no pred / succ), the
+  parent keeps its shift to the node and the branches start with it (fork_parent / fork_keep; the shift used to
+  fade to 0 at the node and back in over 60 m = an S-bend in every line, report 13-57-33); _fork_apart then pushes
+  the two branches apart while their centre lines are closer than half + half (first 200 m).
+  (6) surface.conform (ground): + vertices of one-way main / slip roads within their own half width of a bigger main
+  road's surface follow it when within EXT_DELTA 0.6 m (exit lane beside the carriageway); + two parallel one-way
+  carriageways of ONE class: the smaller (lanes, width) follows the bigger where parallel (dot > 0.9) and within
+  PAR_DELTA 1.0 m (A15 tunnel approach, report 14-10-31). Not for decks (equal=True call).
+  (7) Game: draw ranges. Godot measures visibility_range to the CENTRE of an instance's bounds and every kit / prop
+  MultiMesh and the sign text mesh covered a whole 1 km tile, so nearby signs, digits, hm posts and text were hidden
+  while the centre of the tile's group was out of range ("sometimes no text on signs / hm posts"). Near kit parts
+  are split into 500 m cells, sign text too (SignText.tile_meshes), and every range = base + group radius
+  (digits 220 m, near parts 450, text 500, hm posts 350, lamps 700). Windows (WINDOW_RANGE) still per tile.
+  (8) AI junction paths: TrafficManager._plan_turn / _turn_pose - 14 m before the end of an approach with a box turn
+  (not U-turns) a cubic Bezier from the lane point 4 m before the approach's end to the lane point 6 m into the
+  exit (exit lane = the per-piece lane rule replayed); _pose follows it by route distance (v.turn.base + s),
+  v.offset snaps to the exit lane on the exit ref. Gap / signal logic still runs on the graph s.
+  minimaps (20): low_bridge_over_water, motorway_fork. New spots: report_2026-11-22_21-* and report_2026-11-28_*.
 - Known limits: open North Sea missing (extractor skips natural=coastline), rail bridges are not raised
   (rails follow the AHN ground). AHN only covers the Rotterdam blocks above.
 

@@ -1123,6 +1123,9 @@ class Builder:
         import furniture
         furniture.build(self)
         drivespace.report()
+        if hasattr(self, "bgt_rows"):
+            print(f"  BGT piers: {self.bgt_rows[0]:,} deck roads inside a BGT deck outline, {self.bgt_rows[1]:,} real "
+                  f"pier rows used (others: no piers, single spans)", flush=True)
         if os.environ.get("NLMAP_DUMP_ROADS"):       # debug: roads + surfaces for offline probing
             # (tools/audit/probe_point.py; NLMAP_DUMP_TILES = "tx0,ty0,tx1,ty1;..." keeps only the roads in
             # those tiles: the whole map doesn't fit in memory next to the prepared region in the cloud)
@@ -1544,10 +1547,42 @@ class Builder:
             h1 = float(np.max(r["half"])) if np.ndim(r["half"]) else float(r["half"])
             return float(np.clip(h2 - h1, 0.0, 4.0))
 
+        # Forks (2026-11-28, report 2026-11-28_13-57-33 "kink in road"): where a carriageway splits into
+        # two carriageways (A15 -> Botlek bridge / tunnel) or two merge into one, the pieces have no
+        # pred / succ, so each piece's shift faded to zero at the node and back in over 60 m: an S-bend
+        # in every lane line. At a fork the parent keeps its shift up to the node and both branches start
+        # (end) with the parent's shift; afterwards _fork_apart keeps the branches side by side.
+        fork_parent, fork_keep, fork_pairs = {}, set(), []
+        for key, lst in ends_at.items():
+            E, S_ = [], []
+            for k in lst:
+                if k not in idx_set or roads[k]["tags"].get("oneway") == "-1":
+                    continue
+                co = roads[k]["line"].coords
+                if (round(co[-1][0], 1), round(co[-1][1], 1)) == key:
+                    E.append(k)
+                if (round(co[0][0], 1), round(co[0][1], 1)) == key:
+                    S_.append(k)
+            if len(E) == 1 and len(S_) == 2:
+                for k in S_:
+                    fork_parent[(k, False)] = (E[0], True)
+                fork_keep.add((E[0], True))
+                fork_pairs.append((S_[0], S_[1], False))
+            elif len(E) == 2 and len(S_) == 1:
+                for k in E:
+                    fork_parent[(k, True)] = (S_[0], False)
+                fork_keep.add((S_[0], False))
+                fork_pairs.append((E[0], E[1], True))
+
         def end_target(i, at_end):
             r = roads[i]
             j = r["succ"] if at_end else r["pred"]
             mine = shifts[i][-1 if at_end else 0] if i in shifts else 0.0
+            if j is None and (i, at_end) in fork_keep:
+                return mine
+            if j is None and (i, at_end) in fork_parent:
+                p_, pe_ = fork_parent[(i, at_end)]
+                return float(shifts[p_][-1 if pe_ else 0]) if p_ in shifts else 0.0
             if j is None:
                 st = split_target(i, at_end)
                 return 0.0 if st is None else st
@@ -1556,7 +1591,7 @@ class Builder:
         targets = {}
         splits = {i for i in idx for e in (False, True) if (roads[i]["succ"] if e else roads[i]["pred"]) is None
                   and split_target(i, e)}
-        for i in set(shifts) | splits | {roads[i]["pred"] for i in shifts if roads[i]["pred"] is not None} \
+        for i in set(shifts) | splits | {k for k, _ in fork_parent} | {roads[i]["pred"] for i in shifts if roads[i]["pred"] is not None} \
                 | {roads[i]["succ"] for i in shifts if roads[i]["succ"] is not None}:
             if i in idx_set:
                 targets[i] = (end_target(i, False), end_target(i, True))
@@ -1585,12 +1620,55 @@ class Builder:
             r["c"] = r["c"] - r["n"] * sh[:, None]
             r["n"] = vertex_normals(r["c"])
             r["s"] = cumdist(r["c"])
+        n_fork = self._fork_apart(fork_pairs)
         self._opp = self._opposite_pairs(idx, roads)       # after moving: for median guardrails
         print(f"  carriageways: {len(splits)} halves start beside a two-way road's centre line (splits)", flush=True)
+        print(f"  carriageways: {len(fork_pairs)} forks (a carriageway splitting in two / two merging) keep the parent's "
+              f"shift at the node; {n_fork} pushed apart", flush=True)
         print(f"  carriageways: {moved} of {len(idx)} one-way main roads moved apart from the opposite side "
               f"(max {max([w[0] for w in worst], default=0)} m)", flush=True)
         for w in sorted(worst, reverse=True)[:8]:
             print("     ", w, flush=True)
+
+    def _fork_apart(self, pairs):
+        """Branches of a fork (a carriageway splitting in two / two merging: (a, b, at_end)) stay side by
+        side: while their centre lines are closer than their lanes need (half + half) each moves away from
+        the other by its share of the shortfall, from the node outwards."""
+        roads = self.R.roads
+        n_fork = 0
+        for a, b, at_end in pairs:
+            ra, rb = roads[a], roads[b]
+            req = self._drive_half(ra) + self._drive_half(rb)
+            moves = []
+            for x, y in ((a, b), (b, a)):
+                rx, ry = roads[x], roads[y]
+                cx, sx = rx["c"], rx["s"]
+                dist_node = (sx[-1] - sx) if at_end else sx
+                ly = LineString(ry["c"])
+                px = shapely.points(cx)
+                d = shapely.distance(px, ly)
+                sj = shapely.line_locate_point(ly, px)
+                inside = ((sj > 0.5) & (sj < ry["s"][-1] - 0.5)) | (dist_node < 1.0)
+                run = inside & (dist_node < 200.0)     # (further on the branches are roads of their own)
+                deficit = np.where(run, np.maximum(0.0, req - d), 0.0)
+                apart = np.nonzero(run & (d > 0.5))[0]
+                if deficit.max() < 0.3 or not len(apart):
+                    continue
+                if len(deficit) >= 5:
+                    from scipy.ndimage import gaussian_filter1d
+                    deficit = np.maximum(deficit, gaussian_filter1d(deficit, 2.0, mode="nearest"))
+                q = apart[np.argmin(dist_node[apart])]
+                pj = np.array(ly.interpolate(float(sj[q])).coords[0])
+                left = float((pj - cx[q]) @ rx["n"][q]) > 0.0      # the other branch is on my left
+                moves.append((x, np.minimum(deficit * (self._drive_half(ry) / req), 6.0) * (1.0 if left else -1.0)))
+            for x, fsh in moves:
+                rx = roads[x]
+                rx["shift"] = rx.get("shift", np.zeros(len(fsh))) + fsh
+                rx["c"] = rx["c"] - rx["n"] * fsh[:, None]
+                rx["n"] = vertex_normals(rx["c"])
+                rx["s"] = cumdist(rx["c"])
+            n_fork += bool(moves)
+        return n_fork
 
     def _merge_tapers(self):
         """Slip roads that start/end inside a bigger road narrow down to a point there,
@@ -2316,6 +2394,7 @@ class Builder:
                 c_ = r.get("c", ())
                 if len(c_) >= 1 and len(r.get("g", ())) == len(c_):
                     r["gd"] = self.T.raster(c_[:, 0], c_[:, 1])
+            self._bridges_over_water()
         roads = self.R.roads
         vid = {}
         vxy = []
@@ -2652,6 +2731,9 @@ class Builder:
                 rel = r["h"] - r["g"] if len(r["h"]) else np.zeros(0)
                 r["rel"] = rel
                 r["built"] = self._built_mask(H[i], rel, r["h"] - r["gd"] if len(r.get("gd", ())) == len(rel) else rel)
+                wd_ = self._water_deck(r)
+                if wd_ is not None and H[i] >= 0:
+                    r["built"] = r["built"] | wd_
                 r["elev"] = bool(r["built"].any())
                 elevated += r["elev"]
             return elevated
@@ -2810,6 +2892,97 @@ class Builder:
             print("     ", x, flush=True)
         self._profile_pass()
 
+    def _bridges_over_water(self):
+        """Low bridges over water are decks too (Jessie's reports 2026-11-22_21-24-12 / 21-25-06: bridges
+        without railings). The bare-earth model has no ground under water - the hole is filled from the
+        banks - so a bridge 1-2 m above the water looked like a road on the ground and was drawn as a
+        causeway. r["wl"] = water level under each vertex of a bridge-tagged way (inf = not over water),
+        r["wdrop"] = how far above it the road must be to count as a deck: 0.7 m, or 0.5 m inside a real
+        deck outline of the BGT. Water spans under 8 m (4 m with a BGT deck) stay causeways (culverts).
+        Builder._water_deck(r) turns it into the per-vertex mask _set_rel adds to _built_mask."""
+        wt = getattr(self, "water_tree", None)
+        wl_all = getattr(self, "water_level", None)
+        if wt is None or wl_all is None:
+            return
+        bg = getattr(self.R, "bgt", None)
+        dt = shapely.STRtree(bg["decks"]) if bg and bg["decks"] else None
+        n = n_bgt = 0
+        for r in self.R.roads:
+            if r["tags"].get("bridge") in (None, "no") or r["tags"].get("highway") in ("steps", "elevator") \
+                    or len(r.get("c", ())) < 2:
+                continue
+            line = shapely.LineString(r["c"])
+            hits = wt.query(line, predicate="intersects")
+            if not len(hits):
+                continue
+            span = sum(line.intersection(self.water_geoms[k]).length for k in hits)
+            dense = shapely.segmentize(line, 2.0)
+            pts = shapely.points(shapely.get_coordinates(dense))
+            in_bgt = dt is not None and len(dt.query(pts, predicate="within")[0]) >= 0.3 * len(pts)
+            if span < (4.0 if in_bgt else 8.0):
+                continue
+            # per vertex: over water, or within one vertex of it (the abutments stand on the banks)
+            vp = shapely.points(r["c"])
+            near = np.zeros(len(r["c"]), bool)
+            lv = np.full(len(r["c"]), np.inf)
+            for k in hits:
+                d = shapely.distance(vp, self.water_geoms[k])
+                m = d < 4.0
+                near |= m
+                lv[m] = np.minimum(lv[m], wl_all[k])
+            if not near.any():           # a long segment over the water with no vertex in it
+                near[:] = True
+                lv[:] = min(wl_all[k] for k in hits)
+            r["wl"] = lv
+            r["wdrop"] = 0.5 if in_bgt else 0.7
+            n += 1
+            n_bgt += int(in_bgt)
+        print(f"  bridges over water: {n} bridge ways checked against the water level below "
+              f"({n_bgt} inside a BGT deck outline)", flush=True)
+
+    @staticmethod
+    def _water_deck(r, h=None):
+        wl = r.get("wl")
+        h = r["h"] if h is None else h
+        if wl is None or len(wl) != len(h):
+            return None
+        return np.isfinite(wl) & (np.asarray(h) - wl >= r.get("wdrop", 0.7))
+
+    def _ground_at(self, p, skip=None, reach=25.0):
+        """Height of the finished ground at p for things standing on it (pier footings): the terrain,
+        fitted to the ground roads around it like the drawn terrain is (within the bank slope x distance
+        of each road's height; on a road's surface: that road's height)."""
+        g = float(self.T.raster(np.array([p[0]]), np.array([p[1]]))[0])
+        pt = shapely.Point(float(p[0]), float(p[1]))
+        S = float(rules.data().get("earthworks", {}).get("side_slope", 0.5))
+        lo, hi = -np.inf, np.inf
+        on = None
+        roads = self.R.roads
+        for j in self.road_tree.query(pt.buffer(reach, quad_segs=2), predicate="intersects"):
+            if j == skip:
+                continue
+            r = roads[j]
+            if len(r.get("c", ())) < 2 or r.get("H", 0) < 0:
+                continue
+            sj = self.road_lines[j].project(pt)
+            k = int(np.clip(np.searchsorted(r["s"], sj), 0, len(r["s"]) - 1))
+            b = r.get("built")
+            if b is not None and (b[k] or b[max(0, k - 1)]):
+                continue
+            hj = float(np.interp(sj, r["s"], r["h"]))
+            d = float(self.road_polys[j].distance(pt))
+            if d <= 0.0:
+                if on is None or self.road_prio[j] > on[0]:
+                    on = (self.road_prio[j], hj)
+                continue
+            lo = max(lo, hj - S * d)
+            hi = min(hi, hj + S * d)
+        if on is not None:
+            return on[1]
+        if lo > hi:
+            return (lo + hi) / 2.0
+        return float(min(max(g, lo), hi))
+
     @staticmethod
     def _built_mask(H, rel, reld):
         """THE structure rule (one road-surface builder, 2026-11-22): per vertex, is the road surface a
@@ -2843,6 +3016,9 @@ class Builder:
             r["rel"] = rel
             r["built"] = Builder._built_mask(r.get("H", 0), rel, np.asarray(r["h"]) - r["gd"]
                                              if len(r.get("gd", ())) == len(rel) else rel)
+            wd_ = Builder._water_deck(r)
+            if wd_ is not None and r.get("H", 0) >= 0:
+                r["built"] = r["built"] | wd_
             r["elev"] = bool(r["built"].any())
 
     def _grade_network(self, users, no_raise, margin):
@@ -3365,6 +3541,10 @@ class Builder:
             for sd in (1, -1):
                 if side_c[sd]:
                     edge_c.append(np.array(side_c[sd], dtype=np.float64))
+            real = self._bgt_pier_rows(i) if piers else None
+            if real is not None:
+                # the real pier rows of this bridge (BGT): placed where they stand, never slid along
+                piers = [(at, 0.0, width, True) for at in real]
             for req in piers:
                 self._place_pier(i, req, seg_info)
             if is_tunnel:
@@ -3952,15 +4132,48 @@ class Builder:
         out[use] = d[use]
         return out
 
+    def _bgt_pier_rows(self, i):
+        """Distances along road i where the BGT has pier rows under its deck, or None when the BGT doesn't
+        know this bridge (no extract, or no deck outline here): then the piers are spaced by rule."""
+        bg = getattr(self.R, "bgt", None)
+        if not bg or not bg["decks"]:
+            return None
+        if not hasattr(self, "_bgt_trees"):
+            self._bgt_trees = (shapely.STRtree(bg["decks"]),
+                               shapely.STRtree(bg["piers"]) if bg["piers"] else None)
+            self.bgt_rows = [0, 0]
+        dtree, ptree = self._bgt_trees
+        rib = self.road_polys[i]
+        line = self.road_lines[i]
+        on_deck = len(dtree.query(line, predicate="intersects")) > 0
+        if not on_deck:
+            return None
+        self.bgt_rows[0] += 1
+        if ptree is None:
+            return []
+        ss = sorted(float(line.project(bg["piers"][k].centroid))
+                    for k in ptree.query(rib, predicate="intersects")
+                    if rib.contains(bg["piers"][k].centroid))
+        rows, cur = [], []
+        for v in ss:
+            if cur and v - cur[-1] > 6.0:
+                rows.append(float(np.mean(cur)))
+                cur = []
+            cur.append(v)
+        if cur:
+            rows.append(float(np.mean(cur)))
+        self.bgt_rows[1] += len(rows)
+        return rows
+
     def _place_pier(self, i, req, seg_info):
         """Pier requested at distance `at` along road i's deep span (offset o across): placed where its
         footprint (+0.5 m) is clear of every other road's drive space, sliding along the span up to
         0.45 x PILLAR_SPACING either way; left out (the span gets longer) when no spot is free."""
-        at, o, wshare = req
+        at, o, wshare = req[:3]
         step = 2.0
         deltas = [0.0]
         k = 1
-        while k * step <= PILLAR_SPACING * 0.45:
+        while k * step <= PILLAR_SPACING * 0.45 and len(req) < 4:
             deltas += [k * step, -k * step]
             k += 1
         pos0 = None
@@ -3977,7 +4190,9 @@ class Builder:
             if pos0 is None:
                 pos0 = pc
             ztop = z0 + (z1 - z0) * t - DECK_THICKNESS
-            ground = float(self.T.raster(pc[0:1], pc[1:2])[0])
+            # footing on the finished ground (fitted to the roads around it: a pier beside a sunken
+            # road stood on the natural ground level, floating above the cutting - report 2026-11-28_13-59-55)
+            ground = self._ground_at(pc, skip=i) - 0.15
             base = min(ground, WATER_NAP) - 3.0
             if self._pillar(i, pc, u, nl, ztop, base, ground, wshare):
                 if dlt:
@@ -4701,8 +4916,19 @@ class Builder:
             trees = np.column_stack([tp[:, 0] - e0, -(tp[:, 1] - n0), ty_, enc]).ravel().tolist()
 
         props = []
-        for pr in getattr(self, "props_by_tile", {}).get((tx, ty), []):
+        prl = getattr(self, "props_by_tile", {}).get((tx, ty), [])
+        if prl:
+            # lamps and posts stand on the finished ground beside the road (on a bank they floated at
+            # the road's height - report 2026-11-28_14-13-55); parapet-mounted ones (> 2 m off) stay
+            pp_ = np.array([[pr[0], pr[1]] for pr in prl], dtype=float)
+            ph = self.T.raster(pp_[:, 0], pp_[:, 1])
+            self._fit_terrain(pp_, shapely.points(pp_), ph, np.ones(len(pp_), bool))
+        for k_, pr in enumerate(prl):
             e, n, y, yaw, kind = pr[:5]
+            dy_ = float(ph[k_]) - y
+            if 0.4 < abs(dy_) < 2.5:
+                y = float(ph[k_])
+            y -= 0.08
             props.extend((e - e0, -(n - n0), y, yaw, kind, pr[5] if len(pr) > 5 else 0.0))
 
         turbines = []
@@ -4922,6 +5148,7 @@ def main():
     ap.add_argument("--companies", help="companies.json (default: data/companies.json in the repo)")
     ap.add_argument("--patches", help="hand fixes (default data/map_patches.json in the repo)")
     ap.add_argument("--routes", help="tests/data/routes.json to re-height (old heights were relative)")
+    ap.add_argument("--bgt", help="folder with the BGT extract (default <game root>/data/bgt; 'none' = don't use)")
     ap.add_argument("--official", help="official road data extract (default <game root>/data/official_rotterdam.ndjson.gz,"
                                        " from tools/map/extract_official.bat); 'none' = OSM only")
     args = ap.parse_args()
@@ -4947,6 +5174,14 @@ def main():
             official.apply(R, off, rules)
         else:
             print("  official road data: not used (run tools/map/extract_official.bat)", flush=True)
+        bdir = args.bgt or os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
+            os.path.dirname(os.path.abspath(__file__)))))), "data", "bgt")
+        R.bgt = None
+        if bdir != "none" and os.path.isdir(bdir):
+            import bgt
+            R.bgt = bgt.load(bdir)
+        if R.bgt is None:
+            print("  BGT: not used (run tools/map/extract_bgt.bat)", flush=True)
         R.patches = patches.load(args.patches or os.path.join(
             os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "data", "map_patches.json"))
         patches.apply_ways(R, R.patches, road_geometry)

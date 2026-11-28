@@ -14,6 +14,9 @@ var n_amber := 0
 var n_red := 0
 var max_wait := 0
 var started := false
+var last_pos := {}
+var n_turn_ticks := 0
+var max_jump := 0.0
 
 
 func _ready() -> void:
@@ -74,6 +77,19 @@ func _physics_process(delta: float) -> void:
 	t += delta
 	var tr: TrafficManager = main.traffic
 	var waiting := 0
+	# junction curves (TrafficManager._plan_turn): bodies must not jump when a curve starts or ends
+	for v in tr.vehicles:
+		if v.place_every > 1 or v.trailer != null:
+			continue
+		var p3: Vector3 = v.global_position
+		if last_pos.has(v.id) and v.age > 1.0:
+			var lp: Array = last_pos[v.id]
+			var jump: float = p3.distance_to(lp[0]) - maxf(v.speed, float(lp[1])) * delta
+			if not v.turn.is_empty() or bool(lp[2]):
+				n_turn_ticks += 1
+				if jump < 3.0:          # (bigger = a floating-origin shift)
+					max_jump = maxf(max_jump, jump)
+		last_pos[v.id] = [p3, v.speed, not v.turn.is_empty()]
 	for v in tr.vehicles:
 		var f: float = v.s + v.length * 0.5
 		var last: Array = front.get(v.id, [])
@@ -107,5 +123,6 @@ func _physics_process(delta: float) -> void:
 		_check(n_green >= 5, "vehicles drive through on green (%d crossings)" % n_green)
 		_check(max_wait >= 2, "vehicles queue at this junction's red lights (max %d waiting)" % max_wait)
 		_check(n_red == 0, "nobody crosses a stop line well into a red (%d)" % n_red)
+		_check(n_turn_ticks > 200 and max_jump < 0.35, "junction curves: no jumps (%d vehicle-ticks on a curve, worst %.2f m)" % [n_turn_ticks, max_jump])
 		print("RESULT ok" if fails.is_empty() else "RESULT FAIL " + "; ".join(fails))
 		get_tree().quit(0 if fails.is_empty() else 1)

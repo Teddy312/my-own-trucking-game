@@ -295,6 +295,36 @@ def motorway_exit():
 
 
 @minimap
+def motorway_fork():
+    """A 4-lane carriageway splitting into two 2-lane carriageways (A15 before the Botlek, report
+    2026-11-28_13-57-33): the branches start side by side - left branch left, right branch right - instead
+    of both on the centre line of the road they split from."""
+    o = Osm()
+    t = dict(highway="motorway", ref="A98", oneway="yes")
+    o.way(line((-800, 0), (0, 0)), lanes=4, **t)
+    lf = o.way(line((0, 0), (150, 4), (300, 14), (700, 60)), lanes=2, **t)
+    rt = o.way(line((0, 0), (150, -4), (300, -14), (700, -60)), lanes=2, **t)
+    # the opposite carriageway, drawn too close (9 m): the pieces above are moved right to make room
+    o.way(line((700, 69), (300, 23), (150, 13), (0, 9), (-500, 9), (-600, 14), (-800, 40)), lanes=2, **t)
+
+    def no_s_bend(B, P):
+        # the parent keeps its sideways shift right up to the fork (it used to fade out there and back
+        # in on the branches: an S-bend in every lane line)
+        p_ = road(B, lambda r: r["lanes"] == 4)
+        y = p_["c"][:, 1] - N0
+        return abs(y[-1] - y[len(y) // 2]) < 0.3 and y[len(y) // 2] < -0.5
+
+    def side_by_side(B, P):
+        a, b = road(B, lf), road(B, rt)
+        need = B._drive_half(a) + B._drive_half(b)
+        gap = a["c"][0][1] - b["c"][0][1]
+        return abs(gap - need) < 0.4 and a["c"][0][1] > N0 and b["c"][0][1] < N0
+    exp = {"errors": {}, "checks": [("the branches start side by side", side_by_side),
+                                    ("no S-bend at the fork", no_s_bend)]}
+    return o, SynthTerrain(ground=lambda e, n: 0.5 + 0 * e), exp
+
+
+@minimap
 def dual_split():
     """A two-way main road splitting into a dual carriageway (Jessie's reports 2026-11-22_21-26-42 /
     21-28-48): each half starts in its own half of the two-way road, right edges in line, instead of both
@@ -405,6 +435,27 @@ def tunnel_under_canal():
                       ("the approaches lie on the ground and stop at the tunnel mouths", lambda B, P: len(B.cover_clip) == 2
                        and not any(r["elev"] for r in roads_where(B, lambda r: "tunnel" not in r["tags"])))]}
     return o, SynthTerrain(ground=lambda e, n: np.full_like(e, 1.0)), exp
+
+
+@minimap
+def low_bridge_over_water():
+    """A road bridge 1.6 m above a 40 m wide canal (Jessie's reports 2026-11-22_21-24-12 / 21-25-06: a low
+    bridge drawn as a causeway without railings): the part over the water is a deck (ribbon with edges),
+    the approaches lie on the ground."""
+    o = Osm()
+    o.way(line((-300, 0), (-30, 0)), highway="secondary", name="Brugweg")
+    br = o.way(line((-30, 0), (-10, 0), (10, 0), (30, 0)), highway="secondary", name="Brugweg", bridge="yes", layer=1)
+    o.way(line((30, 0), (300, 0)), highway="secondary", name="Brugweg")
+    o.area([(-20, -300), (20, -300), (20, 300), (-20, 300)], natural="water", water="canal")
+
+    def deck(e, n):          # the surface model sees the deck 0.6 m above the banks, over the water
+        return np.where((np.abs(e) < 30) & (np.abs(n) < 5), 0.6, 0.0)
+    exp = {"errors": {}, "checks": [
+        ("the bridge is a deck over the water", lambda B, P: bool(
+            road(B, br)["built"][np.abs(road(B, br)["c"][:, 0] - E0) < 20].all())),
+        ("the approaches lie on the ground", lambda B, P: not any(
+            r["elev"] for r in roads_where(B, lambda r: "bridge" not in r["tags"])))]}
+    return o, SynthTerrain(ground=lambda e, n: np.full_like(e, 1.0), dsm_extra=deck), exp
 
 
 @minimap

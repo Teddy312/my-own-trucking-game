@@ -239,14 +239,14 @@ func _make_tile_node(t: Vector2i, data: Dictionary) -> Node3D:
 		for mmi in _kit_instances(data.kit):
 			node.add_child(mmi)
 	if data.has("texts"):
-		var tm := SignText.tile_mesh(data.texts)
-		if tm:
+		# one mesh per 500 m cell, range measured from the cell's edge (see _kit_instances)
+		for tm: ArrayMesh in SignText.tile_meshes(data.texts, 500.0):
 			var ti := MeshInstance3D.new()
 			ti.name = "SignText"
 			ti.mesh = tm
 			ti.material_override = SignText.material()
 			ti.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			ti.visibility_range_end = TEXT_RANGE
+			ti.visibility_range_end = TEXT_RANGE + tm.get_aabb().size.length() * 0.5
 			node.add_child(ti)
 	if data.has("props") and data.props.size() > 0:
 		for mmi in _props(data.props, data.get("props_stride", 6)):
@@ -437,53 +437,70 @@ static func _kit_instances(k: Dictionary) -> Array:
 	var names: PackedStringArray = k.names
 	var d: PackedFloat32Array = k.data
 	var st: int = k.get("stride", 9)
+	# Draw range per part. Godot measures a visibility range to the CENTRE of the instance's bounds, and
+	# one MultiMesh held a part's instances of the whole 1 km tile: a sign right beside the road was
+	# hidden while the centre of all the tile's signs was further away than the range (Jessie 2026-11-28:
+	# "sometimes text isn't shown on road signs, hectometre poles"). Near parts are now split into
+	# 500 m cells and every range is measured from the edge of the group (+ its radius).
+	var vis_of := {}
+	for ni in names.size():
+		var nm0: String = names[ni]
+		var vis0 := 2000.0
+		for pre in KIT_NEAR:
+			if nm0.begins_with(pre):
+				vis0 = 450.0
+				break
+		if nm0.begins_with("sign_digits"):
+			vis0 = 220.0
+		elif nm0.begins_with("pylon") or nm0.begins_with("windmill"):
+			vis0 = 4000.0
+		vis_of[ni] = vis0
 	var by := {}
 	for i in range(0, d.size(), st):
 		var ni := int(d[i])
-		if not by.has(ni):
-			by[ni] = []
-		by[ni].append(i)
+		var key := Vector3i(ni, 0, 0)
+		if vis_of.get(ni, 2000.0) <= 450.0:
+			key = Vector3i(ni, int(floor(d[i + 1] / 500.0)) + 8, int(floor(d[i + 2] / 500.0)) + 8)
+		if not by.has(key):
+			by[key] = []
+		by[key].append(i)
 	var out := []
-	for ni in by:
+	for key: Vector3i in by:
+		var ni: int = key.x
 		var m := KitMeshes.mesh(names[ni])
 		if m == null:
 			continue
-		var ids: Array = by[ni]
+		var ids: Array = by[key]
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		var coloured := st > 8 and d[ids[0] + 8] >= 0.0
 		mm.use_colors = coloured
 		mm.mesh = m
 		mm.instance_count = ids.size()
+		var lo := Vector2(INF, INF)
+		var hi := Vector2(-INF, -INF)
 		for j in ids.size():
 			var i: int = ids[j]
 			var b := Basis(Vector3.UP, d[i + 4]) * Basis.from_scale(Vector3(d[i + 5], d[i + 6], d[i + 7]))
 			mm.set_instance_transform(j, Transform3D(b, Vector3(d[i + 1], d[i + 3], d[i + 2])))
+			lo = lo.min(Vector2(d[i + 1], d[i + 2]))
+			hi = hi.max(Vector2(d[i + 1], d[i + 2]))
 			if coloured:
 				var c := int(d[i + 8])
 				mm.set_instance_color(j, Color8((c >> 16) & 255, (c >> 8) & 255, c & 255))
 		var mmi := MultiMeshInstance3D.new()
-		mmi.name = "Kit_" + names[ni].replace("/", "_")
+		mmi.name = "Kit_%s_%d_%d" % [names[ni].replace("/", "_"), key.y, key.z]
 		mmi.set_meta("kit", names[ni])
 		mmi.multimesh = mm
 		var nm: String = names[ni]
 		mmi.material_override = _kit_glass() if nm.get_slice("/", 1).begins_with("Glass") else LowPoly.material()
-		var vis := 2000.0
-		for pre in KIT_NEAR:
-			if nm.begins_with(pre):
-				vis = 450.0
-				break
-		if nm.begins_with("sign_digits"):
-			vis = 160.0
-		elif nm.begins_with("pylon") or nm.begins_with("windmill"):
-			vis = 4000.0
-		mmi.visibility_range_end = vis
+		mmi.visibility_range_end = float(vis_of[ni]) + (hi - lo).length() * 0.5
 		out.append(mmi)
 	return out
 
 
 ## Sign text (place names, direction panels, exit numbers) is drawn within this range.
-const TEXT_RANGE := 700.0
+const TEXT_RANGE := 500.0
 
 ## Kit parts drawn only within 450 m (small repeat pieces, street furniture).
 const KIT_NEAR := ["railing_post", "guardrail_post", "drain_spout", "bollard", "sign_", "fence_", "hedge",
@@ -547,15 +564,21 @@ func _props(pr: PackedFloat32Array, stride := 6) -> Array:
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.mesh = prop_mesh(kind)
 		mm.instance_count = ids.size()
+		var lo := Vector2(INF, INF)
+		var hi := Vector2(-INF, -INF)
 		for j in ids.size():
 			var i: int = ids[j]
 			mm.set_instance_transform(j, Transform3D(Basis(Vector3.UP, pr[i + 3] + PROP_YAW[kind]),
 					Vector3(pr[i], pr[i + 2], pr[i + 1])))
+			lo = lo.min(Vector2(pr[i], pr[i + 1]))
+			hi = hi.max(Vector2(pr[i], pr[i + 1]))
 		var mmi := MultiMeshInstance3D.new()
 		mmi.name = PROP_NAMES[kind]
 		mmi.multimesh = mm
 		mmi.material_override = LowPoly.material()
-		mmi.visibility_range_end = 400.0 if kind == 1 else 900.0
+		# measured from the group's edge, not its centre (see _kit_instances): hm posts next to the road
+		# were hidden while the middle of the tile's posts was over 400 m away
+		mmi.visibility_range_end = (350.0 if kind == 1 else 700.0) + (hi - lo).length() * 0.5
 		out.append(mmi)
 	return out
 

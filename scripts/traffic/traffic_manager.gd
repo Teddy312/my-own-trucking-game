@@ -800,10 +800,18 @@ func _advance(v: TrafficVehicle, delta: float) -> bool:
 	var slope := (v.offset - off0) / ds if ds > 0.01 else 0.0
 	v.off_slope = lerpf(v.off_slope, slope, clampf(delta * 4.0, 0.0, 1.0))
 	var L: float = _geom(v.ref).len
+	if v.turn.is_empty():
+		if v.turn_ref != v.ref and v.s > L - TURN_PLAN:
+			v.turn_ref = v.ref
+			_plan_turn(v)
+	elif float(v.turn.base) + v.s > float(v.turn.len) + TURN_PLAN:
+		v.turn = {}
 	while v.s >= L:
 		if v.next_ref < 0:
 			return false
 		v.s -= L
+		if not v.turn.is_empty():
+			v.turn.base = float(v.turn.base) + L
 		var n_old := lanes_of(v.ref)
 		var bt := _box_turn(v.ref, v.path, 0)
 		if not bt.is_empty():
@@ -827,7 +835,84 @@ func _advance(v: TrafficVehicle, delta: float) -> bool:
 	if v.box_exit == v.ref and v.s > 12.0:
 		v.box_side = 0
 		v.box_exit = -1
+	if not v.turn.is_empty() and v.ref == int(v.turn.exit):
+		# on the exit: already in its lane (the curve ends there), no sliding over
+		v.offset = lane_offset(v.ref, v.lane)
+		v.off_slope = 0.0
 	return true
+
+
+const TURN_PLAN := 14.0     # m before the end of the approach: plan the lane path through the junction
+const TURN_LEAD := 4.0      # the curve starts this far before the approach's end ...
+const TURN_OUT := 6.0       # ... and ends this far into the exit
+
+## Lane path through a junction box (2026-11-28, Jessie: "lanes on junctions got a bit weird for the AI to
+## follow"): the box's connectors are short mapped pieces with corners, and the lane offset slid sideways
+## as their lane counts changed. Now one smooth curve (cubic Bezier) from the vehicle's lane point
+## TURN_LEAD m before the approach's end to its lane point TURN_OUT m into the exit; _pose follows it.
+func _plan_turn(v: TrafficVehicle) -> void:
+	var bt := _box_turn(v.ref, v.path, 0)
+	if bt.is_empty() or int(bt.side) == RoadGraph.SIDE_UTURN:
+		return
+	var exit: int = bt.exit
+	var la: float = _geom(v.ref).len
+	var le: float = _geom(exit).len
+	if la < TURN_LEAD + 1.0 or le < TURN_OUT + 1.0:
+		return
+	# the lane it will have on the exit: the same rule _advance applies at every piece
+	var lane := v.lane
+	var prev := v.ref
+	var inner := 0.0
+	for k in v.path.size():
+		var r: int = v.path[k]
+		var n_old := lanes_of(prev)
+		var n_new := lanes_of(r)
+		if int(bt.side) == RoadGraph.SIDE_LEFT:
+			lane = clampi(n_new - 1 - (n_old - 1 - lane), 0, n_new - 1)
+		else:
+			lane = clampi(lane, 0, n_new - 1)
+		if r == exit:
+			break
+		inner += _geom(r).len
+		prev = r
+	if absf(v.offset - lane_offset(v.ref, v.lane)) > 0.25:
+		if v.s < la - TURN_LEAD - 6.0:
+			v.turn_ref = -1          # still sliding into its lane: look again next tick
+		return
+	var sa: Array = sample(v.ref, la - TURN_LEAD)
+	var da: Vector2 = sa[1]
+	var pa: Vector3 = sa[0]
+	var a := Vector2(pa.x, pa.y) + Vector2(da.y, -da.x) * lane_offset(v.ref, v.lane)
+	var sb: Array = sample(exit, TURN_OUT)
+	var db: Vector2 = sb[1]
+	var pb: Vector3 = sb[0]
+	var b := Vector2(pb.x, pb.y) + Vector2(db.y, -db.x) * lane_offset(exit, lane)
+	var chord := a.distance_to(b)
+	if chord < 5.0 or chord > 140.0 or (b - a).dot(da) < -2.0:
+		return
+	var k1 := chord * 0.38
+	v.turn = {"a": a, "b": b, "c1": a + da * k1, "c2": b - db * k1, "ha": pa.z, "hb": pb.z,
+		"len": inner + TURN_LEAD + TURN_OUT, "base": -(la - TURN_LEAD), "exit": exit, "lane": lane}
+
+
+## Point and direction on v's junction curve for the route position s (on its current ref); empty when
+## s lies outside the curve.
+func _turn_pose(v: TrafficVehicle, s: float) -> Array:
+	var t: Dictionary = v.turn
+	var u := (float(t.base) + s) / maxf(float(t.len), 0.1)
+	if u < 0.0 or u > 1.0:
+		return []
+	var a: Vector2 = t.a
+	var b: Vector2 = t.b
+	var c1: Vector2 = t.c1
+	var c2: Vector2 = t.c2
+	var w := 1.0 - u
+	var p := a * (w * w * w) + c1 * (3.0 * w * w * u) + c2 * (3.0 * w * u * u) + b * (u * u * u)
+	var d := (c1 - a) * (3.0 * w * w) + (c2 - c1) * (6.0 * w * u) + (b - c2) * (3.0 * u * u)
+	if d.length() < 1e-3:
+		d = b - a
+	var hh := lerpf(float(t.ha), float(t.hb), u)
+	return [p, hh, d.normalized(), (float(t.hb) - float(t.ha)) / maxf(float(t.len), 1.0)]
 
 
 ## Indicator for v: the first turn on its planned path within signalling distance (stopping at a
@@ -1025,6 +1110,10 @@ func _centre_at(v: TrafficVehicle, d: float) -> Vector3:
 ## (The polyline's own segment direction jumps at every shape point: that made AI cars turn in steps.)
 ## Returns [Vector2 centre, float h, Vector2 dir, float grade]; centre includes the lane offset.
 func _pose(v: TrafficVehicle, s: float, wheelbase: float) -> Array:
+	if not v.turn.is_empty():
+		var tp := _turn_pose(v, s)
+		if not tp.is_empty():
+			return tp
 	var half := wheelbase * 0.5
 	var r := _centre_at(v, s - half)
 	var f := _centre_at(v, s + half)
@@ -1035,7 +1124,11 @@ func _pose(v: TrafficVehicle, s: float, wheelbase: float) -> Array:
 	# a lane change / lane-offset shift turns the body a little into the move
 	var lat := clampf(v.off_slope, -0.2, 0.2)
 	var right := Vector2(dir.y, -dir.x)
-	var c := Vector2((r.x + f.x) * 0.5, (r.y + f.y) * 0.5) + right * v.offset
+	var off := v.offset
+	if not v.turn.is_empty() and float(v.turn.base) + s > float(v.turn.len):
+		off = lane_offset(int(v.turn.exit), int(v.turn.lane))    # past its junction curve: in the exit's lane
+		lat = 0.0
+	var c := Vector2((r.x + f.x) * 0.5, (r.y + f.y) * 0.5) + right * off
 	dir = (dir + right * lat).normalized()
 	# U-turn at a dead end: swing round to the left over a half circle (was a 180 deg flip on the spot)
 	if v.prev_ref == (v.ref ^ 1) and v.offset > 0.3:

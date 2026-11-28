@@ -146,6 +146,27 @@ static func tri(v: PackedVector3Array, nrm: PackedVector3Array, col: PackedColor
 	col.append_array([colour, colour, colour])
 
 
+## Meshes for tile section 12 rows, one per `cell` m square of the tile (small bounds, so a visibility
+## range works per neighbourhood instead of per tile).
+static func tile_meshes(t: Dictionary, cell: float) -> Array:
+	var d: PackedFloat32Array = t.data
+	var st: int = t.stride
+	var by := {}
+	for i in range(0, d.size() - st + 1, st):
+		var key := Vector2i(int(floor(d[i + 1] / cell)), int(floor(d[i + 2] / cell)))
+		if not by.has(key):
+			by[key] = PackedFloat32Array()
+		var part: PackedFloat32Array = by[key]
+		part.append_array(d.slice(i, i + st))
+		by[key] = part
+	var out := []
+	for key in by:
+		var m := tile_mesh({"strings": t.strings, "stride": st, "data": by[key]})
+		if m:
+			out.append(m)
+	return out
+
+
 ## Mesh for tile section 12 rows (see TileBuilder._texts).
 static func tile_mesh(t: Dictionary) -> ArrayMesh:
 	var strs: PackedStringArray = t.strings

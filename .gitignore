@@ -11,3 +11,6 @@ __pycache__/
 # official Dutch road data (NWB/WKD zips, a few GB) - extracted by tools/map/extract_official.bat
 /data/official/
 /sweep_runs/
+
+# BGT download (GML, ~15 GB) - cut down by tools/map/extract_bgt.bat
+/data/bgt/
