@@ -17,7 +17,7 @@ const FRONT_AXLE_Z := 1.9
 const REAR_AXLE_Z := -1.9
 const MAX_BRAKE_DECEL := 7.0     # m/s² at full brake
 const ENGINE_BRAKE_DECEL := 0.5  # m/s² when coasting
-const MAX_DRIVE_ACCEL := 2.2     # traction-control cap, m/s²
+const TRACTION_MU := 0.75        # traction control: drive force <= mu x load on the driven axles
 const REVERSE_MAX_KMH := 12.0
 const DRAG_COEFF := 3.2          # 0.5 * rho * Cd * A  (Cd 0.6, A 9 m²)
 const ROLLING_RESISTANCE := 0.006
@@ -216,7 +216,11 @@ func _physics_process(delta: float) -> void:
 	var limit := REVERSE_MAX_KMH if dt.reverse else (speed_limit_kmh if limiter_on else 200.0)
 	if force * (-1.0 if dt.reverse else 1.0) > 0.0:
 		force *= clampf((limit - absf(speed_kmh)) / 3.0, 0.0, 1.0)
-	force = clampf(force, -mass * MAX_DRIVE_ACCEL, mass * MAX_DRIVE_ACCEL)
+	# Traction control: no more drive force than the driven tyres can put down. The load on them
+	# includes the trailer's weight on the fifth wheel (2026-11-28: the cap was 2.2 m/s² x the
+	# tractor's own 9 t, so a 40 t rig had 20 kN and couldn't pull away on a 4 % slope).
+	var cap := drive_axle_load() * 9.81 * TRACTION_MU
+	force = clampf(force, -cap, cap)
 	if stop > 0.05 and dt.mode == Drivetrain.Mode.AUTOMATED:
 		force = 0.0
 	if dt.over_rev > 0.0:
@@ -443,6 +447,12 @@ func reset_upright() -> void:
 ## carry it, so they are stiffened in proportion (VehicleBody3D scales spring forces with
 ## the truck's own mass only) and the truck stays level.
 var _fifth_load := 0.0
+## Load on the driven axle(s) in kg: their share of the tractor + of the trailer on the fifth wheel.
+func drive_axle_load() -> float:
+	var share := float(_rear.size()) / maxf(1.0, float(_rear_all.size()))
+	return (mass * 0.45 + _fifth_load) * share
+
+
 func set_fifth_wheel_load(kg: float) -> void:
 	_fifth_load = kg
 	var rear_static := mass * 0.45

@@ -778,6 +778,9 @@ When the user reports a bug:
   Left for Fable (deck/ground structure): low bridges over water lie on the ground with no railings (reports
   2026-11-22_21-24-12 / 21-25-06: bare-earth under water = filled bank height, so a bridge 1-2 m above the water is
   not a deck), Botlek multi-level junction overlaps (21-19-08). Not looked at yet: road suddenly wider (21-25-53).
+  Saved for the generator session (Jessie 2026-11-28, made on b007e2e4): 2026-11-28_13-57-33 "kink in road" (A15,
+  grid 417139, 5749336, heading 95) and 2026-11-28_13-59-55 "floating bridge pillars under overpasses" (grid 419816,
+  5749716, heading 93); staged copies in /mnt/user-data/uploads/.../bug_reports/.
 - Known limits: open North Sea missing (extractor skips natural=coastline), rail bridges are not raised
   (rails follow the AHN ground). AHN only covers the Rotterdam blocks above.
 
@@ -799,6 +802,11 @@ When the user reports a bug:
   axles (use these, not the 4x2 constants); other rear axles steer to the turn centre (no scrub). Settings
   truck_brand / truck_axles / truck_colour (F2 panel) until the career owns them. turning_circle_test and
   model_shot take axles= / brand= (model_shot also colour=); all three configs pass the EU ring.
+- Traction control (2026-11-28, Jessie: "can't pull away on slight inclines, power underwhelming"): drive force is
+  capped at TRACTION_MU 0.75 x g x drive_axle_load() (driven axles' share of 0.45 x tractor mass + the fifth-wheel
+  load), not 2.2 m/s2 x the tractor's own mass (a 40 t rig had 20 kN and stalled on 4 %). tests/power_test.tscn --
+  --test-world [tonnes=N] [grade=%] (grade = gravity tilted back along the heading): solo 0-80 km/h 11.7 s; 40 t 0-80
+  37.6 s (was 73 s with a 49 t test rig), 4 % 0-50 30 s (was stuck), pulls away on 12 %.
 - Settings autoload (scripts/core/settings.gd): data/default_settings.json merged with user://settings.json;
   F2 opens scripts/ui/settings_panel.gd (pauses the game; Bind detects wheel axes/buttons). Wheel mode
   switches the controller's joypad bindings off (InputSetup.set_gamepad_enabled). Godot has no wheel force
