@@ -815,7 +815,24 @@ When the user reports a bug:
   (not U-turns) a cubic Bezier from the lane point 4 m before the approach's end to the lane point 6 m into the
   exit (exit lane = the per-piece lane rule replayed); _pose follows it by route distance (v.turn.base + s),
   v.offset snaps to the exit lane on the exit ref. Gap / signal logic still runs on the graph s.
-  minimaps (20): low_bridge_over_water, motorway_fork. New spots: report_2026-11-22_21-* and report_2026-11-28_*.
+  minimaps (19): low_bridge_over_water, motorway_fork. New spots: report_2026-11-22_21-* and report_2026-11-28_*.
+  (9) truck.gd _on_water_bed only asks a wheel for its contact body while it is in contact (a body freed by a
+  teleport / tile unload logged "slot >= slot_max" and crashed the headless spot test with signal 11).
+  Results on the report tiles (Godot lane sweep, 52 tiles; v17 -> v18 (1, 4) -> v19 (all)): problems 744 -> 722 ->
+  708, errors 139 -> 134 -> 126 (length 1,040 -> 1,008 -> 984 m), warning length 4,924 -> 4,760 -> 4,704 m; 35 problem
+  spots gone, 12 new. Rotterdam: 3,537 bridge ways over water (2,831 in a BGT deck outline), 424 forks (301 pushed
+  apart), conform + 17.4k vertices beside merges + 4.3k beside parallel carriageways, 944 real pier rows on 1,444
+  deck roads. Report spots: old 81 unchanged (28 failing), 12 of the 13 new ones pass (Botlek 21-19-08 fails: 1.6 m
+  kink + 1.2 m headroom). The build's own checks were NOT run for v19 (the cloud box ran out of memory when the sweep
+  ran next to the checking pass): Jessie's next full build gives the scoreboard (vs her build of 2026-11-28 13:50,
+  made with the 22 Nov code).
+  WORSE SPOTS to rework (new sweep errors): A24 near 414184, 5752554 (no surface within 1.2 m of the graph height,
+  8 m; Blankenburg heuristic decks) and Westzeedijk near 428811, 5753561 (secondary, no surface, 8 m).
+  Renders of v19: low bridge 21-24-12 has its deck edge + railing over open water; the fork kink 13-57-33 is
+  smaller (~0.7 m jog in the edge line left, from the lat_refs fade in _link_roads) but not gone; pier footings not
+  checked by eye. Still open from the reports: Botlek junction (21-19-08), deck end overhanging the embankment (14-10-04, A15 bridge
+  way H 5.8 next to the tunnel approach near 420175, 5749875), road suddenly wider (21-25-53). AI junction curves:
+  worst body jump 0.16 m per tick in lights_test (new check "junction curves: no jumps").
 - Known limits: open North Sea missing (extractor skips natural=coastline), rail bridges are not raised
   (rails follow the AHN ground). AHN only covers the Rotterdam blocks above.
 

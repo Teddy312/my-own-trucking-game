@@ -409,8 +409,12 @@ func _track_safe_position(delta: float, grounded: int) -> void:
 
 func _on_water_bed() -> bool:
 	for w in _front + _rear_all:
-		var b := w.get_contact_body()
-		if b and b.is_in_group("water_bed"):
+		# (a wheel's contact body can be a tile that was just unloaded after a teleport: asking for it
+		# then logged engine errors and crashed the headless spot test - only ask while in contact)
+		if not w.is_in_contact():
+			continue
+		var b: Variant = w.get_contact_body()
+		if is_instance_valid(b) and (b as Node).is_in_group("water_bed"):
 			return true
 	return false
 
