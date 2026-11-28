@@ -600,7 +600,9 @@ When the user reports a bug:
   writes <out>/<name>.score.json after the checks (check:<kind>:<sev>, rule:<test> failed) and prints what got
   better / worse against the previous score file in that folder (a different --only set is flagged); fold in a
   sweep / spot / bot / minimaps result with `scoreboard.py <score> --sweep .. --spots .. --bot .. --minimaps ..
-  [--compare old]`. tools/audit/replay_profile.py [current|other build_map.py] [pkl]: the profile pass offline (~3 min).
+  [--compare old]`. Flake: on 2026-11-28 one run said FAIL 18 of 19 and 22 reruns (incl. PYTHONHASHSEED 1-10)
+  passed; its output was lost (piped through tail -1) - always keep the whole minimaps output, and if it fails
+  again find out which map and why. tools/audit/replay_profile.py [current|other build_map.py] [pkl]: the profile pass offline (~3 min).
 - One surface per place (2026-11-22, audit rebuild A part 1, tools/map/surface.py). resolve(roads, lines, prio, idx,
   polys, pts) = THE surface rule (most important draped road, then nearest centre line; prio = GROUP_PRIO x 10 +
   RANK = B.road_prio, also on tile jobs); Builder._heights calls it. conform() runs right after _blend_merges: every
