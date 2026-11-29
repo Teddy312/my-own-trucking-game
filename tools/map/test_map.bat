@@ -46,7 +46,7 @@ goto args
 :args_done
 
 if not exist "%GODOT%" (
-    echo ERROR: Godot not found at %GODOT%
+    echo ERROR: Godot not found at "!GODOT!"
     pause
     exit /b 1
 )
