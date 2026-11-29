@@ -106,6 +106,22 @@ When the user reports a bug:
   New in the trial: 173 (48 errors: joints 23 - steps 11, obstacles 7, no surface 3, headroom 2; plain 13; narrow
   street 8; junction 4); gone: 156 (38 errors). So next for the trial: the joints where a fitted road meets a deck /
   tunnel piece, then narrow streets (surface steps / no surface: pavement narrower than the road graph says).
+- First whole-map test_map run (Jessie's PC, 2026-11-29, code fb24a73; 64 min: builds 22 + 23 min, sweeps 9 + 9
+  min): normal 1,963 problems / 337 errors (2,728 m) vs BGT trial 2,353 / 418 (3,476 m). Trial worse mainly in
+  no_surface errors 35 -> 69 (252 -> 1,052 m), surface_step errors 110 -> 164, narrow warnings 170 -> 329; better in
+  headroom / kit / obstacle error length. By place errors normal / trial: bridge-tunnel joints 156 / 183, plain 110 /
+  164, narrow streets 11 / 21, junctions 57 / 47. Build checks: marking errors 69 -> 422 (edge lines off the BGT
+  pavement: A* 99, S* 79, N* 21 ...; give-way teeth 11 -> 38), swept errors 0 -> 86. Biggest new trial errors:
+  RING ~435040,5746660 (secondary, 300 m no surface), A15 421440,5750144 (joint), A16 link 434490,5752280 (graph
+  10 m above any surface), 's-Gravelandseweg 423920,5757020 (graph -5 m), A20 438290,5760610.
+  Jessie's BGT reports (28 Nov 22:22-22:44 on the cloud v20 trial, 29 Nov 18:28-18:53 on her trial build) are
+  sorted in tests/data/bgt_reports.json (sweep errors within 40 m in each map): 22 trial-only (A15 421380-421533
+  x 5750150: 7 reports "terrain through road" / bridge not connecting; A16 433433,5758108 wall through road x3;
+  A13/A20 422676-422839 x 5755680 x3; Maastunnel 428773 hole; A15 414794-414860 bumpy / terrain; 433838;
+  428060 bridge start), 13 in both maps (overpass 424626,5755670; rail in the middle 436985,5754232; Maastunnel /
+  Rochussenstraat complex; bike bridge 412368,5752321 too low), 12 "looks fine", 3 the sweep can't see (markings /
+  double signals 426502,5750349 and 433285,5757017; terrain drawn above the road but no collision there
+  433306,5756938: the sweep only raycasts collision). "Terrain through road" is what she sees most.
 - Deliver `<name>.nlmap` + `<name>.json` to the checkout's `map_data\` with device_commit_files (git-ignored;
   files over the commit limit go SendUserFile -> fileUuid).
 - Game grid (since 2026-11-19) = ETRS89 Transverse Mercator, lon_0 5.5 E, x_0 500000 (terrain.GRID_CRS; works

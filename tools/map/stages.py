@@ -56,8 +56,12 @@ def _rss_gb():
                         ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t)]
         pmc = PMC()
         pmc.cb = ctypes.sizeof(PMC)
-        h = ctypes.windll.kernel32.GetCurrentProcess()
-        if ctypes.windll.psapi.GetProcessMemoryInfo(h, ctypes.byref(pmc), pmc.cb):
+        k32 = ctypes.windll.kernel32
+        k32.GetCurrentProcess.restype = wintypes.HANDLE      # 64-bit pseudo-handle (int default truncates it)
+        gpmi = getattr(k32, "K32GetProcessMemoryInfo", None) or ctypes.windll.psapi.GetProcessMemoryInfo
+        gpmi.argtypes = [wintypes.HANDLE, ctypes.POINTER(PMC), wintypes.DWORD]
+        gpmi.restype = wintypes.BOOL
+        if gpmi(k32.GetCurrentProcess(), ctypes.byref(pmc), pmc.cb):
             return pmc.PeakWorkingSetSize / 1e9
     except Exception:
         pass
