@@ -7,7 +7,8 @@ extends Node
 ## road surface near the road graph's height (missing or misplaced road).
 ## The map is processed in CELL x CELL squares: load the tiles around the square, sweep the lanes
 ## inside it, move on.
-##   -- [area=e0,n0,e1,n1 | tiles=tx0,ty0,tx1,ty1[;...]] [step=4] [main]
+##   -- [area=e0,n0,e1,n1 | tiles=tx0,ty0,tx1,ty1[;...]] [step=4] [main] [map=<name>] [out=<file>]
+## Two-way streets narrower than 2 x NARROW_LANE get one centred box (a truck drives on the middle).
 ## Prints "SWEEP {json}" per problem and a summary; writes res://sweep_runs/<time>.json + latest.json
 ## (Ctrl+N in-game visits them after the map problems and the bot events).
 
@@ -30,7 +31,9 @@ var cells: Array = []          # [Vector2i cell, Array of edges]
 var ci := -1
 var wait := 0
 var problems: Array = []
-var stats := {"samples": 0, "lane_km": 0.0, "cells": 0}
+var stats := {"samples": 0, "lane_km": 0.0, "cells": 0, "narrow_centre": 0}
+const NARROW_LANE := 2.75      # m: a lane narrower than this can't carry the 2.4 m box with room to spare
+var out_path := ""             # out=<file>: also write the result there (tools/map/test_map.bat)
 var t_start := 0
 var probes: Array = []
 var _off_now := 0.0            # lane centre offset (m right of the road centre line) being swept
@@ -55,6 +58,8 @@ func _ready() -> void:
 			step = float(a.substr(5))
 		elif a == "main":
 			main_only = true
+		elif a.begins_with("out="):
+			out_path = a.substr(4)
 	main = load("res://scenes/main.tscn").instantiate()
 	add_child(main)
 
@@ -153,13 +158,18 @@ func _sweep_cell() -> void:
 		var lw := graph.lane_width_of(e)
 		if lw <= 0.0:
 			lw = 3.2
-		for dir in ([0] if oneway else [0, 1]):
+		# a two-way street too narrow for two trucks side by side (< 2 x NARROW_LANE): a truck drives on its
+		# middle, so one box on the centre line, not one per half (that only measured the kerbs / houses)
+		var narrow := not oneway and per_dir == 1 and graph.width_of(e) > 0.0 and graph.width_of(e) < 2.0 * NARROW_LANE
+		if narrow:
+			stats.narrow_centre += 1
+		for dir in ([0] if oneway or narrow else [0, 1]):
 			var sh := graph.shape(e * 2 + dir)
 			for lane in per_dir:
 				# metres right of the centre line
-				var off := ((per_dir - 1) * 0.5 - lane) * lw if oneway else (lane + 0.5) * lw
+				var off := 0.0 if narrow else (((per_dir - 1) * 0.5 - lane) * lw if oneway else (lane + 0.5) * lw)
 				_off_now = off
-				_sweep_line(e, e * 2 + dir, lane, sh, off, rect, q, per_dir, oneway)
+				_sweep_line(e, e * 2 + dir, lane, sh, off, rect, q, per_dir, oneway, narrow)
 	stats.cells += 1
 	for b in probes:
 		b.queue_free()
@@ -169,7 +179,7 @@ func _sweep_cell() -> void:
 
 
 func _sweep_line(e: int, ref: int, lane: int, sh: PackedVector3Array, off: float, rect: Rect2,
-		q: PhysicsShapeQueryParameters3D, per_dir := 1, oneway := true) -> void:
+		q: PhysicsShapeQueryParameters3D, per_dir := 1, oneway := true, centre := false) -> void:
 	var d := step * 0.5
 	var seg := 0
 	var acc := 0.0
@@ -190,7 +200,7 @@ func _sweep_line(e: int, ref: int, lane: int, sh: PackedVector3Array, off: float
 		var o := off
 		# graph v3: lanes share the half-width as built here (tapers, gore tips)
 		var ha := graph.half_at(graph.shape_index(ref, seg))
-		if ha >= 0.0:
+		if ha >= 0.0 and not centre:
 			var hw := ha + (graph.half_at(graph.shape_index(ref, seg + 1)) - ha) * t
 			var lw_here := (2.0 * hw / per_dir) if oneway else (hw / per_dir)
 			o = ((per_dir - 1) * 0.5 - lane) * lw_here if oneway else (lane + 0.5) * lw_here
@@ -409,7 +419,11 @@ func _finish() -> void:
 		"problems": problems}
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://sweep_runs"))
 	var name := Time.get_datetime_string_from_system().replace(":", "-")
-	for path in ["res://sweep_runs/%s.json" % name, "res://sweep_runs/latest.json"]:
+	doc["map"] = MapWorld.map_name()
+	var paths := ["res://sweep_runs/%s.json" % name, "res://sweep_runs/latest.json"]
+	if out_path != "":
+		paths.append(out_path)
+	for path in paths:
 		var f := FileAccess.open(path, FileAccess.WRITE)
 		if f:
 			f.store_string(JSON.stringify(doc, " "))

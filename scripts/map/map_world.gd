@@ -4,18 +4,37 @@ extends Node3D
 
 const MAP_DIR := "res://map_data"
 const DEFAULT_MAP := "rotterdam_a15"
+## The map to load: DEFAULT_MAP, or "map=<name>" on the command line (tools/map/test_map.bat sweeps
+## map_data/rotterdam_a15_bgt this way without replacing the normal map).
+static var current := ""
+
+
+static func map_name() -> String:
+	if current == "":
+		current = DEFAULT_MAP
+		# map_data/use_map.txt with a map name in it (e.g. rotterdam_a15_bgt): play that map instead
+		var pick := MAP_DIR.path_join("use_map.txt")
+		if FileAccess.file_exists(pick):
+			var nm := FileAccess.get_file_as_string(pick).strip_edges()
+			if nm != "" and FileAccess.file_exists(MAP_DIR.path_join(nm + ".json")):
+				current = nm
+				print("Map: %s (map_data/use_map.txt)" % nm)
+		for a in OS.get_cmdline_user_args():
+			if a.begins_with("map="):
+				current = a.substr(4)
+	return current
 
 var pack: MapPack
 var streamer: MapStreamer
 var roads: RoadGraph
 
 
-static func manifest_path(map_name := DEFAULT_MAP) -> String:
-	return MAP_DIR.path_join(map_name + ".json")
+static func manifest_path(name := "") -> String:
+	return MAP_DIR.path_join((name if name != "" else map_name()) + ".json")
 
 
-static func available(map_name := DEFAULT_MAP) -> bool:
-	return FileAccess.file_exists(manifest_path(map_name))
+static func available(name := "") -> bool:
+	return FileAccess.file_exists(manifest_path(name))
 
 
 func _init(map_pack: MapPack) -> void:

@@ -85,6 +85,27 @@ When the user reports a bug:
   one: 5.6 vs 5.1 GB after earthworks; killed twice at ~6.3 GB). In the cloud use --area builds (2.2 GB peak) or a
   fresh full build; on Jessie's PC resuming is fine. Verified 2026-11-28: a fresh area build and the chain
   region -> --from place -> --from tiles give byte-identical tiles, .roads, problems, signals and matrix json.
+- Testing on Jessie's PC (2026-11-29; Ryzen 7 7700X 16 threads, 32 GB): tools/map/test_map.bat [trial|sweep] [--from X]
+  builds the normal map (rotterdam_a15) AND the BGT trial (--name rotterdam_a15_bgt --bgt-roads) via build_map.bat
+  (NLMAP_NOPAUSE=1 skips its pauses), lane-sweeps both WHOLE maps with Godot (start /wait, --log-file, `map=<name>
+  out=res://map_data/<name>.sweep.json`) and runs tools/map/test_compare.py -> map_data/compare/compare.txt + .json +
+  visit_new.json (Ctrl+N tour of problems only the trial has). `trial` = rebuild only the trial, reuse the normal
+  sweep; `sweep` = no builds. Log: map_data/test_map.log. After she runs it, stage map_data/compare/compare.json,
+  the two .sweep.json and the .build.log files instead of sweeping in the cloud (her PC: whole map, much faster).
+  test_compare.py <sweep A> <roads A> <sweep B> <roads B> <out> [labels] also works here; it sorts every problem by
+  place from that build's road graph: tunnel, bridge, bridge/tunnel joint (60 m of a structure/ground node),
+  junction (40 m of a junction-box node), roundabout, narrow street (two-way < 5.5 m), slip road, plain.
+  Game: MapWorld.map_name() = "map=<name>" on the command line, else map_data/use_map.txt (one line, a map name:
+  play the trial without replacing the normal map), else rotterdam_a15; the problem browser follows it.
+  Lane sweep (2026-11-29): two-way streets narrower than 2 x NARROW_LANE 2.75 m get ONE box on the centre line
+  (a truck drives on the middle; one box per half only measured kerbs / house walls) - stats.narrow_centre.
+  Counts from before this date are not comparable (report tiles, normal map: 729 -> 525 problems).
+  Report tiles with the new rule (v19 normal vs v20 BGT trial, 57 tiles): 525 -> 545 problems, errors 129 -> 141
+  (the gap was 729 -> 814 with the old rule: most of it was the sweep's lane model on narrow streets). Errors by
+  place normal / trial: bridge-tunnel joint 60 / 63, junction 20 / 16, narrow street 0 / 10, plain 47 / 50.
+  New in the trial: 173 (48 errors: joints 23 - steps 11, obstacles 7, no surface 3, headroom 2; plain 13; narrow
+  street 8; junction 4); gone: 156 (38 errors). So next for the trial: the joints where a fitted road meets a deck /
+  tunnel piece, then narrow streets (surface steps / no surface: pavement narrower than the road graph says).
 - Deliver `<name>.nlmap` + `<name>.json` to the checkout's `map_data\` with device_commit_files (git-ignored;
   files over the commit limit go SendUserFile -> fileUuid).
 - Game grid (since 2026-11-19) = ETRS89 Transverse Mercator, lon_0 5.5 E, x_0 500000 (terrain.GRID_CRS; works

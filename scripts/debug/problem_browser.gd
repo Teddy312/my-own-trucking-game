@@ -17,8 +17,8 @@ var _label: RichTextLabel
 var _hide_at := 0.0
 
 
-static func problems_path(map_name := MapWorld.DEFAULT_MAP) -> String:
-	return MapWorld.MAP_DIR.path_join(map_name + ".problems.json")
+static func problems_path(name := "") -> String:
+	return MapWorld.MAP_DIR.path_join((name if name != "" else MapWorld.map_name()) + ".problems.json")
 
 
 func _ready() -> void:

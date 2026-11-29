@@ -23,17 +23,17 @@ echo.
 if not exist "%PY%" (
     echo ERROR: Blender Python not found at:
     echo   %PY%
-    pause
+    if not defined NLMAP_NOPAUSE pause
     exit /b 1
 )
 if not exist "%SRC%" (
     echo ERROR: %SRC% not found. Run extract_rotterdam.bat first.
-    pause
+    if not defined NLMAP_NOPAUSE pause
     exit /b 1
 )
 if not exist "%AHN%\" (
     echo ERROR: %AHN% not found. Run download_ahn.bat first.
-    pause
+    if not defined NLMAP_NOPAUSE pause
     exit /b 1
 )
 
@@ -44,7 +44,7 @@ if errorlevel 1 (
     "%PY%" -m pip install --disable-pip-version-check --no-warn-script-location --upgrade --target "%LIB%" "shapely>=2.1" pyproj scipy tifffile imagecodecs
     if errorlevel 1 (
         echo ERROR: installing the libraries failed. Send Claude a screenshot of this window.
-        pause
+        if not defined NLMAP_NOPAUSE pause
         exit /b 1
     )
     echo.
@@ -56,8 +56,8 @@ set "OSM_PYLIB=%LIB%"
 if errorlevel 1 (
     echo.
     echo ERROR: the map build failed. Tell Claude; the whole log is in
-    echo   %OUT%\rotterdam_a15.build.log
-    pause
+    echo   the .build.log of this map in %OUT%
+    if not defined NLMAP_NOPAUSE pause
     exit /b 1
 )
 
@@ -65,4 +65,5 @@ echo.
 echo Finished! The new map is in map_data. Start the game from Godot.
 echo Log, timings and score: map_data\rotterdam_a15.build.log / .timings.json / .score.json
 echo Faster rebuilds after a small code change: build_map.bat --from roads  (or place / tiles / export)
-pause
+if not defined NLMAP_NOPAUSE pause
+exit /b 0
