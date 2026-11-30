@@ -608,6 +608,67 @@ def bgt_pavement():
     return o, SynthTerrain(), exp
 
 
+@minimap
+def bgt_loose_strip():
+    """Pavement the BGT has beside a road but no road claims (a paved median, a bay, the wider real
+    carriageway): it belongs to the road right beside it. Here a 600 m strip lies along the low main road
+    and reaches, through a short spur at its far end, a street on a 3 m high dike 26 m away. The strip must
+    be drawn at the main road's height (it used to take the dike street's: a 3 m ridge along the lanes)."""
+    from shapely import box, union_all, Point
+    o = Osm()
+    o.way(line((-300, 0), (300, 0)), highway="tertiary", name="Hoofdweg")
+    o.way(line((-300, 30), (300, 30)), highway="residential", name="Dijkstraat")
+    strip = union_all([box(E0 - 300, N0 + 3.1, E0 + 300, N0 + 6.5), box(E0 + 250, N0 + 6.5, E0 + 254, N0 + 27.5)])
+    pave = [box(E0 - 320, N0 - 3.0, E0 + 320, N0 + 3.0), box(E0 - 320, N0 + 27.3, E0 + 320, N0 + 32.7), strip]
+
+    def region(R):
+        R.bgt = {"decks": [], "deck_meta": [], "piers": [], "abutments": [],
+                 "roads": (pave, ["rijbaan lokale weg"] * 3, [0, 0, 0])}
+
+    def strip_with_its_road(B, P):
+        main = next(i for i, r in enumerate(B.R.roads) if r["tags"].get("name") == "Hoofdweg")
+        dike = next(i for i, r in enumerate(B.R.roads) if r["tags"].get("name") == "Dijkstraat")
+        pts = [Point(E0 + x, N0 + 5.0) for x in (-250, -100, 0, 100, 200)]
+        return all(B.road_polys[main].contains(q) and not B.road_polys[dike].contains(q) for q in pts) \
+            and B.R.roads[dike]["h"].min() > 2.0 and abs(float(np.mean(B.R.roads[main]["h"]))) < 0.5
+    exp = {"errors": {}, "region": region, "allow": ("surface", "swept", "marking", "rule", "slope", "bump"),
+           "checks": [("the loose strip belongs to the road beside it", strip_with_its_road)]}
+    return o, SynthTerrain(ground=lambda e, n: np.where(np.abs(n - 30.0) < 8.0, 3.0, 0.0)), exp
+
+
+@minimap
+def cliff_between_levels():
+    """A street on a 1.5 m dike whose real pavement lies edge to edge with the pavement of the road at its
+    foot (only a wall between them in reality). One-coloured road surfaces are drawn as one polygon, so the
+    low road's triangles climbed onto the dike street ("terrain through the road"). A thin strip along the
+    contact is drawn on its own: the two road surfaces no longer touch, each keeps its height to its edge."""
+    from shapely import box, Point
+    o = Osm()
+    o.way(line((-300, 0), (300, 0)), highway="residential", name="Laagweg")
+    o.way(line((-300, 8), (300, 8)), highway="residential", name="Dijkweg")
+    pave = [box(E0 - 320, N0 - 3.0, E0 + 320, N0 + 3.5), box(E0 - 320, N0 + 3.5, E0 + 320, N0 + 11.0)]
+
+    def region(R):
+        R.bgt = {"decks": [], "deck_meta": [], "piers": [], "abutments": [],
+                 "roads": (pave, ["rijbaan lokale weg"] * 2, [0, 0])}
+
+    def face_between(B, P):
+        import shapely
+        gi, cp = B._last_cover
+        lo = next(k for k, i in enumerate(gi) if B.R.roads[i]["tags"].get("name") == "Laagweg")
+        hi = next(k for k, i in enumerate(gi) if B.R.roads[i]["tags"].get("name") == "Dijkweg")
+        cl = B._cliff
+        mid = box(E0 + 20, N0 - 20, E0 + 250, N0 + 30)          # (inside the one tile that is built)
+        a, b = cp[lo].intersection(mid), cp[hi].intersection(mid)
+        y_lo, y_hi = a.bounds[3], b.bounds[1]              # top of the low surface, foot of the high one
+        return cl is not None and y_hi - y_lo > 0.15 and cl.contains(Point(E0 + 50, (y_lo + y_hi) / 2)) \
+            and a.contains(Point(E0 + 50, N0 + 2.0)) and b.contains(Point(E0 + 50, N0 + 7.0)) \
+            and B.R.roads[gi[hi]]["h"].min() > 1.2 and abs(B.R.roads[gi[lo]]["h"]).max() < 0.3
+    exp = {"errors": {}, "region": region, "allow": ("surface", "swept", "marking", "rule", "slope", "bump"),
+           "checks": [("a thin face separates the two road surfaces, each keeps its level", face_between)]}
+    return o, SynthTerrain(ground=lambda e, n: np.where(n > 4.5, 1.5, 0.0)), exp
+
+
 def run(name, keep=None):
     o, T, exp = MAPS[name]()
     tmp = keep or tempfile.mkdtemp(prefix=f"minimap_{name}_")
@@ -628,6 +689,7 @@ def run(name, keep=None):
         checks.run(B, ppath)
         tx, ty = bm.tile_of(E0, N0)
         bm._B = B
+        B.keep_cover = True
         B.build_tile(tx, ty)                    # one tile: catches crashes in the mesh stage
         from road_graph import export as export_roads
         export_roads(B, os.path.join(tmp, name + ".roads"), tx * bm.TILE, ty * bm.TILE)

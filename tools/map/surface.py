@@ -26,9 +26,11 @@ MERGE_CLS = {"motorway", "trunk", "primary", "secondary", "tertiary", "motorway_
 MAX_DELTA = 2.0        # m: bigger differences between overlapping roads are real levels / data errors
 FADE_MIN, FADE_MAX = 15.0, 60.0
 FADE_GRADE = 0.02      # the leftover difference fades out at about this extra grade
+SHARED_DELTA = 1.6     # m: ... up to this where the BGT has the two roads on one continuous pavement
+END_GRADE = 0.05       # a road leaves its own profile at this extra grade at most, counted from a held end
 
 
-def resolve(roads, lines, prio, idx, polys, pts, tree=None):
+def resolve(roads, lines, prio, idx, polys, pts, tree=None, tol=0.05):
     """Owner road and surface height at points, among the draped candidates idx (road indices) with
     their surfaces polys. Returns (h, owner): h NaN and owner -1 where no candidate covers the point."""
     idx = np.asarray(idx, dtype=np.int64)
@@ -39,7 +41,7 @@ def resolve(roads, lines, prio, idx, polys, pts, tree=None):
     pp = shapely.points(pts)
     if tree is None:
         tree = shapely.STRtree(np.asarray(polys, dtype=object))
-    pi, ti = tree.query(pp, predicate="dwithin", distance=0.05)
+    pi, ti = tree.query(pp, predicate="dwithin", distance=tol)
     if not len(pi):
         return h, owner
     ln = lines[idx]
@@ -140,6 +142,28 @@ def conform(roads, polys, lines, prio, draped=None, log=print, equal=False):
             ext_pairs = set(new)
             pi = np.r_[pi, np.array([a for a, _ in new], dtype=pi.dtype)]
             ti = np.r_[ti, np.array([b for _, b in new], dtype=ti.dtype)]
+    # + pavement the BGT has as ONE surface under two parallel roads (bgtroads.fit, r["bgt_shared"]: per
+    # vertex the road it shares the real pavement with): a continuous pavement has one height across, so
+    # the smaller road follows the bigger one there up to SHARED_DELTA
+    shared_pairs = set()
+    if not equal:
+        extra = []
+        for k, i in enumerate(draped):
+            sh = roads[i].get("bgt_shared")
+            if sh is None or len(sh) != counts[k]:
+                continue
+            for q in np.nonzero(sh >= 0)[0]:
+                t = pos.get(int(sh[q]))
+                if t is not None and t != k:
+                    extra.append((int(start[k] + q), int(t)))
+        if extra:
+            shared_pairs = set(extra)
+            have = set(zip(pi.tolist(), ti.tolist()))
+            new = [p_ for p_ in extra if p_ not in have]
+            if new:
+                ext_pairs |= set(new)
+                pi = np.r_[pi, np.array([a for a, _ in new], dtype=pi.dtype)]
+                ti = np.r_[ti, np.array([b for _, b in new], dtype=ti.dtype)]
     rid = np.searchsorted(start, pi, side="right") - 1          # which road (position in draped) each point is of
     keep = rid != ti
     pi, ti, rid = pi[keep], ti[keep], rid[keep]
@@ -218,7 +242,8 @@ def conform(roads, polys, lines, prio, draped=None, log=print, equal=False):
                 only = np.array([(int(a), int(t)) in ext_pairs for a in gp])
                 if only.any():
                     pr_ = shapely.line_locate_point(lines[j], shapely.points(c[vs]))
-                    near_ = np.abs(np.interp(pr_, oroad["s"], oroad["h"]) - h[vs]) <= EXT_DELTA
+                    lim_ = np.array([SHARED_DELTA if (int(a), int(t)) in shared_pairs else EXT_DELTA for a in gp])
+                    near_ = np.abs(np.interp(pr_, oroad["s"], oroad["h"]) - h[vs]) <= lim_
                     vs = vs[~only | near_]
                     n_ext += int((only & near_).sum())
                     if not len(vs):
@@ -248,6 +273,14 @@ def conform(roads, polys, lines, prio, draped=None, log=print, equal=False):
         m = np.isfinite(tgt)
         if not m.any():
             continue
+        # a held end (the next piece of the road, or a deck, meets it there and is not adjusted): the road
+        # leaves its own profile at END_GRADE at most from there. A 14 m piece between a bridge end and a
+        # junction took the junction's height on every vertex but the first: 0.7 m in 3.4 m at the bridge
+        # (report 2026-11-28_22-34-06 "bridge not connecting properly to this end")
+        for end in (0, len(c) - 1):
+            if not m[end]:
+                cap = END_GRADE * np.abs(s - s[end])
+                tgt = np.where(m, h + np.clip(tgt - h, -cap, cap), tgt)
         delta = np.where(m, tgt - h, 0.0)
         if np.abs(delta[m]).max() < 0.02:
             continue

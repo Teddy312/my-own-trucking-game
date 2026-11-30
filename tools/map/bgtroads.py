@@ -37,6 +37,11 @@ HALF = 35.0            # m: half length of the chord across the road
 NEAR = 3.0             # a centre line this far outside the pavement still belongs to it
 MAX_SHIFT_MAIN = 4.0
 MAX_SHIFT = 3.0
+SQUEEZE = 0.72         # lanes are never squeezed below this share of their width to stay on the pavement
+REACH = 8.0            # m beyond a road's own edge that unclaimed pavement may still go to it
+CELL = 5.0             # m: unclaimed pavement is handed out in cells of this size
+LEVEL_GAP = 1.0        # m: no unclaimed pavement edge to edge with another road's surface this much higher / lower
+LEVEL_W = 3.0          # m of distance that 1 m of height misfit (road vs measured ground) counts for
 MARGIN = 0.6           # corridor beyond the measured edge (kerb wobble between the 4 m vertices)
 stats = {}
 
@@ -200,13 +205,19 @@ def fit(B, eff_layer, rank, slow):
                 front.append((o, d2))
     ids = []
     for i, r in enumerate(roads):
-        if r["cls"] in slow or len(r.get("c", ())) < 3 or i in near_tunnel:
+        if r["cls"] in slow or len(r.get("c", ())) < 3:
+            continue
+        if i in near_tunnel:
+            r["bgt_why"] = "near a tunnel"
             continue
         lv = _level(r, eff_layer)
         if lv is not None:
             ids.append(i)
             r["_blv"] = lv
-    n_fit = n_shift = n_width = 0
+        else:
+            r["bgt_why"] = "tunnel / bridge / layer"
+    n_fit = n_shift = n_width = n_sq = 0
+    squeeze = []
     shifts = []
     cand = {"all": ids}
     for key in ("all",):
@@ -234,6 +245,7 @@ def fit(B, eff_layer, rank, slow):
         # with only paint between them): split it between the two centre lines by their lane widths
         ok = np.isfinite(el)
         vi = np.nonzero(ok)[0]
+        shared = np.full(len(P), -1, dtype=np.int64)
         if len(vi):
             lines = np.array([LineString(roads[i]["c"]) for i in ids], dtype=object)
             ltree = shapely.STRtree(lines)
@@ -268,6 +280,10 @@ def fit(B, eff_layer, rank, slow):
                 nh = {i: nominal_half(roads[i]) for i in ids}
                 wi = np.array([nh[i] for i in own[v]])
                 use = par & (np.abs(t) > wi + 0.5 * wj)
+                # (who shares the pavement with whom: one continuous pavement has one height - surface.conform)
+                su = np.nonzero(use)[0]
+                su = su[np.argsort(-np.abs(t[su]), kind="stable")]         # the nearest one wins (written last)
+                shared[v[su]] = oj[su]
                 bound = np.abs(t) * wi / np.maximum(wi + wj, 1e-6)
                 for sgn, arr in ((1, el), (-1, er)):
                     mm = use & (np.sign(t) == sgn)
@@ -279,6 +295,8 @@ def fit(B, eff_layer, rank, slow):
             r = roads[i]
             n = len(r["c"])
             L, Rr = el[pos:pos + n].copy(), er[pos:pos + n].copy()
+            if (shared[pos:pos + n] >= 0).any():
+                r["bgt_shared"] = shared[pos:pos + n].copy()
             pos += n
             hh = r["half"] * r.get("fade", 1.0) if main(r) else np.full(n, r["width"] / 2)
             if main(r):
@@ -292,6 +310,10 @@ def fit(B, eff_layer, rank, slow):
             w = L + Rr
             valid = np.isfinite(w) & (w >= 0.45 * nom) & (w <= 2.2 * nom + 3.0)
             if valid.sum() < 4 or valid.mean() < 0.6:
+                fin_ = np.isfinite(w)
+                r["bgt_why"] = (f"valid {valid.mean():.2f} of {n}: no pavement {1 - fin_.mean():.2f}, narrow "
+                                f"{(fin_ & (w < 0.45 * nom)).mean():.2f}, wide {(fin_ & (w > 2.2 * nom + 3.0)).mean():.2f}"
+                                f" (nominal {np.median(nom):.1f}, median {np.nanmedian(w) if fin_.any() else -1:.1f})")
                 continue
             x = np.arange(n)
             L = np.interp(x, x[valid], L[valid])
@@ -349,6 +371,7 @@ def fit(B, eff_layer, rank, slow):
             # a line that would have to move further than that lies beside this pavement, not on it
             far = np.abs(target) > lim + 1.0
             if far.mean() > 0.4:
+                r["bgt_why"] = f"beside the pavement: {far.mean():.2f} of the line would move over {lim + 1:.0f} m"
                 continue
             target = _runmed(np.where(far, np.nan, target), 9 if main(r) else 15)
             sh = np.clip(target, -lim, lim)
@@ -401,6 +424,7 @@ def fit(B, eff_layer, rank, slow):
             r["bgt_fit"] = ((hh + sl) + (L0 - sh2 - (hh + sl)) * keep, (hh + sr) + (R0 + sh2 - (hh + sr)) * keep,
                             valid, sh2)
             n_fade += 1
+            r["bgt_keep"] = keep
     stats["faded"] = n_fade
     # continuity: joined one-way pieces (pred / succ) share the shift at their joint
     for i, r in enumerate(roads):
@@ -432,19 +456,36 @@ def fit(B, eff_layer, rank, slow):
         r["bgt_lr"] = (L, Rr)
         r["bgt_valid"] = valid
         del r["bgt_fit"]
+        squeeze.append(r)
         if not main(r):
             w = float(np.percentile((L + Rr)[valid], 25))       # (edge lines stay on the narrower stretches)
-            new = float(np.clip(w, 0.75 * r["width"], 1.4 * r["width"]))
+            new = float(np.clip(w, min(r["width"], max(2.8, 0.6 * r["width"])), 1.4 * r["width"]))
             if abs(new - r["width"]) > 0.2:
                 r["width"] = round(new, 2)
                 r["half"] = B._drive_half_profile(r)
                 n_width += 1
+    # the lanes stay on the real pavement: where it is locally narrower than the lane block (a lane that
+    # really ends earlier than mapped, a narrowing, a line that could not be centred) the lanes are squeezed
+    # like at a lane drop, to SQUEEZE of their width at most (r["fade"]: markings, road graph, AI lanes)
+    for r in squeeze:
+        L, Rr = r["bgt_lr"]
+        valid = r["bgt_valid"]
+        fade = np.asarray(r["fade"], float) if "fade" in r else np.ones(len(L))
+        blk = np.maximum(np.broadcast_to(np.asarray(r["half"], float), L.shape) * fade, 0.5)
+        low = np.minimum(L, Rr)
+        # (only where the lanes would overhang the pavement by more than 0.3 m: kerb wobble is not a narrowing)
+        f2 = np.where(valid & (blk - low > 0.3), np.clip((low + 0.1) / blk, SQUEEZE, 1.0), 1.0)
+        if f2.min() < 0.97:
+            if len(f2) >= 5:
+                f2 = np.minimum(1.0, gaussian_filter1d(np.minimum(f2, _runmed(f2, 3)), 1.0, mode="nearest"))
+            r["fade"] = fade * f2
+            n_sq += 1
     stats.update(fit=n_fit, shifted=n_shift, width=n_width)
     sh_ = np.array(shifts) if shifts else np.zeros(1)
     print(f"  BGT roads: {n_fit:,} of {sum(len(v) for v in cand.values()):,} motor roads fitted to the real "
           f"pavement; {n_shift:,} centre lines moved (median {np.median(sh_):.1f} m, {int((sh_ > 2).sum())} over 2 m), "
           f"{n_width:,} widths taken from the pavement; lanes narrowed to fit on {n_lw:,} carriageways, "
-          f"fewer lanes than mapped on {n_ln:,}; {stats.get('faded', 0):,} come back to the mapped line where they "
+          f"fewer lanes than mapped on {n_ln:,}, squeezed locally on {n_sq:,}; {stats.get('faded', 0):,} come back to the mapped line where they "
           f"join an unfitted road, {len(near_tunnel):,} near tunnels left alone ({time.time() - t0:.0f}s)", flush=True)
 
 
@@ -496,22 +537,35 @@ def surfaces(B, slow):
         cover = float(r["bgt_valid"].mean())
         strip = LineString(r["c"]).buffer(min(1.5, r["width"] / 4), quad_segs=1, cap_style="flat")
         if cover >= 0.9:
-            B.road_polys[i] = shapely.make_valid(shapely.union_all([real, strip]))
+            parts = [real, strip]
+            keep = r.get("bgt_keep")
+            if keep is not None and keep.min() < 0.999:
+                # where the road comes back to the generator's line and edges (it joins an unfitted road)
+                # its surface is the generator's too
+                m = np.r_[False, keep < 0.999, False]
+                for a_, b_ in zip(np.nonzero(m[1:] & ~m[:-1])[0], np.nonzero(~m[1:] & m[:-1])[0]):
+                    a_, b_ = max(0, a_ - 1), min(len(keep), b_ + 1)
+                    if b_ - a_ >= 2:
+                        zone = LineString(r["c"][a_:b_]).buffer(r["width"] + 10.0, quad_segs=1, cap_style="flat")
+                        parts.append(shapely.intersection(shapely.make_valid(gen), zone))
+            B.road_polys[i] = shapely.make_valid(shapely.union_all(parts))
             n_real += 1
         else:
             B.road_polys[i] = shapely.make_valid(shapely.union_all([real, gen]))
             n_mixed += 1
         r["bgt_surf"] = True
         done.append(i)
-    # pavement nobody claimed (junction interiors, corner flares, bays): to the nearest fitted road
+    # pavement nobody claimed (junction interiors, corner flares, bays, paved medians, the real carriageway
+    # of a road that could not be fitted): each part goes to a ground road RIGHT THERE - the nearest centre
+    # lines first, and only what lies within that road's own reach. (A whole piece used to go to one fitted
+    # road it touched anywhere: a 300 m median strip took the height of a road 180 m away, 4 m higher, and
+    # the carriageway beside it was drawn climbing onto it - Jessie's "terrain through the road" reports.)
     done = np.array(done, dtype=int)
-    n_left = 0
+    n_left = n_gap = 0
     left_area = 0.0
     spare = []
+    got = set()
     if len(done):
-        dp = np.array([B.road_polys[i] for i in done], dtype=object)
-        dtree = shapely.STRtree(dp)
-        lines = np.array([LineString(roads[i]["c"]) for i in done], dtype=object)
         # what is already some road's surface: every motor road, fitted or not (pavement of a road that
         # was left alone - a trough beside a tunnel, a deck's ground part - must not go to its neighbour:
         # the neighbour's height would be drawn there)
@@ -519,6 +573,25 @@ def surfaces(B, slow):
                 and r["tags"].get("tunnel") in (None, "no") and not B.road_polys[i].is_empty]
         ap = np.array([B.road_polys[i] for i in allm], dtype=object)
         atree = shapely.STRtree(ap)
+        # who may take a part: pure ground roads (their surface is drawn from road_polys)
+        rec = np.array([i for i in allm if not roads[i].get("elev")], dtype=int)
+        rp = np.array([B.road_polys[i] for i in rec], dtype=object)
+        rtree = shapely.STRtree(rp)
+        rlines = np.array([LineString(roads[i]["c"]) for i in rec], dtype=object)
+
+        ecache = {}
+
+        def edge(i):
+            if i in ecache:
+                return ecache[i]
+            ecache[i] = v_ = _edge(i)
+            return v_
+
+        def _edge(i):
+            r = roads[i]
+            lr = r.get("bgt_lr")
+            h = float(max(np.max(lr[0]), np.max(lr[1]))) if lr is not None else r["width"] / 2 + 1.0
+            return min(h, r["width"] + 4.0)
         bi, ai = atree.query(S.polys, predicate="intersects")
         order = np.argsort(bi, kind="stable")
         bi, ai = bi[order], ai[order]
@@ -536,26 +609,106 @@ def surfaces(B, slow):
             for piece in shapely.get_parts(rest):
                 if piece.geom_type != "Polygon" or piece.area < 3.0:
                     continue
-                # to a fitted road whose surface it touches (the nearest centre line among those)
-                near = dtree.query(piece, predicate="dwithin", distance=0.3) if piece.area < 1500.0 else ()
-                if len(near):                  # (bigger = a paved yard / square: drawn as plain asphalt)
-                    k = near[int(np.argmin(shapely.distance(lines[near], piece)))]
-                    add.setdefault(int(done[k]), []).append(piece)
-                    n_left += 1
-                    left_area += piece.area
+                near = rtree.query(piece, predicate="dwithin", distance=0.3)
+                if len(near):
+                    near = near[np.argsort(shapely.distance(rlines[near], piece), kind="stable")]
+                if not len(near):
+                    if piece.area >= 20.0:
+                        spare.append(piece)
+                    continue
+                near = near[:10]
+                # in cells of CELL m: each cell to the road it lies nearest to (beyond that road's own edge)
+                # whose height fits the measured ground there best - a strip along one road never goes to
+                # another road that merely comes close somewhere, or that lies on another level
+                x0, y0, x1, y1 = piece.bounds
+                if max(x1 - x0, y1 - y0) > 1.6 * CELL:
+                    gx = np.arange(np.floor(x0 / CELL), np.ceil(x1 / CELL)) * CELL
+                    gy = np.arange(np.floor(y0 / CELL), np.ceil(y1 / CELL)) * CELL
+                    GX, GY = np.meshgrid(gx, gy)
+                    boxes = shapely.box(GX.ravel(), GY.ravel(), GX.ravel() + CELL, GY.ravel() + CELL)
+                    boxes = boxes[shapely.intersects(boxes, piece)]
+                    try:
+                        cells = shapely.intersection(boxes, piece, grid_size=0.01)
+                    except shapely.errors.GEOSException:
+                        cells = np.array([piece], dtype=object)
+                    cells = shapely.get_parts(cells)
+                    cells = cells[(shapely.get_type_id(cells) == 3) & (shapely.area(cells) >= 0.05)]
                 else:
-                    spare.append(piece)
+                    cells = np.array([piece], dtype=object)
+                if not len(cells):
+                    continue
+                reps = shapely.point_on_surface(cells)
+                xy = shapely.get_coordinates(reps)
+                za = B.T.raster(xy[:, 0], xy[:, 1])
+                cost = np.full((len(near), len(cells)), np.inf)
+                for a2, k in enumerate(near):
+                    i = int(rec[k])
+                    d = shapely.distance(rlines[k], reps) - edge(i)
+                    sk = shapely.line_locate_point(rlines[k], reps)
+                    hk = np.interp(sk, roads[i]["s"], roads[i]["h"])
+                    cost[a2] = np.where(d <= REACH, np.maximum(d, 0.0) + LEVEL_W * np.abs(za - hk), np.inf)
+                    # (not past the road's own end: that is the next piece's, the junction's - or a tunnel's,
+                    # where the pavement of the approach ran on into the portal)
+                    past = ((sk <= 0.01) | (sk >= rlines[k].length - 0.01)) & (d + edge(i) > 3.0)
+                    cost[a2][past] = np.inf
+                # pavement lying against a road's own surface continues it, cell after cell outwards from
+                # each road (the measured ground is too coarse to tell a 5 m wide trough from the embankment
+                # beside it); only cells touching several roads' parts are decided by distance and level
+                best = np.full(len(cells), -1)
+                region = [rp[k] for k in near]
+                for _ in range(6):
+                    todo_ = np.nonzero(best < 0)[0]
+                    if not len(todo_):
+                        break
+                    c2 = np.full((len(near), len(todo_)), np.inf)
+                    for a2 in range(len(near)):
+                        t_ = shapely.dwithin(cells[todo_], region[a2], 0.3) & np.isfinite(cost[a2, todo_])
+                        c2[a2, t_] = cost[a2, todo_][t_]
+                    bb = np.argmin(c2, axis=0)
+                    hit = np.isfinite(c2[bb, np.arange(len(todo_))])
+                    if not hit.any():
+                        break
+                    best[todo_[hit]] = bb[hit]
+                    for a2 in np.unique(bb[hit]):
+                        region[a2] = shapely.union_all(cells[todo_[hit & (bb == a2)]])    # the new front
+                okc = best >= 0
+                # ... but never edge to edge with another road's surface on another level (a strip between
+                # a slip road in a cutting and one on the embankment beside it): the lower road's surface
+                # would be drawn climbing onto it. Such cells are left to the earthworks (bank / wall).
+                ci_, tj_ = rtree.query(cells, predicate="dwithin", distance=0.5)
+                for c_, t_ in zip(ci_.tolist(), tj_.tolist()):
+                    if not okc[c_] or t_ == near[best[c_]]:
+                        continue
+                    io, ik = int(rec[t_]), int(rec[near[best[c_]]])
+                    ho = np.interp(rlines[t_].project(reps[c_]), roads[io]["s"], roads[io]["h"])
+                    hk = np.interp(rlines[near[best[c_]]].project(reps[c_]), roads[ik]["s"], roads[ik]["h"])
+                    if abs(ho - hk) > LEVEL_GAP:
+                        okc[c_] = False
+                        best[c_] = -2
+                        n_gap += 1
+                for a2 in np.unique(best[okc]):
+                    ps = list(cells[okc & (best == a2)])
+                    add.setdefault(int(rec[near[a2]]), []).extend(ps)
+                    n_left += 1
+                    left_area += float(sum(q.area for q in ps))
+                if (best == -1).any():    # (beyond every road's reach = a paved yard / square: plain asphalt)
+                    rest_ = shapely.union_all(cells[best == -1])
+                    spare += [q for q in shapely.get_parts(rest_) if q.geom_type == "Polygon" and q.area >= 20.0]
         for i, ps in add.items():
             B.road_polys[i] = shapely.make_valid(shapely.union_all([B.road_polys[i]] + ps))
+            got.add(i)
         # carriageway no road touches at all (car park aisles, yards OSM has no road for)
         for b in np.nonzero(~touched)[0]:
             if S.polys[b].area > 20.0:
                 spare.append(S.polys[b])
+    for i in got - set(done.tolist()):
+        B.road_polys[i] = _clean(B.road_polys[i])
     for i in done:
         B.road_polys[i] = _clean(B.road_polys[i])
     spare = [g for g in (_clean(p) for p in spare) if not g.is_empty]
     B.bgt_spare = spare
     stats.update(real=n_real, mixed=n_mixed, leftover=n_left)
     print(f"  BGT roads: {n_real:,} road surfaces are the real pavement, {n_mixed:,} partly; {n_left:,} unclaimed "
-          f"pieces ({left_area:,.0f} m2: junction interiors, corner flares) went to the nearest road, "
+          f"pieces ({left_area:,.0f} m2: junction interiors, corner flares) went to the road beside them, {n_gap:,} cells "
+          f"left out between two levels, "
           f"{len(spare):,} paved areas without a road ({time.time() - t0:.0f}s)", flush=True)

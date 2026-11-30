@@ -249,6 +249,7 @@ C_TUNNEL = rgb("#8d8b85")
 DECK_THICKNESS = 1.2       # deck slab under high bridges
 DEEP_BRIDGE = 3.5          # above this: slab + pillars; below: retaining walls to the ground
 PARAPET = 0.9
+CLIFF_W = 0.25         # m: width of the strip between two road surfaces on different levels (Builder._cliffs)
 C_RAIL = rgb("#b4b9bd")       # steel guardrail beam
 C_POST = rgb("#6c7276")
 MEDIAN_GAP = 1.2           # m: minimum between opposite carriageways' paved edges (barrier room)
@@ -3772,6 +3773,10 @@ class Builder:
             if ftree is not None:
                 pi, _ = ftree.query(pp_, predicate="within")
                 pi = np.unique(pi)
+                # (not where the probe lies on a road's ground surface: the road decides the height there,
+                # no bank reaches the building / rail - a rail under the new A16 put retaining walls
+                # between the two branches of a fork, reports "wall through road")
+                pi = pi[own[sl_][pi] < 0]
                 if len(pi):
                     g = self.T.raster(pc[pi, 0], pc[pi, 1])
                     moved = np.abs(np.clip(g, zc[pi] - S * oc[pi], zc[pi] + S * oc[pi]) - g) > 0.3
@@ -3844,6 +3849,14 @@ class Builder:
             if before and after:
                 kind[j] = 3
         kind[kind == 3] = 2
+        dbg = os.environ.get("NLMAP_EARTH_DEBUG")          # "e,n,r": why each side segment there got what it got
+        if dbg:
+            de, dn, dr = [float(v) for v in dbg.split(",")]
+            for j in np.nonzero(np.hypot(M[:, 0] - de, M[:, 1] - dn) < dr)[0]:
+                print(f"  earth {int(I[j])} {roads[int(I[j])]['cls']} seg {int(K[j])} side {int(SD[j])} at {M[j][0]:.1f},{M[j][1]:.1f} "
+                      f"z {ZM[j]:.2f} d {D0[j]:.2f}/{D1[j]:.2f} toe {toe[j]:.1f} kind {['none', 'bank', 'wall'][int(kind[j])]} "
+                      f"own {own4[j].tolist()} h {np.round(hr4[j], 2).tolist()} steep {steep[j].astype(int).tolist()} "
+                      f"trough {bool(trough[j])} onto {bool(onto[j])}", flush=True)
         seglen = np.hypot(*(P1 - P0).T)
         # banks
         for j in np.nonzero(kind == 1)[0]:
@@ -4544,6 +4557,98 @@ class Builder:
                 out.append(tri_coords(shapely.get_parts(cdt)))
         return np.concatenate(out)
 
+    def _cliffs(self, ground_idx, cand_polys, tb):
+        """Two ground-road surfaces that lie edge to edge on different levels (a slip road in a cutting
+        beside one on an embankment, real pavements with only a wall between them): roads of one colour
+        are drawn as ONE polygon, so the triangles ran from deep inside the lower road up to the higher
+        one - a slope across the lower road's lanes ("terrain through the road"). A thin strip (CLIFF_W)
+        along the contact is taken out of the HIGHER road's surface and drawn on its own: its vertices on
+        the lower road's edge take that road's height, those on the other edge the higher road's, so the
+        step becomes a near-vertical face at the edge and both roads keep their own height right up to it.
+        Only where the surfaces adjoin (not where they overlap widely: the surface rule owns that) and
+        differ by more than earthworks.cliff. cand_polys is changed in place; returns the strips' union."""
+        self._cliff = None
+        if len(ground_idx) < 2:
+            return None
+        CL = float(rules.data().get("earthworks", {}).get("cliff", 0.8))
+        roads = self.R.roads
+        try:
+            polys = shapely.make_valid(np.array(cand_polys, dtype=object))
+        except shapely.errors.GEOSException:
+            return None
+        hlo = np.array([float(np.min(roads[i]["h"])) for i in ground_idx])
+        hhi = np.array([float(np.max(roads[i]["h"])) for i in ground_idx])
+        tree = shapely.STRtree(polys)
+        ai, bi = tree.query(polys, predicate="dwithin", distance=0.1)
+        m = (ai < bi) & ((np.maximum(hhi[ai], hhi[bi]) - np.minimum(hlo[ai], hlo[bi])) > CL)
+        strips = []
+        bufs = {}
+        take = defaultdict(list)
+        for a, b in zip(ai[m].tolist(), bi[m].tolist()):
+            ia, ib = int(ground_idx[a]), int(ground_idx[b])
+            if ia == ib:
+                continue
+            try:
+                for q in (a, b):
+                    if q not in bufs:
+                        bufs[q] = polys[q].buffer(CLIFF_W, quad_segs=1)
+                band = shapely.intersection(shapely.intersection(bufs[a], bufs[b]), tb)
+                if band.is_empty or band.area < 0.05:
+                    continue
+                if shapely.intersection(band, shapely.intersection(polys[a], polys[b])).area > 0.8 * band.area + 1.0:
+                    continue                    # they overlap widely: the surface rule decides inside the overlap
+                # (a thin overlap - the 0.6 m margins of two fitted pavements - goes to the lower road)
+            except shapely.errors.GEOSException:
+                continue
+            x0, y0, x1, y1 = band.bounds
+            gx = np.arange(np.floor(x0 / 4.0), np.ceil(x1 / 4.0)) * 4.0
+            gy = np.arange(np.floor(y0 / 4.0), np.ceil(y1 / 4.0)) * 4.0
+            GX, GY = np.meshgrid(gx, gy)
+            boxes = shapely.box(GX.ravel(), GY.ravel(), GX.ravel() + 4.0, GY.ravel() + 4.0)
+            boxes = boxes[shapely.intersects(boxes, band)]
+            try:
+                cells = shapely.get_parts(shapely.intersection(boxes, band))
+            except shapely.errors.GEOSException:
+                continue
+            cells = cells[(shapely.get_type_id(cells) == 3) & (shapely.area(cells) > 0.01)]
+            if not len(cells):
+                continue
+            reps = shapely.point_on_surface(cells)
+            ha = np.interp(shapely.line_locate_point(self.road_lines[ia], reps), roads[ia]["s"], roads[ia]["h"])
+            hb = np.interp(shapely.line_locate_point(self.road_lines[ib], reps), roads[ib]["s"], roads[ib]["h"])
+            for hi, lo, sel in ((a, b, (ha - hb) > CL), (b, a, (hb - ha) > CL)):
+                if not sel.any():
+                    continue
+                try:
+                    Z = shapely.union_all(cells[sel])
+                    # the higher road keeps its own lanes (a thin overlap can reach them): there the LOWER
+                    # road's surface gives way, and the strip lies just outside the lanes
+                    ih = int(ground_idx[hi])
+                    hw = float(np.max(np.atleast_1d(roads[ih].get("half", roads[ih]["width"] / 2)))) + 0.05
+                    lanes = self.road_lines[ih].buffer(hw, quad_segs=1, cap_style="flat")
+                    lanes_w = self.road_lines[ih].buffer(hw + CLIFF_W, quad_segs=1, cap_style="flat")
+                    off_hi = shapely.difference(shapely.intersection(Z, polys[hi]), lanes)
+                    off_lo = shapely.intersection(shapely.intersection(Z, polys[lo]), lanes_w)
+                except shapely.errors.GEOSException:
+                    continue
+                if not off_hi.is_empty and off_hi.area > 0.02:
+                    take[hi].append(off_hi)
+                    strips.append(off_hi)
+                if not off_lo.is_empty and off_lo.area > 0.02:
+                    take[lo].append(off_lo)
+        if not strips:
+            return None
+        for q, sts in take.items():
+            try:
+                cand_polys[q] = shapely.difference(polys[q], shapely.union_all(sts), grid_size=SNAP)
+            except shapely.errors.GEOSException:
+                continue
+        if not strips:
+            return None
+        u = shapely.union_all(strips)
+        self._cliff = u
+        return u
+
     def _heights(self, pts, ground_idx, road_u, cand_polys=None):
         """Terrain surface height at points: the AHN ground, or the road surface on roads.
         A point on several roads takes the most important one (motorway over cycle path),
@@ -4562,6 +4667,16 @@ class Builder:
         polys = cand_polys if cand_polys is not None else [self.road_polys[i] for i in ground_idx]
         # the one surface rule (tools/map/surface.py): most important road, then the nearest centre line
         hr, owner = surface.resolve(self.R.roads, self.road_lines, self.road_prio, ground_idx, polys, pts)
+        cl = getattr(self, "_cliff", None)
+        if cl is not None and (owner < 0).any():
+            # points inside a cliff strip that touch neither road: the height of the nearer one (never the
+            # natural ground: it can lie anywhere between or beyond the two levels)
+            fi_ = np.nonzero(owner < 0)[0]
+            fi_ = fi_[shapely.dwithin(pp[fi_], cl, 0.02)]
+            if len(fi_):
+                h2, o2 = surface.resolve(self.R.roads, self.road_lines, self.road_prio, ground_idx, polys, pts[fi_],
+                                         tol=CLIFF_W + 0.05)
+                hr[fi_], owner[fi_] = h2, o2
         on_road = owner >= 0
         if not on_road.any():
             self._fit_terrain(pts, pp, h, ~on_road)
@@ -4743,6 +4858,9 @@ class Builder:
                     except shapely.errors.GEOSException:
                         pass
         ground_idx = np.array(ground_idx, dtype=np.int64)
+        cliff_u = self._cliffs(ground_idx, cand_polys, tb)
+        if getattr(self, "keep_cover", False):          # (minimaps look at the cover's road surfaces)
+            self._last_cover = (ground_idx, list(cand_polys))
         # banks: the terrain beside these road edges is fitted to the road (_fit_terrain)
         fits = getattr(self, "fit_by_tile", {}).get((tx, ty), [])
         self._fit = None
@@ -4794,6 +4912,8 @@ class Builder:
             layers.append((colour, unary_union(geoms)))
         if rails_here:
             layers.append((C_RAIL, unary_union([p.intersection(tb) for p in rails_here])))
+        if cliff_u is not None:              # the face between two road surfaces on different levels
+            layers.append((C_PARAPET, cliff_u))
         if fit_polys is not None:            # grass verge on the banks (gives the toe its vertices)
             try:
                 layers.append((C_LAND, shapely.intersection(shapely.union_all(

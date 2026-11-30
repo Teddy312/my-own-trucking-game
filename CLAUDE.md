@@ -17,7 +17,7 @@ At the start of a session and before starting the next work-order item: db_list 
 updatedAt newer than the last check below, and search the project's chats (recent_chats / conversation_search
 "brainstorm") for new decisions. Fold changes into the work order in the project doc
 `claude/architecture-and-setup.md`, tell Jessie what changed, then update the date here.
-Last check: 2026-11-28 15:20 UTC (board + chats: nothing new; Jessie agreed to step 1 of the reliability plan: fast testing / build stages).
+Last check: 2026-11-30 19:45 UTC (board + chats: nothing new since 29 Nov; working on reliability plan step 2, the BGT trial).
 
 ## Bug reports
 The user presses B in-game (not F8: the Godot editor uses F7-F9 to pause/stop the game). Reports land in
@@ -122,6 +122,67 @@ When the user reports a bug:
   Rochussenstraat complex; bike bridge 412368,5752321 too low), 12 "looks fine", 3 the sweep can't see (markings /
   double signals 426502,5750349 and 433285,5757017; terrain drawn above the road but no collision there
   433306,5756938: the sweep only raycasts collision). "Terrain through road" is what she sees most.
+- BGT trial round 2 (2026-11-30, Fable 5.2; from the first whole-map run + Jessie's 51 reports). Four spots held
+  half of the trial's new error length and ALL had one cause: bgtroads.surfaces gave every unclaimed pavement
+  piece (BGT minus all road surfaces) whole to one fitted road it touched anywhere. A 300 m paved median beside the
+  A15 took the height of a carriageway 180 m further on, 4 m higher (the unfitted carriageway beside it was then
+  drawn climbing onto that strip = "terrain through road" x7); the real pavement of an unfitted road (Boezemweg
+  RING, 's-Gravelandseweg, A16 / A4 links) went to a dike road / an embankment link beside it. Now: every piece is
+  cut into CELL 5 m cells; candidates = ground roads (fitted or not) whose surface the piece touches; cells are
+  handed out cell after cell outwards from each road's own surface (flood, <= REACH 8 m beyond the road's own edge;
+  cells reachable from several roads: distance + LEVEL_W 3 x |road height - AHN there|); a cell that would lie
+  edge to edge (0.5 m) with ANOTHER road's surface more than LEVEL_GAP 1 m higher / lower is left out (earthworks
+  make the bank / wall there); never past a road's own end (> 3 m beyond it: the approach's pavement ran on into
+  a tunnel portal, Molenweg); cells no road reaches = B.bgt_spare (asphalt landuse). minimap bgt_loose_strip.
+  (1b) Builder._cliffs (build_tile, rulebook earthworks.cliff 0.8 m; NORMAL MAP TOO): roads of one colour are
+  drawn as ONE polygon, so where two ground-road surfaces on different levels lie edge to edge (or overlap by a
+  thin margin) the triangles ran from deep inside the lower road up to the higher one: a slope across the lower
+  road's lanes. Per pair of touching ground polygons, in 4 m cells along the contact, where the two road heights
+  differ > cliff: a CLIFF_W 0.25 m strip is cut out of the HIGHER road's cand_polys and drawn as its own layer
+  (C_PARAPET); its vertices on the lower road's edge take that road's height, the others the higher road's
+  (free points inside the strip: surface.resolve(tol=CLIFF_W + 0.05)), so the step is a near-vertical face at the
+  edge. A thin overlap (the 0.6 m margins of two fitted pavements) goes to the lower road, except inside the
+  higher road's own lanes (centre line + max half + 0.05): there the LOWER road's surface gives way and the strip
+  lies just outside the lanes. Not where the surfaces overlap widely (> 0.8 of the contact band: the surface rule
+  decides there). minimap cliff_between_levels (B.keep_cover -> B._last_cover).
+  Known gap behind it: bgtroads.Surface dissolves touching BGT polygons, also two pavements on different levels
+  with only a wall between them, and fit() then splits that "shared" surface by the nominal half widths (the lower
+  road's corridor reaches into the higher road's pavement). Heights are not known yet in fit (it runs in
+  _link_roads); the AHN under the two centre lines could tell (next round).
+  Other fixes of the session: (2) fade zones (fitted road coming back to the mapped line where it joins an
+  unfitted one, r["bgt_keep"]): surface there = BGT pavement + the generator polygon (edge lines sat off the
+  pavement: polygon was BGT only while edges were the generator's). (3) lanes stay on the pavement: r["fade"] x
+  f2 where the lane block overhangs the real edge by > 0.3 m (min(L, R) < half - 0.3), down to SQUEEZE 0.72, all
+  fitted roads (non-main roads get a fade array too); non-main width floor 0.75 x old -> max(2.8, 0.6 x old).
+  (4) surface.conform: END_GRADE 0.05 - conformed vertices leave the road's own profile at 5 % at most from a
+  held (not conformed) end: a 14 m piece between the Aveling bridge end and a junction had 0.7 m in 3.4 m
+  (report 22-34-06 "bridge not connecting"). Applies to the normal map too. (5) r["bgt_shared"] (per vertex the
+  parallel road sharing ONE BGT pavement, from the split in fit) -> conform: the smaller road follows the bigger
+  one there up to SHARED_DELTA 1.6 m (link beside the A20 1 m lower on one pavement, report 22-38-14 "bumpy").
+  Ground roads only (mixed deck roads are not in the ground conform). (6) _earthworks: a probe on a road's
+  ground surface no longer counts a building / rail under it as an obstacle (a rail under the new A16 put
+  retaining walls between the two branches of a fork: reports "wall through road" x3; normal map too).
+  r["bgt_why"] = why a road was not fitted (near a tunnel / tunnel-bridge-layer / valid share / beside the
+  pavement). NLMAP_EARTH_DEBUG="e,n,r" prints every earthworks side segment there with its probes.
+  RESULT (2 x 2 km area builds + Godot lane sweep, problems / errors; normal = Jessie's whole-map sweep of
+  29 Nov cut to the box, trial before = hers too, trial now = final code): A15 Botlek 421440,5750144: 3/0 - 20/11 -
+  8/0; A4-A20 Kethelplein 422250,5755750: 19/11 - 41/24 - 11/4; RING Boezemweg 435100,5746650: 18/0 - 54/26 - 27/0;
+  A16 south 434500,5752330: 29/11 - 56/27 - 31/8; A16 north 433433,5758108: 8/2 - 16/9 - 8/3; 's-Gravelandseweg
+  423950,5757050: 9/1 - 30/14 - 12/1. Sum: normal 86 / 25, trial before 217 / 111, trial now 97 / 16. The NORMAL
+  map with the generic fixes (cliffs, END_GRADE, earthworks probe): Kethelplein 19/11 -> 7/4. So the whole-map
+  numbers of 29 Nov are outdated for both maps: Jessie runs the full test_map.bat next (not `trial`).
+  Marking errors in the A16 south area 5 -> 0. Left in these areas: service / residential warnings (lane box
+  grazing buildings at the real kerb, +9 in the RING area), A16 north 433388,5757929 (0.6 m step between
+  parallel new-A16 carriageway pieces, mixed deck roads: not in the ground conform), level-separated pavements
+  the BGT fit treats as shared (see the gap above), tunnel approaches (unfitted: lanes metres off the real
+  trough, A4 link 421761,5755748). Not looked at: Jessie's 3 sweep-invisible reports (double signals / markings
+  426502,5750349; overlapping markings 433285,5757017 + terrain drawn above the road 433306,5756938 at the new
+  A16, where OSM and BGT disagree by > 5 m: "beside the pavement" roads stay unfitted next to fitted ones).
+  Test loop for this: tools/audit/area/ (README there): ab.sh <tag> <e,n> [args] = fresh 2 x 2 km area build
+  + lane sweep, cmp.py = that sweep vs Jessie's whole-map sweeps cut to the same box, tr.py = transect of the
+  surface rule from the place checkpoint (THE tool for "terrain through road": a sliver owned by a far road),
+  pp.py / mk.py / el.py = roads, lane block vs pavement, wall collision at a point.
+  The area builds reproduce her whole-map sweep numbers exactly, so 2 x 2 km + cmp.py is a valid test loop.
 - Deliver `<name>.nlmap` + `<name>.json` to the checkout's `map_data\` with device_commit_files (git-ignored;
   files over the commit limit go SendUserFile -> fileUuid).
 - Game grid (since 2026-11-19) = ETRS89 Transverse Mercator, lon_0 5.5 E, x_0 500000 (terrain.GRID_CRS; works
