@@ -4858,7 +4858,11 @@ class Builder:
                     except shapely.errors.GEOSException:
                         pass
         ground_idx = np.array(ground_idx, dtype=np.int64)
-        cliff_u = self._cliffs(ground_idx, cand_polys, tb)
+        try:
+            cliff_u = self._cliffs(ground_idx, cand_polys, tb)
+        except Exception as ex:          # (never lose a tile to this: the old behaviour is a slope, not a hole)
+            print(f"  tile {tx},{ty}: faces between road levels left out ({type(ex).__name__}: {ex})", flush=True)
+            cliff_u = self._cliff = None
         if getattr(self, "keep_cover", False):          # (minimaps look at the cover's road surfaces)
             self._last_cover = (ground_idx, list(cand_polys))
         # banks: the terrain beside these road edges is fitted to the road (_fit_terrain)
