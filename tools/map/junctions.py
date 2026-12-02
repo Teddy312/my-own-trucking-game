@@ -569,6 +569,24 @@ def _inbound(r, g):
     return towards_end != rev
 
 
+def _room(poly, p, d, probe=25.0):
+    """Distance from p along the unit vector d to the edge of poly (None: p is not on it)."""
+    seg = LineString([p, np.asarray(p) + np.asarray(d) * probe])
+    try:
+        hit = poly.intersection(seg)
+    except shapely.errors.GEOSException:
+        return None
+    best = None
+    for g in shapely.get_parts(hit):
+        if g.geom_type != "LineString" or g.is_empty:
+            continue
+        co = np.asarray(g.coords)
+        t = np.hypot(co[:, 0] - p[0], co[:, 1] - p[1])
+        if t.min() < 0.05:
+            best = float(t.max())
+    return best
+
+
 def marks(junctions, roads, road_polys, mark_z, spots=None, boxes=None):
     """Give-way triangles across the inbound lanes of minor approaches (priority junctions) and of
     every roundabout entry; a stop line at signalised junctions. Returns quads (N, 4, 3).
@@ -618,8 +636,18 @@ def marks(junctions, roads, road_polys, mark_z, spots=None, boxes=None):
                 x_ = float(np.clip((d - d0_) / len_, 0.0, 1.0))
                 sw_ = (w0_ + (w1_ - w0_) * x_ ** 0.8) / 2 if d <= d0_ + len_ else 0.0
             lo, hi = lo + sw_, hi + sw_
+            if r.get("bgt_surf"):
+                # real pavement: the marks end 0.3 m inside its kerbs, never wider than the road's own
+                rr, rl = _room(road_polys[g["road"]], p, nrm), _room(road_polys[g["road"]], p, -nrm)
+                if rr is not None:
+                    hi = min(hi, rr)
+                if rl is not None:
+                    lo = max(lo, -rl)
             lo += 0.3
             hi -= 0.3
+            if r.get("bgt_surf") and hi - lo < 1.0:
+                report.skip("give-way / stop line", "no room on the real pavement", J["p"], road=g["road"])
+                continue
             z = float(np.interp(sp, r["s"], r["h"])) + mark_z
             if spots is not None:
                 spots.append({"kind": J["type"], "p": np.array(p, float), "t": np.array(t, float),

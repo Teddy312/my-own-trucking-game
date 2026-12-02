@@ -249,6 +249,8 @@ C_TUNNEL = rgb("#8d8b85")
 DECK_THICKNESS = 1.2       # deck slab under high bridges
 DEEP_BRIDGE = 3.5          # above this: slab + pillars; below: retaining walls to the ground
 PARAPET = 0.9
+EDGE_ROOM_PROBE = 25.0  # m: how far out the drawn surface is searched for an edge line
+EDGE_LINE_MARGIN = 0.25  # m: edge lines of real-pavement (BGT) roads stay this far inside the edge
 CLIFF_W = 0.25         # m: width of the strip between two road surfaces on different levels (Builder._cliffs)
 C_RAIL = rgb("#b4b9bd")       # steel guardrail beam
 C_POST = rgb("#6c7276")
@@ -4336,9 +4338,15 @@ class Builder:
             z = r["h"] + (self._yoff(r) if r["elev"] else GROUND_MARK)
             quads = []
             edges = []          # edge lines (stop at side roads), the rest are lane/centre lines
+            real = bool(r.get("bgt_surf")) and not r["elev"]
             if r["oneway"] and r["cls"] in RANK:
                 lane_w = r.get("lane_w", ROAD[r["cls"]][1])
-                edges.append(stripe_var(c, n, h, 0.10 if kind == "motorway" else 0.08, hgt=z))
+                hl = hr_ = h
+                if real:                        # (edge lines on the real pavement, never outward)
+                    room = self._edge_room(i, h, h)
+                    hl = self._edge_in(h, room[0])
+                    hr_ = self._edge_in(h, room[1])
+                edges.append(stripe_var(c, n, hl, 0.10 if kind == "motorway" else 0.08, hgt=z))
                 ew = 0.10 if kind == "motorway" else 0.08
                 if r.get("aux"):
                     # added acceleration / exit lane: block marks (1 m on, 3 m off) where the right
@@ -4349,7 +4357,7 @@ class Builder:
                     quads.append(stripe_var(c, n, -h, 0.15, 1.0, 3.0, hgt=z, valid=aw > lane_w * 0.5))
                     edges.append(stripe_var(c, n, -(h + aw), ew, hgt=z, valid=on))
                 else:
-                    edges.append(stripe_var(c, n, -h, ew, hgt=z))
+                    edges.append(stripe_var(c, n, -hr_, ew, hgt=z))
                 lanes_max = max(r["lanes"],
                                 roads[r["pred"]]["lanes"] if r["pred"] is not None else 0,
                                 roads[r["succ"]]["lanes"] if r["succ"] is not None else 0)
@@ -4366,8 +4374,12 @@ class Builder:
                 w = r["width"]
                 const = lambda v: np.full(len(c), v)
                 if kind == "major" or (kind == "rural" and w >= 5.0):
-                    edges.append(stripe_var(c, n, const(w / 2 - 0.3), 0.06, 1.0, 1.0, trim=8.0, hgt=z))
-                    edges.append(stripe_var(c, n, const(-(w / 2 - 0.3)), 0.06, 1.0, 1.0, trim=8.0, hgt=z))
+                    el = er = const(w / 2 - 0.3)
+                    if real:
+                        room = self._edge_room(i, el, er)
+                        el, er = self._edge_in(el, room[0]), self._edge_in(er, room[1])
+                    edges.append(stripe_var(c, n, el, 0.06, 1.0, 1.0, trim=8.0, hgt=z))
+                    edges.append(stripe_var(c, n, -er, 0.06, 1.0, 1.0, trim=8.0, hgt=z))
                 if not r["oneway"] and kind != "rural":
                     quads.append(stripe_var(c, n, const(0.0), 0.06, 3.0, 9.0, trim=8.0, hgt=z))
             quads = [q for q in quads if len(q)]
@@ -4440,6 +4452,60 @@ class Builder:
                 self.marks_by_tile[k].append(q[sel])
                 self.marks_meta[k].append(("line", i, is_edge[keep][sel]))
         print(f"  markings: {kept:,} kept, {dropped:,} dropped inside other roads ({in_box:,} inside junction boxes)", flush=True)
+
+    def _edge_room(self, i, nl, nr, probe=EDGE_ROOM_PROBE):
+        """Per vertex of road i: (left, right) distance from the centre line to the edge of its own drawn
+        surface (road_polys) along the vertex normal, for roads whose surface is the real pavement
+        (BGT). inf where the edge is beyond `probe` m (nothing to pull in) or the centre line itself
+        lies off the surface. Only vertices whose nominal edge point (nl / nr, per vertex) lies within
+        0.2 m of the surface's edge or off it are measured."""
+        r = self.R.roads[i]
+        c, n = r["c"], r["n"]
+        poly = self.road_polys[i]
+        out = [np.full(len(c), np.inf), np.full(len(c), np.inf)]
+        if poly.is_empty:
+            return out
+        shapely.prepare(poly)
+        for side, sg, nom in ((0, 1.0, nl), (1, -1.0, nr)):
+            nom = np.broadcast_to(np.asarray(nom, float), (len(c),))
+            pe = c + n * (sg * (nom + 0.2))[:, None]
+            need = ~shapely.contains_xy(poly, pe[:, 0], pe[:, 1])
+            for k in np.nonzero(need)[0]:
+                seg = LineString([c[k], c[k] + n[k] * sg * probe])
+                try:
+                    hit = poly.intersection(seg)
+                except shapely.errors.GEOSException:
+                    continue
+                if hit.is_empty:
+                    continue
+                d0 = None
+                for g in shapely.get_parts(hit):
+                    if g.geom_type != "LineString" or g.is_empty:
+                        continue
+                    co = np.asarray(g.coords)
+                    t = np.hypot(co[:, 0] - c[k][0], co[:, 1] - c[k][1])
+                    if t.min() < 0.05:              # the piece that starts at the centre line
+                        d0 = float(t.max())
+                if d0 is not None:
+                    out[side][k] = d0
+        if len(c) >= 3:                              # (a single-vertex notch is not a narrowing)
+            from scipy.ndimage import median_filter
+            out = [np.where(np.isfinite(a), median_filter(np.where(np.isfinite(a), a, 1e3), 3, mode="nearest"), np.inf)
+                   for a in out]
+            out = [np.where(a > 999, np.inf, a) for a in out]
+        return out
+
+    @staticmethod
+    def _edge_in(nominal, room, margin=EDGE_LINE_MARGIN):
+        """An edge line offset pulled in to `margin` inside the measured edge, never outward, never below
+        half the nominal offset; smoothed so the line bends in over a few metres."""
+        nominal = np.asarray(nominal, float)
+        tgt = np.minimum(nominal, room - margin)
+        tgt = np.maximum(tgt, 0.5 * nominal)
+        if len(tgt) >= 3 and (tgt < nominal - 1e-6).any():
+            from scipy.ndimage import gaussian_filter1d, minimum_filter1d
+            tgt = np.minimum(nominal, gaussian_filter1d(minimum_filter1d(tgt, 3, mode="nearest"), 1.0, mode="nearest"))
+        return tgt
 
     def _t_side(self, i, j, pt, reach=30.0):
         """At a junction near pt between roads i and j: "ends" when i ends there on a node j runs

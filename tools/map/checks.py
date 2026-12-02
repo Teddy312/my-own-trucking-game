@@ -577,8 +577,13 @@ def markings(B, add, tested, tested_many):
     # memory: lane/edge lines are continuous, so every LINE_EVERY-th quad finds the same problems
     # (2.4 M quads on the Rotterdam map as shapely points on top of the builder ran out of 7 GB)
     keep = (SRC != 0) | (np.arange(len(Q)) % LINE_EVERY == 0)
-    Q = Q[keep].astype(np.float32)
+    Q = Q[keep]
     ROADI, SRC, EDGE, JIDX = ROADI[keep], SRC[keep], EDGE[keep], JIDX[keep]
+    # (junction marks in full precision for the give-way teeth test: float32 has ~0.5 m steps at
+    # northings near 5.75 million, so a 0.7 m tooth's apex vector came out as 0 or 1 m - false alarms)
+    JQ_AT = np.nonzero(SRC == 1)[0]
+    JQ = Q[JQ_AT, :, :2].copy()
+    Q = Q.astype(np.float32)
     del keep
     # junction marks: their road from the sign spots (q0 = first quad of each approach)
     spots = getattr(B, "sign_spots", [])
@@ -731,13 +736,16 @@ def markings(B, add, tested, tested_many):
         for k, x in zip(jm.tolist(), sk.tolist()):
             sp = spots[x]
             node = np.asarray(sp["node"], float)
-            base = (Q[k, 0, :2] + Q[k, 1, :2]) / 2
-            ap = Q[k, 2, :2] - base
+            qj = JQ[np.searchsorted(JQ_AT, k)]
+            base = (qj[0] + qj[1]) / 2
+            ap = qj[2] - base
             out = base - node
             nd_checked += 1
             r = roads[sp["road"]]
             # driving direction of a one-way road near the mark (independent of the leg geometry)
-            wrong = float(ap @ out) <= 0
+            # (two-way: away from the node; one-way: against the traffic only - a road end moved onto
+            # the real pavement can lie metres beside the OSM node, so "away from the node" is sideways)
+            wrong = float(ap @ out) <= 0 if not r["oneway"] else False
             if r["oneway"]:
                 sl = B.road_lines[sp["road"]].project(Point(base))
                 kk = int(np.clip(np.searchsorted(r["s"], sl), 1, len(r["c"]) - 1))

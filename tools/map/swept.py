@@ -32,6 +32,7 @@ NEAR = 35.0          # only the rig's outline within this distance of the juncti
 APPROACH = 55.0      # straight run-in before the turn (lets the trailer line up)
 EXIT = 40.0
 N_STEPS = 320
+BGT_PAVE = 0.5       # m off the real (BGT) pavement before a corner is paved out for the design semi
 
 
 def vehicle():
@@ -378,8 +379,11 @@ def run(B, pave=False):
                     continue
                 _, off, onc, wp, bc = best
                 ri_, ro_ = roads[t[1]["road"]], roads[t[2]["road"]]
-                if pave and off > 0.3 and ri_["cls"] in PAVE and ro_["cls"] in PAVE and not (
-                        ri_.get("bgt_surf") and ro_.get("bgt_surf")):       # (real corners: nothing to pave)
+                # real corners (both surfaces from the BGT) are paved out only where the semi really
+                # can't make the turn (> BGT_PAVE m off: in reality it runs over a mountable kerb /
+                # overrun strip there, which the BGT counts as pavement-side, not as carriageway)
+                both_bgt = bool(ri_.get("bgt_surf") and ro_.get("bgt_surf"))
+                if pave and off > (BGT_PAVE if both_bgt else 0.3) and ri_["cls"] in PAVE and ro_["cls"] in PAVE:
                     sp = _swept_poly(pts[k + bc], node)
                     if sp is not None:
                         add = shapely.intersection(sp.buffer(0.3), area).difference(surf)

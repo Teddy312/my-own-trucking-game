@@ -609,6 +609,40 @@ def bgt_pavement():
 
 
 @minimap
+def bgt_narrowing():
+    """The real pavement (BGT) of a two-way main street is 7 m wide but narrows to 5 m over 40 m (a
+    pinch point). The edge lines follow the real kerb there (they ran straight on at the mapped width,
+    0.7 m beside the pavement: "edge line off the pavement" on the trial map)."""
+    from shapely import box, union_all, points, contains_xy
+    o = Osm()
+    o.way(line((-300, 0), (300, 0)), highway="secondary", name="Hoofdweg")
+    pave = [box(E0 - 320, N0 - 3.5, E0 - 20, N0 + 3.5), box(E0 - 20, N0 - 2.5, E0 + 20, N0 + 2.5),
+            box(E0 + 20, N0 - 3.5, E0 + 320, N0 + 3.5)]
+
+    def region(R):
+        R.bgt = {"decks": [], "deck_meta": [], "piers": [], "abutments": [],
+                 "roads": (pave, ["rijbaan lokale weg"] * 3, [0, 0, 0])}
+
+    def edges_on_pavement(B, P):
+        i = next(k for k, r in enumerate(B.R.roads) if r["tags"].get("name") == "Hoofdweg")
+        U = union_all(pave)
+        n = 0
+        for chunks, metas in zip(B.marks_by_tile.values(), B.marks_meta.values()):
+            for q, m in zip(chunks, metas):
+                if m[0] != "line" or m[1] != i:
+                    continue
+                cen = np.asarray(q)[:, :, :2].mean(axis=1)[np.asarray(m[2], bool)]
+                cen = cen[np.abs(cen[:, 0] - E0) < 15]          # (the pinch itself)
+                n += len(cen)
+                if len(cen) and not contains_xy(U.buffer(-0.1), cen[:, 0], cen[:, 1]).all():
+                    return False
+        return n > 0
+    exp = {"errors": {}, "region": region, "allow": ("rule", "swept"),
+           "checks": [("edge lines stay on the real pavement through the pinch", edges_on_pavement)]}
+    return o, SynthTerrain(), exp
+
+
+@minimap
 def bgt_loose_strip():
     """Pavement the BGT has beside a road but no road claims (a paved median, a bay, the wider real
     carriageway): it belongs to the road right beside it. Here a 600 m strip lies along the low main road

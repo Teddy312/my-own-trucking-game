@@ -194,6 +194,22 @@ When the user reports a bug:
   (real BGT corners are tighter than the design semi; swept paving is skipped on bgt_surf roads), joints 2 -> 5,
   give-way teeth facing 31 -> 66, markings at the surface height 439 -> 226 (better). Not switched on by default
   yet: markings that follow the real pavement and truck-drivable corners first.
+- BGT trial round 3 (2026-12-02, Opus 5.5; markings + corners from the second run). (1) Edge lines on the real
+  pavement: _build_markings, for bgt_surf ground roads, Builder._edge_room(i, nl, nr) measures per vertex the
+  distance from the centre line to the edge of road_polys[i] along the normal (only where the nominal edge + 0.2 m
+  is off the surface; median of 3 so a one-vertex notch doesn't count) and _edge_in pulls the edge line to
+  EDGE_LINE_MARGIN 0.25 m inside it (never outward, never below half the nominal; min filter + gaussian so it bends
+  in over a few metres) - main one-way edges (+-h; not the aux-lane edges) and two-way major / rural edges.
+  Lane / centre lines unchanged. minimap bgt_narrowing (secondary through a 7 -> 5 m pinch). (2) Junction marks
+  (give-way teeth, stop lines) on bgt_surf legs end 0.3 m inside the real kerbs (junctions._room along the mark),
+  skipped (report.skip "no room on the real pavement") under 1 m. (3) swept.py: corners between two bgt_surf roads
+  are paved out for the design semi when it runs > BGT_PAVE 0.5 m off (was never: real corners kept as-is).
+  (4) checks.markings give-way test: quads were cast to float32 (0.5 m steps at northing 5.75 M), so a 0.7 m
+  tooth's apex vector came out 0 / 1 m - false "teeth point away" errors on BOTH maps; junction quads are now
+  kept in float64 for it; one-way legs are judged only against the traffic direction (a road end moved onto the
+  real pavement lies beside the OSM node). Four area builds (k1 425000,5757000, p6, n1, n4; same code before ->
+  after): edge lines off the pavement errors 7 -> 1, warnings 57 -> 6; junction marks off the pavement 3 -> 0;
+  teeth the wrong way 3 -> 0; swept errors 3 -> 0 (warnings ~ -5 %); lane sweep unchanged.
 - Deliver `<name>.nlmap` + `<name>.json` to the checkout's `map_data\` with device_commit_files (git-ignored;
   files over the commit limit go SendUserFile -> fileUuid).
 - Game grid (since 2026-11-19) = ETRS89 Transverse Mercator, lon_0 5.5 E, x_0 500000 (terrain.GRID_CRS; works
