@@ -183,6 +183,17 @@ When the user reports a bug:
   surface rule from the place checkpoint (THE tool for "terrain through road": a sliver owned by a far road),
   pp.py / mk.py / el.py = roads, lane block vs pavement, wall collision at a point.
   The area builds reproduce her whole-map sweep numbers exactly, so 2 x 2 km + cmp.py is a valid test loop.
+- Second whole-map test_map run (Jessie's PC, 2026-12-02, code 933e293; builds 23.5 + 26 min, peak 11.5 GB in
+  tiles): lane sweep normal 1,847 problems / 300 errors (2,440 m) vs BGT trial 1,946 / 264 (2,016 m) - the trial now
+  has FEWER errors (29 Nov: 1,963 / 337 vs 2,353 / 418; the normal map gained from the generic fixes too). Trial
+  still worse in warnings 1,547 -> 1,682 (obstacle warns 744 -> 888: residential 133, service 85, living_street 42
+  new ones - the lane box grazing buildings / kerbs on narrow real streets; narrow 178 -> 247). Errors by place
+  normal / trial: joints 132 / 121, junction 51 / 47, plain 104 / 84, narrow street 12 / 11. Build checks normal ->
+  trial: marking errors 79 -> 195, marking warns 69 -> 709 (rule "marking on the pavement" 2,384 -> 3,381: edge /
+  centre lines follow the generator's lane block, not the real kerb), swept errors 0 -> 82 / warns 2,186 -> 3,644
+  (real BGT corners are tighter than the design semi; swept paving is skipped on bgt_surf roads), joints 2 -> 5,
+  give-way teeth facing 31 -> 66, markings at the surface height 439 -> 226 (better). Not switched on by default
+  yet: markings that follow the real pavement and truck-drivable corners first.
 - Deliver `<name>.nlmap` + `<name>.json` to the checkout's `map_data\` with device_commit_files (git-ignored;
   files over the commit limit go SendUserFile -> fileUuid).
 - Game grid (since 2026-11-19) = ETRS89 Transverse Mercator, lon_0 5.5 E, x_0 500000 (terrain.GRID_CRS; works
