@@ -210,6 +210,13 @@ When the user reports a bug:
   real pavement lies beside the OSM node). Four area builds (k1 425000,5757000, p6, n1, n4; same code before ->
   after): edge lines off the pavement errors 7 -> 1, warnings 57 -> 6; junction marks off the pavement 3 -> 0;
   teeth the wrong way 3 -> 0; swept errors 3 -> 0 (warnings ~ -5 %); lane sweep unchanged.
+- BGT ROAD SURFACES ON BY DEFAULT (2026-12-02, after the third whole-map run, code 1fc3644): lane sweep OSM-only
+  1,847 problems / 300 errors (2,440 m) vs BGT 1,952 / 265 (2,020 m); build checks OSM -> BGT: marking errors 79 ->
+  44, swept errors 0 -> 0, joints 2 -> 5, surface 40 -> 42, slope 12 -> 13; warnings higher (narrow 178 -> 248,
+  obstacle 744 -> 890: real narrow town streets, swept 2,186 -> 3,247). build_map: --bgt-roads is the default,
+  --no-bgt-roads builds the old OSM-only surfaces. test_map.bat now builds rotterdam_a15 (the game map, BGT) and
+  rotterdam_a15_osm (--no-bgt-roads, the baseline) and compares osm vs bgt; `trial` rebuilds only the game map.
+  Jessie's PC until her next build: rotterdam_a15 = old OSM map, rotterdam_a15_bgt + use_map.txt = the BGT map.
 - Deliver `<name>.nlmap` + `<name>.json` to the checkout's `map_data\` with device_commit_files (git-ignored;
   files over the commit limit go SendUserFile -> fileUuid).
 - Game grid (since 2026-11-19) = ETRS89 Transverse Mercator, lon_0 5.5 E, x_0 500000 (terrain.GRID_CRS; works

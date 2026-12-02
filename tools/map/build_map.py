@@ -5449,9 +5449,10 @@ def main():
     ap.add_argument("--patches", help="hand fixes (default data/map_patches.json in the repo)")
     ap.add_argument("--routes", help="tests/data/routes.json to re-height (old heights were relative)")
     ap.add_argument("--bgt", help="folder with the BGT extract (default <game root>/data/bgt; 'none' = don't use)")
-    ap.add_argument("--bgt-roads", action="store_true",
-                    help="trial: road surfaces from the BGT pavement (bgtroads.py); off by default until the "
-                         "report tiles score better with it than without")
+    ap.add_argument("--bgt-roads", dest="bgt_roads", action="store_true", default=True,
+                    help="road surfaces from the BGT pavement (bgtroads.py); on by default since 2026-12-02")
+    ap.add_argument("--no-bgt-roads", dest="bgt_roads", action="store_false",
+                    help="old road surfaces from OSM + the rulebook only (the comparison baseline)")
     ap.add_argument("--official", help="official road data extract (default <game root>/data/official_rotterdam.ndjson.gz,"
                                        " from tools/map/extract_official.bat); 'none' = OSM only")
     args = ap.parse_args()
