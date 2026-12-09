@@ -13,5 +13,9 @@ for a in sys.argv[1:]:
     Nb=[x for x in N if abs(x['e']-e)<1000 and abs(x['n']-n)<1000]; Jb=[x for x in J if abs(x['e']-e)<1000 and abs(x['n']-n)<1000]
     print(t,'now',s(p),'| normal',s(Nb),'| trial before',s(Jb))
     def near(x,P): return any(math.hypot(x['e']-y['e'],x['n']-y['n'])<25 and x['kind']==y['kind'] for y in P)
+    # (new = not in the BGT map's whole-map sweep, the baseline since BGT surfaces are the default; "osm" = also
+    # not in the OSM-only map's)
     for x in p:
-        if (x['sev']=='error' or show) and not near(x,Nb): print('  NEW', x['sev'], x['msg'][:150], round(x['e']),round(x['n']), 'hd',x['heading'],'side',x.get('side'))
+        if (x['sev']=='error' or show) and not near(x,Jb): print('  NEW' + (' (osm too)' if not near(x,Nb) else ''), x['sev'], x['msg'][:150], round(x['e']),round(x['n']), 'hd',x['heading'],'side',x.get('side'))
+    gone = [x for x in Jb if x['sev']=='error' and not near(x,p)]
+    print(f"  gone: {len(gone)} errors of the baseline ({sum(x['length'] for x in gone):.0f} m)")

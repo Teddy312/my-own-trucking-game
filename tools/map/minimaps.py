@@ -438,6 +438,92 @@ def tunnel_under_canal():
 
 
 @minimap
+def tunnel_short_piece():
+    """The canal tunnel again, with its first 20 m mapped as a separate way (a change of asphalt just inside
+    the portal: Ketheltunnel A4). Nothing is mapped over that piece and it is short, so it used to get no
+    tunnel depth and was drawn as an open pit in front of the tube. It is part of the tunnel it joins."""
+    o = Osm()
+    o.way(line((0, -500), (0, -80)), highway="primary", name="Tunnelweg")
+    o.way(line((0, -80), (0, -60)), highway="primary", name="Tunnelweg", tunnel="yes", layer=-1, surface="concrete")
+    o.way(line((0, -60), (0, 60)), highway="primary", name="Tunnelweg", tunnel="yes", layer=-1)
+    o.way(line((0, 60), (0, 500)), highway="primary", name="Tunnelweg")
+    o.area([(-400, -30), (400, -30), (400, 30), (-400, 30)], natural="water", water="canal")
+
+    def all_tunnel(B, P):
+        ts = roads_where(B, lambda r: r["tags"].get("tunnel") == "yes")
+        return len(ts) == 2 and all(r["H"] < 0 and r["built"].all() for r in ts)
+    exp = {"errors": {}, "allow": ("slope", "rule"),
+           "checks": [("both tunnel pieces are built as tunnel", all_tunnel),
+                      ("no step where the pieces meet", lambda B, P: not any(p["kind"] == "joint" for p in P))]}
+    return o, SynthTerrain(ground=lambda e, n: np.full_like(e, 1.0)), exp
+
+
+@minimap
+def land_tunnel():
+    """A motorway through a tunnel built ON the land and covered with a 7 m mound (Ketheltunnel A4): the road
+    stays at ground level. The tunnel used to be put 8 m under the lowest ground over it, with 180 m troughs
+    dug down to it at both ends. The floor now runs between the measured road heights at the two mouths."""
+    o = Osm()
+    t = dict(highway="motorway", ref="A98", lanes=2, oneway="yes")
+    o.way(line((0, -600), (0, -150)), **t)
+    o.way(line((0, -150), (0, -130)), tunnel="yes", layer=-1, surface="concrete", **t)
+    tu = o.way(line((0, -130), (0, 0), (0, 150)), tunnel="yes", layer=-1, **t)
+    o.way(line((0, 150), (0, 600)), **t)
+    mound = lambda e, n: np.where((np.abs(n) < 150) & (np.abs(e) < 25), 7.0, 0.0)
+    exp = {"errors": {}, "allow": ("rule",),
+           "checks": [("tunnel floor at the level of the road outside (not 8 m under the mound)",
+                       lambda B, P: all(np.abs(r["h"]).max() < 0.6 for r in roads_where(B, lambda r: "tunnel" in r["tags"]))),
+                      ("no troughs dug at the mouths",
+                       lambda B, P: min(float(r["h"].min()) for r in roads_where(B, lambda r: "tunnel" not in r["tags"])) > -0.6),
+                      ("both tunnel pieces are tunnel", lambda B, P: all(
+                          r["H"] < 0 and r["built"].all() for r in roads_where(B, lambda r: "tunnel" in r["tags"])))]}
+    return o, SynthTerrain(ground=mound), exp
+
+
+@minimap
+def viaduct_over_cutting():
+    """A motorway viaduct, hardly above the land around it, over a road and a tram line in a 6 m deep
+    cutting (A20 over the Churchillweg). Under the deck the height survey has no ground: the hole is filled
+    from the land beside it (0 m here), not from the cutting floor. So (1) the tram "at 0 m" pushed the
+    measured decks 4 m up - the track height now comes from the measured ground along the rail; (2) "air
+    below" came out under 2 m, and the bridge was drawn as a solid embankment across the road below - the
+    BGT has deck pavement there (level 1), so it is a deck from joint to joint."""
+    from shapely import box
+    o = Osm()
+    lo = o.way(line((0, -500), (0, 500)), highway="secondary", name="Onderweg")
+    o.way(line((7, -500), (7, 500)), railway="tram")
+    for y, d in ((-4.5, 1), (4.5, -1)):
+        xs = [-700, -30, 30, 700][::d]
+        t = dict(highway="motorway", ref="A99", lanes=2, oneway="yes")
+        o.way(line((xs[0], y), (xs[1], y)), **t)
+        o.way(line((xs[1], y), (xs[2], y)), bridge="yes", layer=1, **t)
+        o.way(line((xs[2], y), (xs[3], y)), **t)
+    under = lambda e, n: (np.abs(n) < 14) & (np.abs(e) < 30)
+
+    def ground(e, n):
+        cut = -6.0 * np.clip((24.0 - np.abs(e)) / 12.0, 0.0, 1.0)
+        return np.where(under(e, n), 0.0, cut)
+    pave, lv = [box(E0 - 3.5, N0 - 520, E0 + 3.5, N0 + 520)], [0]
+    for yc in (-4.5, 4.5):
+        for x0, x1, l in ((-720, -30, 0), (-30, 30, 1), (30, 720, 0)):
+            pave.append(box(E0 + x0, N0 + yc - 4.3, E0 + x1, N0 + yc + 4.3))
+            lv.append(l)
+
+    def region(R):
+        R.bgt = {"decks": [], "deck_meta": [], "piers": [], "abutments": [],
+                 "roads": (pave, ["rijbaan autosnelweg"] * len(pave), lv)}
+    decks = lambda B: roads_where(B, lambda r: r["tags"].get("bridge") == "yes")
+    exp = {"errors": {}, "region": region, "allow": ("slope", "rule", "swept"),
+           "checks": [("the measured decks keep their height (not raised over the tram)",
+                       lambda B, P: all(abs(float(np.median(r["h"])) - 1.5) < 0.5 for r in decks(B))),
+                      ("the bridge is a deck from joint to joint (BGT deck pavement)",
+                       lambda B, P: len(decks(B)) == 2 and all(r["built"][1:-1].all() for r in decks(B))),
+                      ("the road below runs through on the cutting floor",
+                       lambda B, P: abs(h_at(road(B, lo), 0, 0) + 6.0) < 0.4 and not road(B, lo)["elev"])]}
+    return o, SynthTerrain(ground=ground, dsm_extra=lambda e, n: np.where(under(e, n), 1.5, 0.0)), exp
+
+
+@minimap
 def low_bridge_over_water():
     """A road bridge 1.6 m above a 40 m wide canal (Jessie's reports 2026-11-22_21-24-12 / 21-25-06: a low
     bridge drawn as a causeway without railings): the part over the water is a deck (ribbon with edges),
@@ -606,6 +692,54 @@ def bgt_pavement():
                       ("drawn road surface = the real pavement", surface_is_pavement),
                       ("side street 4 m wide", lambda B, P: 3.6 < road(B, lambda r: r["tags"].get("name") == "Zijstraat")["width"] < 4.4)]}
     return o, SynthTerrain(), exp
+
+
+@minimap
+def bgt_deck():
+    """The viaduct again, now with the real pavement (BGT): the ground carriageways on level 0, the decks on
+    level 1 (over the road below, also level 0), everything 1.5 m north of the mapped lines, 8.4 m wide, with
+    skew bridge joints. The deck pieces are fitted like the ground pieces (same shift, real edges), the
+    pavement of the road below is not mistaken for the deck's, and the pieces meet without a sideways jog."""
+    from shapely import Polygon, box
+    o, T, exp = _viaduct(True)
+    pave, lv = [box(E0 - 4.0, N0 - 520, E0 + 4.0, N0 + 520)], [0]
+    for yc in (-3.0, 6.0):
+        a, b = yc - 4.2, yc + 4.2
+        xs = [(-720, -720), (-66, -54), (54, 66), (720, 720)]          # (x at the south edge, x at the north edge)
+        for k in range(3):
+            (x0s, x0n), (x1s, x1n) = xs[k], xs[k + 1]
+            pave.append(Polygon([(E0 + x0s, N0 + a), (E0 + x1s, N0 + a), (E0 + x1n, N0 + b), (E0 + x0n, N0 + b)]))
+            lv.append(1 if k == 1 else 0)
+
+    def region(R):
+        R.bgt = {"decks": [], "deck_meta": [], "piers": [], "abutments": [],
+                 "roads": (pave, ["rijbaan autosnelweg"] * len(pave), lv)}
+
+    def decks_fitted(B, P):
+        ds = roads_where(B, lambda r: r["tags"].get("bridge") == "yes")
+        for r in ds:
+            if "bgt_lr" not in r or (r["bgt_lev"] == 1).mean() < 0.8:
+                return False
+            w = r["bgt_lr"][0] + r["bgt_lr"][1]
+            yc = -3.0 if r["c"][0][1] < N0 + 1.0 else 6.0
+            if np.abs(w - 8.4).max() > 0.6:              # (also at the skew joints: the chord runs on into level 0)
+                return False
+            mid = r["c"][len(r["c"]) // 2]
+            if abs(mid[1] - (N0 + yc)) > 2.0:
+                return False
+        return len(ds) == 2
+
+    def no_jog(B, P):
+        ends = {}
+        for r in roads_where(B, lambda r: r["cls"] == "motorway"):
+            for p_, q_ in ((r["line"].coords[0], r["c"][0]), (r["line"].coords[-1], r["c"][-1])):
+                ends.setdefault((round(p_[0], 1), round(p_[1], 1)), []).append(q_)
+        return all(np.ptp(np.array(v), axis=0).max() < 0.16 for v in ends.values() if len(v) > 1)
+    exp = dict(exp, region=region)
+    exp["checks"] = [exp["checks"][0], exp["checks"][2],
+                     ("deck pieces fitted to the level-1 pavement, full width at the skew joints", decks_fitted),
+                     ("deck and ground pieces meet without a sideways jog", no_jog)]
+    return o, T, exp
 
 
 @minimap

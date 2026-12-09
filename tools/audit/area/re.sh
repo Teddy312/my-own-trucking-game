@@ -3,7 +3,7 @@
 T=$1; A=$2; F=$3; shift 3
 D=/home/claude/mapwork/$T
 cd /home/claude/my-own-trucking-game
-/tmp/heavy.sh python3 tools/map/build_map.py /home/claude/mapwork/rotterdam_a15.ndjson.gz $D --ahn /home/claude/mapwork/ahn --official /home/claude/mapwork/official_rotterdam.ndjson.gz --bgt /home/claude/mapwork/bgt --stages $D/cache --area $A --name $T --jobs 2 --from $F "$@" > $D/out.log 2>&1
+/tmp/heavy.sh python3 ${MAPCODE:-tools/map}/build_map.py /home/claude/mapwork/rotterdam_a15.ndjson.gz $D --ahn /home/claude/mapwork/ahn --official /home/claude/mapwork/official_rotterdam.ndjson.gz --bgt /home/claude/mapwork/bgt --stages $D/cache --area $A --name $T --jobs 2 --from $F "$@" > $D/out.log 2>&1
 grep -n "Traceback\|Error\|Killed\|  earth " $D/out.log | cut -c1-330; grep -q "Traceback\|Killed" $D/out.log && { echo BUILD FAILED; exit 1; }
 [ -n "$NOSWEEP" ] && exit
 cp $D/$T.* map_data/ 2>/dev/null

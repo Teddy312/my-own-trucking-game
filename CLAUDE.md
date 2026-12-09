@@ -17,7 +17,7 @@ At the start of a session and before starting the next work-order item: db_list 
 updatedAt newer than the last check below, and search the project's chats (recent_chats / conversation_search
 "brainstorm") for new decisions. Fold changes into the work order in the project doc
 `claude/architecture-and-setup.md`, tell Jessie what changed, then update the date here.
-Last check: 2026-11-30 19:45 UTC (board + chats: nothing new since 29 Nov; working on reliability plan step 2, the BGT trial).
+Last check: 2026-12-09 13:15 UTC (board + chats: nothing new since 2 Dec; BGT surfaces are the default, working on decks + tunnels).
 
 ## Bug reports
 The user presses B in-game (not F8: the Godot editor uses F7-F9 to pause/stop the game). Reports land in
@@ -217,6 +217,70 @@ When the user reports a bug:
   --no-bgt-roads builds the old OSM-only surfaces. test_map.bat now builds rotterdam_a15 (the game map, BGT) and
   rotterdam_a15_osm (--no-bgt-roads, the baseline) and compares osm vs bgt; `trial` rebuilds only the game map.
   Jessie's PC until her next build: rotterdam_a15 = old OSM map, rotterdam_a15_bgt + use_map.txt = the BGT map.
+- BGT round 4: decks and tunnels (2026-12-09, Fable 5.2; plan step 2 "bridge decks + tunnel approaches from the BGT").
+  Start: of the 265 sweep errors of the BGT map (2 Dec) 91 (648 m of 2,020 m) lie within 150 m of a tunnel, 89 within
+  60 m of a bridge piece. What changed:
+  (1) bgtroads.fit per BGT level (relatieve hoogteligging): one Surface per level (-2 .. 3; B.bgt_surf[lvl], "g" = 0),
+  so a deck and the road under it never dissolve into one pavement. Bridge / tunnel ways are fitted like ground roads
+  (they were skipped). Per vertex the level = where the line lies with a plausible chord (0.45 .. 2.2 x nominal: the
+  pavement of a road crossing under / over is cut lengthways), then the road's "home" level, then the tags
+  (_level = wanted level). Chords of neighbouring levels that lie edge to edge are joined (skew bridge joints: the
+  deck piece ends diagonally). r["bgt_lev"] per vertex; decks / tunnels need STRUCT_VALID 0.85 of their vertices
+  measured (their ribbons are drawn from the edges alone). r["bgt_open"] = (left, right) per vertex: the pavement
+  carries on to a parallel road there -> no parapet / tunnel wall on that side (_build_elevated); fitted decks get a
+  0.15 m kerb strip instead of deck_margin 0.5. Shift continuity is per NODE now (roads carrying straight on, also
+  the branches of a fork, leave the node with one shift, by road size; ramps of min(30 m, length)): a deck ribbon shows
+  every jog as a notch. surfaces(): a ground road ending at a structure keeps END_ZONE 12 m of its own outline (the
+  BGT cuts the pavement at the real, skew joint, metres from the OSM node); pieces of other levels are taken where a
+  ground road's line lies on them. Tunnel approaches: APPROACH 250 -> 0 (fitted like any road; city tunnels and
+  the Maastunnel gained most), but motorways keep APPROACH_MAIN 800 m (big = motorway + motorway_link only):
+  fitting them gave -2 / -3 / -1 errors at A16-N209 / Botlek / Kethelplein but +12 at the Beneluxplein (ceilings and
+  wall contacts under the flyovers south of the tunnel, lanes at the trough kerbs) and +2 at the A24. Env
+  NLMAP_BGT_APPROACH="a,b" sets both for a trial ("0,0" = fit everything). Lane squeeze: the lanes clear the kerb AS
+  MEASURED (r["_braw2"], min filter): smoothing hid a notch after a bay, and in a trough the wall stands at the kerb.
+  Deck parapets stand deck_margin 0.5 beyond the LANES (>= 0.15 m beyond the real edge), not 0.5 beyond the edge.
+  (2) Deck = BGT deck pavement: Builder._bgt_deck (in _set_rel and finish): a bridge-tagged way is built (ribbon)
+  wherever its vertices are on level > 0 pavement; an untagged one with BGT_DECK_AIR 2 m of air. The bare-earth
+  model has a hole under a bridge, filled from the embankments, so "air below >= 2 m" failed over the EDGES of the
+  road below and the bridge was drawn as a solid embankment across it (A20 over the Churchillweg: obstacle + no
+  surface on the road below). _under_decks keeps the terrain under the slab.
+  (3) Rail under a bridge: Builder._rail_height = the measured ground ALONG the rail on both sides of the hole
+  (self._rail_h, also used by checks.clearance); a deck the surface model saw is never raised > 1.5 m for a rail.
+  (A tram line "at +3.6" in an underpass pushed four measured A20 decks 4 m up.)
+  (4) Tunnels. (a) A short tunnel-tagged way joined to a tunnel (way split just inside the portal) is part of it
+  (was H 0 = an open pit). (b) Builder._tunnel_floors: tunnel floors run between their PORTALS instead of lying
+  flat at "lowest ground - 8 m". Portal height = the open road there: 20th percentile of the surface model 4-24 m
+  outside the mouth (or its g if lower), or the deck it runs on to. Inside: distance-weighted between the portals
+  along the tunnel's graph, <= land above - TUNNEL_COVER 6 m (not at the mouths), <= the old depth on vertices
+  under water, grade-limited (lower envelope). tun[i] = dense profile like deck[i]; finish() uses it; a tunnel
+  without a portal in the map keeps the flat guess. The clearance rule lowers such a tunnel locally (lower_tunnel:
+  a cone along the whole tunnel graph), also under another tunnel (stacked tubes were skipped). Ketheltunnel (A4,
+  a land tunnel): was at -3.5 with a 9 m step to the viaduct at its south end; now +2.6 .. +5.5 like the
+  measured approaches. (c) Two roads in one tube (bgt_shared) take one floor: surface.conform also for tunnels,
+  and shared pavement counts for structures too (equal=True). (d) build_tile: the ground over a tube is
+  triangulated on its own (_tunnel_lids: footprint + 0.6 m, 0.3 m clear of open roads; drape_split) and
+  _over_tunnels raises everything in the footprint: one 20 m terrain triangle ran from the land over a shallow
+  tube down to the open carriageway beside it, through the tube. TUNNEL_MIN_HEAD 4.8 -> 5.0.
+  Tools: tools/audit/area/dkplot.py (picture of BGT levels + edges + built parts + sweep crosses: use it first),
+  rd.py, tilepeek.py (what the finished tile has at a point), chain2.sh, snap.sh + MAPCODE (freeze the code for a
+  chain of area builds while editing; cmp.py lists what is new against the BGT map's whole-map sweep). minimaps (27):
+  + bgt_deck, viaduct_over_cutting, tunnel_short_piece, land_tunnel.
+  RESULT (16 areas of 2 x 2 km around the worst tunnel / bridge spots, fresh area builds + Godot lane sweep with the
+  final code; problems / errors (error m); before = the BGT map's whole-map sweep of 2 Dec cut to the box):
+  sum 680 / 178 (1,504 m) -> 516 / 84 (564 m); the OSM-only map there: 665 / 191 (1,660 m). Per area before -> now:
+  Kethelplein 12/4 -> 9/2, A15 Botlek east 8/0 -> 7/0, Maastunnel north 83/14 (72 m) -> 68/9 (84 m), A16 north
+  9/3 -> 9/4, A16 south 31/8 (176 m) -> 20/1, A20 's-Gravelandseweg 52/12 -> 41/8, A16-N209 25/14 -> 25/14 (116 ->
+  92 m), Hartelkruis 25/21 -> 18/12, city centre (Weena, Statentunnel) 156/28 -> 113/5, Botlek A15/A24 13/8 -> 12/9
+  (88 -> 44 m), Terbregseplein 16/8 -> 14/5, Maastunnel south 28/11 -> 28/4, Blaak 183/24 -> 127/4, A24/A20 6/6 ->
+  5/3, N15 19/9 (180 m) -> 14/2, Beneluxtunnel 14/8 -> 6/2. Whole-map numbers: Jessie's next test_map.bat run.
+  REWORK SPOTS (new errors, all 4-8 m): low obstacles at a lane edge on decks / at joints (Botlekweg 417838,5749520;
+  A20 433033,5758228; A16 link 433375,5758081 and 430332,5761008; N209 430142,5760783; Horvathweg 425024,5755130;
+  Van Haarenlaan 424544,5755327; S112 429572,5755684; S100 430199,5755495; A24 414666,5752319; S103 429403,5751895),
+  steps (A20 421918,5756314; A24 414922,5752708; Botlekweg 415024,5752728; Doklaan 429408,5751901), no surface
+  (S121 430479,5751000; A24 416760,5754001 + wall 416740,5754005; Neckarweg 412719,5752000). Known limits: low real
+  headroom where a street crosses a tunnel mouth (Statentunnel 428649,5755220: 4.1 m measured both ways); motorway
+  tunnel approaches still unfitted (Beneluxplein first); deck pavement no road claims (gores, junctions on decks)
+  is not drawn; the land beside a shallow tube shows the tube's side without an outer wall.
 - Deliver `<name>.nlmap` + `<name>.json` to the checkout's `map_data\` with device_commit_files (git-ignored;
   files over the commit limit go SendUserFile -> fileUuid).
 - Game grid (since 2026-11-19) = ETRS89 Transverse Mercator, lon_0 5.5 E, x_0 500000 (terrain.GRID_CRS; works

@@ -146,7 +146,7 @@ def conform(roads, polys, lines, prio, draped=None, log=print, equal=False):
     # vertex the road it shares the real pavement with): a continuous pavement has one height across, so
     # the smaller road follows the bigger one there up to SHARED_DELTA
     shared_pairs = set()
-    if not equal:
+    if True:        # (structures too: two roads on one deck / in one tube, equal=True)
         extra = []
         for k, i in enumerate(draped):
             sh = roads[i].get("bgt_shared")

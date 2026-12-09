@@ -4,7 +4,7 @@ T=$1; A=$2; shift 2
 D=/home/claude/mapwork/$T
 cd /home/claude/my-own-trucking-game
 rm -rf $D; mkdir -p $D/cache
-/tmp/heavy.sh python3 tools/map/build_map.py /home/claude/mapwork/rotterdam_a15.ndjson.gz $D --ahn /home/claude/mapwork/ahn --official /home/claude/mapwork/official_rotterdam.ndjson.gz --bgt /home/claude/mapwork/bgt --stages $D/cache --area $A --name $T --jobs 2 "$@" > $D/out.log 2>&1
+/tmp/heavy.sh python3 ${MAPCODE:-tools/map}/build_map.py /home/claude/mapwork/rotterdam_a15.ndjson.gz $D --ahn /home/claude/mapwork/ahn --official /home/claude/mapwork/official_rotterdam.ndjson.gz --bgt /home/claude/mapwork/bgt --stages $D/cache --area $A --name $T --jobs 2 "$@" > $D/out.log 2>&1
 grep -n "BGT roads\|Traceback\|Error\|Killed" $D/out.log
 cp $D/$T.* map_data/ 2>/dev/null
 E=${A%,*}; N=${A#*,}

@@ -367,7 +367,9 @@ def clearance(B, add, tested):
             hl = float(np.interp(sl, rl["s"], rl["h"]))
             below = _name(rl)
         else:
-            hl = float(B.T.raster(np.array([pt[0]]), np.array([pt[1]]))[0])
+            hl = getattr(B, "_rail_h", {}).get(tuple(pt))
+            if hl is None:
+                hl = float(B.T.raster(np.array([pt[0]]), np.array([pt[1]]))[0])
             below = "railway"
         room = hu - hl
         structural = ru["H"] != 0 or (jl >= 0 and roads[jl]["H"] < 0)

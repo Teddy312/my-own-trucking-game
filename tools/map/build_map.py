@@ -60,6 +60,7 @@ import sys
 import time
 import zlib
 from collections import defaultdict
+import heapq
 
 if os.environ.get("OSM_PYLIB"):
     sys.path.insert(0, os.environ["OSM_PYLIB"])
@@ -256,7 +257,9 @@ C_RAIL = rgb("#b4b9bd")       # steel guardrail beam
 C_POST = rgb("#6c7276")
 MEDIAN_GAP = 1.2           # m: minimum between opposite carriageways' paved edges (barrier room)
 TUNNEL_CLEARANCE = 5.6     # road surface to tunnel roof
-TUNNEL_MIN_HEAD = 4.8      # the roof never comes lower than this above the road, even where the ground
+BGT_DECK_AIR = 2.0         # m above the bare earth: a way without a bridge tag on BGT deck pavement is a deck there
+TUNNEL_COVER = 6.5         # tunnel floor at least this far under the land above it (free height + roof)
+TUNNEL_MIN_HEAD = 5.0      # the roof never comes lower than this above the road, even where the ground
                            # above dips (ditches, canals); it then shows a little above the ground
 PILLAR_SPACING = 35.0
 SLOW_CLS = rules.SLOW
@@ -1073,6 +1076,17 @@ class Builder:
         del old_h
         print(f"  decks: {len(ch) - n_back} follow the bigger deck they join, {n_back} kept their own profile "
               f"(the change would kink them)", flush=True)
+        # ... and in tunnels: two roads in one tube (one real pavement, bgt_shared) have one floor
+        tk = [i for i, r in enumerate(R.roads) if len(r.get("c", ())) >= 2 and r.get("H", 0) < 0
+              and r["cls"] not in SLOW_CLS and "bgt_shared" in r and self.road_polys[i] is not None
+              and not self.road_polys[i].is_empty]
+        tk = sorted(set(tk) | {int(j) for i in tk for j in np.unique(R.roads[i]["bgt_shared"]) if j >= 0
+                               and R.roads[int(j)].get("H", 0) < 0 and len(R.roads[int(j)].get("c", ())) >= 2})
+        if tk:
+            ch = surface.conform(R.roads, self.road_polys, self.road_lines, self.road_prio, draped=tk, equal=True,
+                                 log=lambda m: print(m.replace("surface", "tunnels"), flush=True))
+            for i in ch:
+                self._set_rel(R.roads[i])
         rules.log_counts[("profile", "deck_conform", "roads")] += len(ch) - n_back
         self._decks_over_roads()
         trim_memory("after heights + surfaces")
@@ -2370,12 +2384,173 @@ class Builder:
         cache[i] = out
         return out
 
+    def _tunnel_floors(self, H, gmembers, absval, deck, way_vids, way_s, G):
+        """Tunnel floors from their portals. A tunnel used to lie flat at "lowest ground over it - 8 m"
+        (- 14 m under water): a guess. What IS measured is the road at both mouths: the open approach in
+        its trough (surface model), or the deck it runs on to. The A4 land tunnel (Ketheltunnel) comes out
+        onto a viaduct at +5.5 m and into a trough at +2.6 m at the other end; the guess had it at -3.5 m,
+        with a 9 m step over 20 m to the viaduct and a 300 m trough dug 5 m too deep.
+        Per tunnel (connected tunnel ways): portal height P at every end where an open road carries on;
+        inside, the floor runs between the portals (by distance along the tunnel), but stays TUNNEL_COVER
+        under the land above and under the old depth where the tunnel lies under water, and never
+        steeper than its class's grade. Returns {road: floor profile along its centre line} (like the
+        measured decks; a tunnel without a portal in the map keeps the flat guess)."""
+        roads = self.R.roads
+        ends_of = defaultdict(list)
+        for i, ids in enumerate(way_vids):
+            if len(ids) >= 2 and len(roads[i].get("c", ())) >= 2:
+                ends_of[ids[0]].append((i, 0))
+                ends_of[ids[-1]].append((i, -1))
+        toff = {}
+        n_t = 0
+        moved = []
+        for members in gmembers:
+            if H[members[0]] >= 0 or all(roads[m]["cls"] in SLOW_CLS for m in members):
+                continue
+            mset = set(members)
+            nb = defaultdict(list)
+            vs = set()
+            for m in members:
+                ids, sd = way_vids[m], way_s[m]
+                gr = max(grade_of(roads[m]["cls"]), 0.03)
+                vs.update(ids)
+                for a_, b_, L in zip(ids[:-1], ids[1:], np.diff(sd)):
+                    nb[a_].append((b_, float(L), gr))
+                    nb[b_].append((a_, float(L), gr))
+            portals = {}
+            for v in vs:
+                for j, e_ in ends_of.get(v, ()):
+                    if j in mset or roads[j]["cls"] in SLOW_CLS or H[j] < 0:
+                        continue
+                    rj = roads[j]
+                    if H[j] > 0:
+                        pv = float(deck[j][e_]) if j in deck else float(absval.get(j, G[v]))
+                    else:
+                        dist = rj["s"] if e_ == 0 else rj["s"][-1] - rj["s"]
+                        far = min(24.0, float(rj["s"][-1]))
+                        sel = (dist >= min(4.0, far / 2)) & (dist <= far)
+                        pv = float(np.min(rj["g"][sel])) if sel.any() else float(G[v])
+                        if self.T.dsm is not None and sel.any():
+                            d = self.T.dsm_at(rj["c"][sel, 0], rj["c"][sel, 1])
+                            d = d[np.isfinite(d)]
+                            if len(d) >= 2:
+                                pv = min(pv, float(np.percentile(d, 20)))
+                    portals[v] = min(portals.get(v, 1e9), pv)
+            if not portals:
+                continue                # (cut off by the edge of the map: the old flat guess)
+
+            def spread(src):
+                # {vertex: value} -> lowest of value + grade x distance over the tunnel's own graph
+                best = dict(src)
+                heap = [(x, v) for v, x in src.items()]
+                heapq.heapify(heap)
+                while heap:
+                    x, v = heapq.heappop(heap)
+                    if x != best.get(v):
+                        continue
+                    for u, L, gr in nb[v]:
+                        nx_ = x + L * gr
+                        if nx_ < best.get(u, 1e18):
+                            best[u] = nx_
+                            heapq.heappush(heap, (nx_, u))
+                return best
+
+            def dists(v0):
+                best = {v0: 0.0}
+                heap = [(0.0, v0)]
+                while heap:
+                    x, v = heapq.heappop(heap)
+                    if x != best.get(v):
+                        continue
+                    for u, L, _ in nb[v]:
+                        if x + L < best.get(u, 1e18):
+                            best[u] = x + L
+                            heapq.heappush(heap, (x + L, u))
+                return best
+            num = defaultdict(float)
+            den = defaultdict(float)
+            exact = {}
+            for pv_, P in portals.items():
+                for v, d in dists(pv_).items():
+                    if d < 0.5:
+                        exact[v] = min(exact.get(v, 1e9), P)
+                    else:
+                        num[v] += P / d
+                        den[v] += 1.0 / d
+            vl = sorted(vs)
+            wet = set()
+            if any(H[m] <= -14 for m in members) and self.water_tree is not None:
+                pts = shapely.points(np.array([self._vxy[v] for v in vl]))
+                wet = {vl[k] for k in self.water_tree.query(pts, predicate="within")[0].tolist()}
+                if not wet:             # (water mapped differently: every vertex of the under-water ways)
+                    wet = {v for m in members if H[m] <= -14 for v in way_vids[m]}
+            base = absval[members[0]]
+            # the land over each vertex: the lowest of the way's own ground profile half way to its
+            # neighbours (OSM vertices are far apart in a tunnel; the land between them may dip)
+            land = {}
+            for m in members:
+                rm = roads[m]
+                if len(rm.get("g", ())) != len(rm["s"]) or len(rm["s"]) < 2:
+                    continue
+                f = rm["s"] / max(rm["s"][-1], 1e-6) * way_s[m][-1]
+                ws = np.asarray(way_s[m], float)
+                mid = np.r_[-1e9, (ws[1:] + ws[:-1]) / 2, 1e9]
+                for k_, v in enumerate(way_vids[m]):
+                    sel = (f >= mid[k_]) & (f <= mid[k_ + 1])
+                    if sel.any():
+                        land[v] = min(land.get(v, 1e9), float(rm["g"][sel].min()))
+            cand = {}
+            for v in vl:
+                x = exact[v] if v in exact else (num[v] / den[v] if den[v] > 0 else base)
+                if v not in exact:      # (a mouth is open: no land over it)
+                    x = min(x, min(float(G[v]), land.get(v, 1e9)) - TUNNEL_COVER)
+                if v in wet:
+                    x = min(x, base)
+                cand[v] = x
+            fl = spread(cand)
+            for m in members:
+                rm = roads[m]
+                if len(rm["c"]) < 2:
+                    continue
+                f = rm["s"] / max(rm["s"][-1], 1e-6) * way_s[m][-1]
+                toff[m] = np.interp(f, way_s[m], [fl[v] for v in way_vids[m]])
+            n_t += 1
+            hi = max(fl[v] - base for v in vl)
+            lo = min(fl[v] - base for v in vl)
+            if max(hi, -lo) > 1.5:
+                m0 = max(members, key=lambda m: roads[m]["line"].length)
+                moved.append((roads[m0]["tags"].get("tunnel:name") or roads[m0]["tags"].get("name")
+                              or roads[m0]["tags"].get("ref") or roads[m0]["cls"], round(lo, 1), round(hi, 1),
+                              [round(float(x)) for x in roads[m0]["c"][len(roads[m0]["c"]) // 2]]))
+        if n_t:
+            print(f"  tunnels: {n_t} tunnel floors run between their portals (measured), {len(moved)} more than "
+                  f"1.5 m off the old flat guess", flush=True)
+            for x in sorted(moved, key=lambda x: -max(abs(x[1]), abs(x[2])))[:25]:
+                print("     ", x, flush=True)
+        return toff
+
+    def _rail_height(self, rail, pt):
+        """Height of a railway where a bridge crosses it. Under the deck the bare-earth model has a hole,
+        filled from the cells around it - the bridge's own embankments, metres above the track (a tram
+        line in an underpass "at" +3.6 pushed four A20 decks 4 m up). The track is level over such a
+        distance: its height = the measured ground along the rail on both sides of the hole."""
+        T = self.T
+        s0 = float(rail.project(pt))
+        ss = np.arange(max(0.0, s0 - 80.0), min(float(rail.length), s0 + 80.0) + 1e-6, 2.5)
+        if len(ss) >= 2:
+            P = shapely.get_coordinates(shapely.line_interpolate_point(rail, ss))
+            m = T.measured(P[:, 0], P[:, 1])
+            if int(m.sum()) >= 2:
+                return float(np.interp(s0, ss[m], T.raster(P[m, 0], P[m, 1])))
+        return float(T.raster(np.array([pt.x]), np.array([pt.y]))[0])
+
     def _level_crossings(self, line_tree, rail_tree):
         """Every point where two roads at different layers cross, or a road on a bridge crosses a
         railway: (upper road, lower road or -1 for rail, (e, n), s on upper, s on lower,
         minimum and normal clearance between the two surfaces in metres, by the road rulebook)."""
         roads = self.R.roads
         out = []
+        self._rail_h = {}
         cls_ = [LineString(r["c"]) if len(r["c"]) >= 2 else r["line"] for r in roads]
         layer = [eff_layer(r["tags"]) for r in roads]
         crossed = set()
@@ -2416,6 +2591,7 @@ class Builder:
                         if pt.geom_type == "Point":
                             nn, nm = rules.clearance(r["cls"], rk)
                             out.append((i, -1, (pt.x, pt.y), cls_[i].project(pt), 0.0, nm, nn))
+                            self._rail_h[(pt.x, pt.y)] = self._rail_height(self.R.rails[k], pt)
         if n_stack:
             print(f"  clearance: {n_stack} extra points where a structure runs over / under another road "
                   f"without their centre lines crossing ({len(crossed)} pairs)", flush=True)
@@ -2457,6 +2633,7 @@ class Builder:
                 adj[a_].append((b_, L * g))
                 adj[b_].append((a_, L * g))
         vxy = np.asarray(vxy)
+        self._vxy = vxy
         # ground at OSM vertices: the roads' own ground profiles (averaged where roads share a vertex)
         gsum = np.zeros(len(vxy))
         gcnt = np.zeros(len(vxy))
@@ -2470,6 +2647,32 @@ class Builder:
         line_tree = shapely.STRtree([r["line"] for r in roads])
         rail_tree = shapely.STRtree(self.R.rails) if self.R.rails else None
         H = [self._structure_height(i, r, line_tree, rail_tree) for i, r in enumerate(roads)]
+        # a short tunnel-tagged piece with nothing mapped over it (a way split at a change of asphalt or
+        # lighting, just inside the portal) is part of the tunnel it joins: it was drawn as an open pit
+        tun_at = defaultdict(list)
+        istun = lambda r: r["tags"].get("tunnel") not in (None, "no", "building_passage", "culvert")
+        for i, r in enumerate(roads):
+            if istun(r) and len(r["c"]) >= 2:
+                co = r["line"].coords
+                for p_ in (co[0], co[-1]):
+                    tun_at[(round(p_[0], 1), round(p_[1], 1))].append(i)
+        n_chain = 0
+        for _ in range(4):
+            more = False
+            for lst in tun_at.values():
+                hs = [H[j] for j in lst if H[j] < 0 and roads[j]["cls"] not in SLOW_CLS]
+                if not hs:
+                    continue
+                for j in lst:
+                    if H[j] == 0 and roads[j]["cls"] not in SLOW_CLS:
+                        H[j] = max(hs)
+                        n_chain += 1
+                        more = True
+            if not more:
+                break
+        if n_chain:
+            print(f"  tunnels: {n_chain} short tunnel pieces are part of the tunnel they join "
+                  f"(nothing mapped over them: they were open pits)", flush=True)
 
         def to_c(i, vals):
             """Values at a way's OSM vertices -> its densified centreline."""
@@ -2583,6 +2786,40 @@ class Builder:
         # group of each heuristic structure (raised/lowered together)
         gid = {m: k for k, members in enumerate(group.values()) for m in members}
         gmembers = list(group.values())
+        tun = self._tunnel_floors(H, gmembers, absval, deck, way_vids, way_s, G)
+
+        def lower_tunnel(jl, sl, target):
+            """A tunnel with its own floor profile dips under what needs room above it: down to target
+            at sl along road jl, back up at the road's grade - along the whole tunnel (its other ways too)."""
+            mem = gmembers[gid[jl]]
+            nb_ = defaultdict(list)
+            for m in mem:
+                for a_, b_, L in zip(way_vids[m][:-1], way_vids[m][1:], np.diff(way_s[m])):
+                    nb_[a_].append((b_, float(L)))
+                    nb_[b_].append((a_, float(L)))
+            Sl = sl / max(roads[jl]["s"][-1], 1e-6) * way_s[jl][-1]
+            best = {v: abs(float(way_s[jl][k]) - Sl) for k, v in enumerate(way_vids[jl])}
+            heap = [(d_, v) for v, d_ in best.items()]
+            heapq.heapify(heap)
+            while heap:
+                d_, v = heapq.heappop(heap)
+                if d_ != best.get(v):
+                    continue
+                for u, L in nb_[v]:
+                    if d_ + L < best.get(u, 1e18):
+                        best[u] = d_ + L
+                        heapq.heappush(heap, (d_ + L, u))
+            for m in mem:
+                if m not in tun:
+                    continue
+                rm = roads[m]
+                gr_ = max(grade_of(rm["cls"]), 0.03)
+                if m == jl:
+                    d = np.abs(rm["s"] - sl)
+                else:
+                    S_ = rm["s"] / max(rm["s"][-1], 1e-6) * way_s[m][-1]
+                    d = np.min([best.get(v, 1e9) + np.abs(S_ - way_s[m][k]) for k, v in enumerate(way_vids[m])], axis=0)
+                tun[m] = np.minimum(tun[m], target + gr_ * np.maximum(0.0, d - 12.0))
 
         def finish():
             fixed_up, fixed_dn = {}, {}
@@ -2595,10 +2832,11 @@ class Builder:
                     for v, x in zip(way_vids[i], vals):
                         fixed_up[v] = max(fixed_up.get(v, -1e9), float(x))
                 elif h < 0:
-                    for v in way_vids[i]:
+                    vals = at_osm(i, tun[i]) if i in tun else None
+                    for k_, v in enumerate(way_vids[i]):
                         if slow_i and v in nonslow_v:
                             continue
-                        fixed_dn[v] = min(fixed_dn.get(v, 1e9), absval[i])
+                        fixed_dn[v] = min(fixed_dn.get(v, 1e9), float(vals[k_]) if vals is not None else absval[i])
 
             def propagate(fixed, sign, blocked=()):
                 # sign +1: ramps down from decks; -1: ramps up from tunnels
@@ -2712,6 +2950,8 @@ class Builder:
                 r["H"] = H[i]
                 if i in deck:
                     r["h"] = deck[i]
+                elif i in tun:
+                    r["h"] = tun[i].copy()
                 elif H[i] != 0:
                     r["h"] = to_c(i, hv)
                 elif len(r["c"]) >= 2:
@@ -2773,6 +3013,10 @@ class Builder:
                 wd_ = self._water_deck(r)
                 if wd_ is not None and H[i] >= 0:
                     r["built"] = r["built"] | wd_
+                r["H"] = H[i]
+                bd_ = self._bgt_deck(r, rel)
+                if bd_ is not None:
+                    r["built"] = r["built"] | bd_
                 r["elev"] = bool(r["built"].any())
                 elevated += r["elev"]
             return elevated
@@ -2818,7 +3062,11 @@ class Builder:
                     rl = roads[jl]
                     hl = float(np.interp(sl, rl["s"], rl["h"]))
                 else:
-                    hl = float(self.T.raster(np.array([pt[0]]), np.array([pt[1]]))[0])
+                    hl = self._rail_h.get(pt)
+                    if hl is None:
+                        hl = float(self.T.raster(np.array([pt[0]]), np.array([pt[1]]))[0])
+                    if iu in measured and need - (hu - hl) > 1.5:
+                        continue              # the surface model saw this deck: the track height is the unknown
                 short = need - (hu - hl)
                 if short <= 0.05 or short > 12.0:
                     continue                  # fine, or nonsense data: left to the checking pass
@@ -2876,11 +3124,16 @@ class Builder:
                         for m in gmembers[gid[iu]]:
                             absval[m] += short + 0.05
                 elif jl >= 0 and H[jl] < 0:
-                    if abs(hu - float(np.interp(su, ru["s"], ru["g"]))) > 0.5 and roads[jl]["cls"] not in SLOW_CLS:
+                    if H[iu] == 0 and abs(hu - float(np.interp(su, ru["s"], ru["g"]))) > 0.5 \
+                            and roads[jl]["cls"] not in SLOW_CLS:
                         continue              # the road above dips with the tunnel: lowering won't help
-                        # (a cycle / foot tunnel's ramps don't move roads, so it can always go deeper)
-                    for m in gmembers[gid[jl]]:
-                        absval[m] -= short + 0.05
+                        # (a cycle / foot tunnel's ramps don't move roads, so it can always go deeper;
+                        # a tunnel over a tunnel - stacked tubes - is a structure: the lower one dips)
+                    if jl in tun:
+                        lower_tunnel(jl, sl, hl - short - 0.05)
+                    else:
+                        for m in gmembers[gid[jl]]:
+                            absval[m] -= short + 0.05
                 else:
                     continue
                 adjusted.add(key)
@@ -2929,6 +3182,7 @@ class Builder:
         print(f"  {len(raised)} bridge decks raised to their lower end (narrow decks)", flush=True)
         for x in sorted(raised, key=lambda x: -x[3])[:40]:
             print("     ", x, flush=True)
+        self._vxy = None            # (only for _tunnel_floors; not into the checkpoints)
         self._profile_pass()
 
     def _bridges_over_water(self):
@@ -3040,6 +3294,21 @@ class Builder:
         return (reld >= DEEP_BRIDGE) & (np.abs(rel) >= LOW_RAMP)
 
     @staticmethod
+    def _bgt_deck(r, rel):
+        """Per vertex: the real pavement there lies on a structure (BGT level > 0), so it is a deck - also
+        near the abutments and over the edges of the road below, where the bare-earth model can't tell:
+        under a bridge it has a hole, filled from the embankments around it, so "air below" came out
+        under 2 m there and the deck was drawn as a solid embankment across the road underneath.
+        Bridge-tagged roads: wherever the BGT has deck pavement (the terrain is kept under the slab,
+        _under_decks); untagged ones only with BGT_DECK_AIR of air below. None = no BGT fit."""
+        lv = r.get("bgt_lev")
+        if lv is None or r.get("H", 0) < 0 or len(lv) != len(rel) or "bgt_valid" not in r:
+            return None
+        reld = np.asarray(r["h"]) - r["gd"] if len(r.get("gd", ())) == len(rel) else np.asarray(rel)
+        on = (np.asarray(lv) > 0) & (np.asarray(lv) < 90) & np.asarray(r["bgt_valid"], bool)
+        return on if r.get("H", 0) > 0 else on & (reld >= BGT_DECK_AIR)
+
+    @staticmethod
     def _offgrade(r, tol=0.3):
         """True when the road leaves its ground profile somewhere (structure, ramp, trough)."""
         rel = r.get("rel", ())
@@ -3058,6 +3327,9 @@ class Builder:
             wd_ = Builder._water_deck(r)
             if wd_ is not None and r.get("H", 0) >= 0:
                 r["built"] = r["built"] | wd_
+            bd_ = Builder._bgt_deck(r, rel)
+            if bd_ is not None:
+                r["built"] = r["built"] | bd_
             r["elev"] = bool(r["built"].any())
 
     def _grade_network(self, users, no_raise, margin):
@@ -3474,6 +3746,17 @@ class Builder:
             seg_info = []          # (dist, seglen, cm0, d, z0, z1, deep): piers may slide along deep spans
             piers = []             # requested piers (dist along, offset across, width share)
             dup = self._drawn_by_other(i, r, left, right, z)
+            # real pavement (BGT) shared with a parallel road on that side: one deck / one tube, so no
+            # parapet or tunnel wall between the two roads; and real deck edges need no extra kerb strip
+            op = r.get("bgt_open")
+            open_ = {1: self._pad_ends(r, op[0]), -1: self._pad_ends(r, op[1])} if op is not None else None
+            # (real deck edges: the parapet stands DECK_M beyond the LANES, not beyond the real edge - a kerb
+            # strip of at least 0.15 m; lanes that fill the real pavement still get their 0.5 m)
+            mgl = mgr = np.full(len(left), DECK_M)
+            if "bgt_lr" in r and r["cls"] in RANK and r["oneway"]:
+                sl_, sr_ = self._shoulder_profile(r)
+                mgl = self._pad_ends(r, np.maximum(0.15, DECK_M - sl_ * r["fade"]))
+                mgr = self._pad_ends(r, np.maximum(0.15, DECK_M - sr_ * r["fade"]))
             for k in range(len(left) - 1):
                 L0, L1, R0, R1 = left[k], left[k + 1], right[k], right[k + 1]
                 z0, z1 = z[k], z[k + 1]
@@ -3497,8 +3780,8 @@ class Builder:
                 deep = (not is_tunnel) and bool(bl[k] and bl[k + 1])
                 ground = not deep and not is_tunnel
                 if deep and DECK_M > 0:      # a deck carries a kerb strip between the lane edge and the parapet
-                    L0, L1 = L0 + nv[k] * DECK_M, L1 + nv[k + 1] * DECK_M
-                    R0, R1 = R0 - nv[k] * DECK_M, R1 - nv[k + 1] * DECK_M
+                    L0, L1 = L0 + nv[k] * mgl[k], L1 + nv[k + 1] * mgl[k + 1]
+                    R0, R1 = R0 - nv[k] * mgr[k], R1 - nv[k + 1] * mgr[k + 1]
                 bin_ = self.elev_by_tile[tile]
                 if ground:
                     if r["elev"]:
@@ -3545,6 +3828,8 @@ class Builder:
                     t0_, t1_ = z0 + PARAPET, z1 + PARAPET
                     prof = "cycle_bridge_edge" if r["cls"] in SLOW_CLS else "viaduct_edge"
                     for side, P0, P1, out in ((1, L0, L1, nl), (-1, R0, R1, -nl)):
+                        if open_ is not None and open_[side][k] and open_[side][k + 1]:
+                            continue
                         inner = np.array([[*P0, z0], [*P1, z1], [*P1, t1_], [*P0, t0_]])
                         EP = np.array([P0, P1])
                         EZ = np.array([z0 + yoff, z1 + yoff])
@@ -3564,7 +3849,9 @@ class Builder:
                             piers.append((next_pillar, o, width / len(offs)))
                         next_pillar += PILLAR_SPACING
                 elif is_tunnel:
-                    for P0, P1, inward, ga in ((L0, L1, -nl, gl), (R0, R1, nl, gr)):
+                    for side, P0, P1, inward, ga in ((1, L0, L1, -nl, gl), (-1, R0, R1, nl, gr)):
+                        if open_ is not None and open_[side][k] and open_[side][k + 1]:
+                            continue
                         top0 = max(min(z0 + TUNNEL_CLEARANCE, ga[k] - 0.1), z0 + TUNNEL_MIN_HEAD)
                         top1 = max(min(z1 + TUNNEL_CLEARANCE, ga[k + 1] - 0.1), z1 + TUNNEL_MIN_HEAD)
                         wall = np.array([[*P0, z0 - 0.05], [*P1, z1 - 0.05], [*P1, top1], [*P0, top0]])
@@ -4564,7 +4851,7 @@ class Builder:
         ids = sorted(set(self.road_tree.query(tb, predicate="intersects").tolist()) | {i for i, _ in low})
         remap = {g: k for k, g in enumerate(ids)}
         J.R = Region.__new__(Region)
-        J.R.roads = [{k: self.R.roads[i].get(k) for k in ("c", "cls", "elev", "h", "s", "H", "width")} for i in ids]
+        J.R.roads = [{k: self.R.roads[i].get(k) for k in ("c", "cls", "elev", "h", "s", "H", "width", "built")} for i in ids]
         J.road_polys = [self.road_polys[i] for i in ids]
         J.road_lines = self.road_lines[ids] if ids else np.array([], dtype=object)
         J.road_prio = self.road_prio[ids] if ids else np.zeros(0, dtype=np.int64)
@@ -4727,6 +5014,7 @@ class Builder:
                 pp = shapely.points(pts)
                 self._fit_terrain(pts, pp, h, np.ones(len(pts), bool))
                 self._over_tunnels(pp, h, nat, np.ones(len(pts), bool))
+                self._under_decks(pp, h, np.ones(len(pts), bool))
             yard_heights(yards, pts, h, np.zeros(len(pts), bool))
             return h
         pp = shapely.points(pts)
@@ -4747,6 +5035,7 @@ class Builder:
         if not on_road.any():
             self._fit_terrain(pts, pp, h, ~on_road)
             self._over_tunnels(pp, h, nat, ~on_road)
+            self._under_decks(pp, h, ~on_road)
             yard_heights(yards, pts, h, on_road)
             return h
         h[on_road] = hr[on_road]
@@ -4754,6 +5043,7 @@ class Builder:
         self._fit_terrain(pts, pp, h, ~on_road)
         yard_heights(yards, pts, h, on_road)
         self._over_tunnels(pp, h, nat, ~on_road)
+        self._under_decks(pp, h, ~on_road)
         return h
 
     def _fit_terrain(self, pts, pp, h, free):
@@ -4787,6 +5077,22 @@ class Builder:
         out[bad] = (lo[bad] + hi[bad]) / 2.0
         h[ci] = out
 
+    def _tunnel_lids(self, tb):
+        """Footprints (+ walls) of the road tunnels in this tile, or None."""
+        idx = [k for k, r in enumerate(self.R.roads) if r.get("elev") and r.get("H", 0) < 0
+               and r.get("cls") not in SLOW_CLS and len(r.get("s", ())) >= 2
+               and self.road_polys[k] is not None and not self.road_polys[k].is_empty
+               and self.road_polys[k].intersects(tb)]
+        if not idx:
+            return None
+        try:
+            u = shapely.union_all(shapely.buffer(shapely.make_valid(
+                np.array([self.road_polys[k] for k in idx], dtype=object)), 0.6, quad_segs=1), grid_size=SNAP)
+            u = shapely.intersection(u, tb, grid_size=SNAP)
+        except shapely.errors.GEOSException:
+            return None
+        return None if u.is_empty else u
+
     def _over_tunnels(self, pp, h, nat, free):
         """The terrain over a tunnel stays above its roof (road + TUNNEL_MIN_HEAD + 0.3 m): where the
         land above dips (ditches, low polder) the ground mesh otherwise ran through the tunnel (the
@@ -4816,8 +5122,37 @@ class Builder:
             base = np.interp(sl, r["s"], r["h"])
             # only what lies above the tube (by the natural ground, before any bank was fitted): ground
             # at the tunnel's own level (the trough of the next carriageway) is beside it, not over it
-            over = nat[m] > base + 2.5
+            # - but whatever lies in the tube's own footprint (+ its walls) IS over it
+            over = (nat[m] > base + 2.5) | (shapely.distance(self.road_polys[k], pp[m]) <= 0.65)
             h[m] = np.where(over, np.maximum(h[m], base + TUNNEL_MIN_HEAD + 0.3), h[m])
+
+    def _under_decks(self, pp, h, free):
+        """The terrain under a deck stays below its slab. Under a bridge the bare-earth model has a hole
+        that was filled from the embankments around it, so near the abutments the "ground" came out at
+        deck level and showed through the deck (decks start at the real bridge joint now, where the BGT
+        has deck pavement, not where the filled ground happens to lie 2 m lower)."""
+        if not hasattr(self, "_dk"):
+            idx = [k for k, r in enumerate(self.R.roads) if r.get("elev") and r.get("H", 0) >= 0
+                   and len(r.get("s", ())) >= 2 and r.get("built") is not None
+                   and self.road_polys[k] is not None and not self.road_polys[k].is_empty]
+            self._dk = (idx, shapely.STRtree([self.road_polys[k] for k in idx]) if idx else None)
+        idx, tree = self._dk
+        if tree is None or not len(pp):
+            return
+        pi, ti = tree.query(pp, predicate="within")
+        if not len(pi):
+            return
+        for j in np.unique(ti):
+            k = idx[j]
+            r = self.R.roads[k]
+            m = pi[ti == j]
+            m = m[free[m]]
+            if not len(m):
+                continue
+            sl = shapely.line_locate_point(self.road_lines[k], pp[m])
+            on = np.interp(sl, r["s"], np.asarray(r["built"], float)) > 0.99
+            base = np.interp(sl, r["s"], r["h"]) - DECK_THICKNESS - 0.1
+            h[m] = np.where(on, np.minimum(h[m], base), h[m])
 
     def _embankments(self, pts, pp, h, on_road):
         """Next to at-grade roads, where AHN measured no ground (sand bodies, embankments it
@@ -5001,6 +5336,37 @@ class Builder:
                     layers.append((colour, unary_union([h.intersection(tb) for h in hits])))
         tri_sets = []
         remaining = land
+        # break lines along the tunnels: the ground over a tube is triangulated on its own, so the land
+        # above keeps clear of it right up to its walls (_over_tunnels sets the heights). Without them one
+        # big triangle ran from the land over a shallow tunnel down to the open carriageway beside it -
+        # straight through the tube (A4 Ketheltunnel, where one carriageway is covered and the other not)
+        lid_u = self._tunnel_lids(tb)
+        if lid_u is not None and road_u is not None and not road_u.is_empty:
+            # (0.3 m clear of the open roads beside / over the tube: their edge keeps the road's height, the
+            # lid's edge the land's - the strip between is the face of the tunnel wall)
+            try:
+                lid_u = shapely.difference(lid_u, road_u.buffer(0.3, quad_segs=1), grid_size=SNAP)
+                if lid_u.is_empty:
+                    lid_u = None
+            except shapely.errors.GEOSException:
+                lid_u = None
+
+        def drape_split(g_):
+            if lid_u is None or not g_.intersects(lid_u):
+                return self._drape(g_, grid)
+            try:
+                a_ = shapely.intersection(g_, lid_u, grid_size=SNAP)
+                b_ = shapely.difference(g_, lid_u, grid_size=SNAP)
+            except shapely.errors.GEOSException:
+                return self._drape(g_, grid)
+            out_ = []
+            for q_ in (a_, b_):
+                ps_ = [p_ for p_ in polys_of(q_) if p_.area > 0.01]
+                if ps_:
+                    t_ = self._drape(MultiPolygon(ps_), grid)
+                    if len(t_):
+                        out_.append(t_)
+            return np.concatenate(out_) if out_ else np.zeros((0, 3, 2))
         if land_polys:
             for colour, g in layers:
                 if remaining.is_empty:
@@ -5017,7 +5383,7 @@ class Builder:
                 g = MultiPolygon([p for p in polys_of(g) if p.area > 0.01]) if polys_of(g) else Polygon()
                 if g.is_empty:
                     continue
-                tri_sets.append((colour, self._drape(g, grid)))
+                tri_sets.append((colour, drape_split(g)))
                 try:
                     remaining = shapely.difference(remaining, g, grid_size=SNAP)
                     if remaining.geom_type == "GeometryCollection":     # drop line/point slivers
@@ -5026,7 +5392,7 @@ class Builder:
                 except shapely.errors.GEOSException:
                     pass
             if not remaining.is_empty:
-                tri_sets.append((C_LAND, self._drape(remaining, grid)))
+                tri_sets.append((C_LAND, drape_split(remaining)))
         allt = [t for _, t in tri_sets if len(t)]
         if allt:
             cat = np.concatenate(allt).reshape(-1, 2)
