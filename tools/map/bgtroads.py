@@ -91,6 +91,16 @@ def _clean(g):
         out = out.buffer(0)
     if not out.is_valid:
         out = out.buffer(0.01, quad_segs=1).buffer(-0.01, quad_segs=1)
+    # one 1 mm grid for every surface: edges of neighbouring roads cut from the same BGT pieces were a hair
+    # apart, and unions of them threw "non-noded intersection" (two full builds stopped on it, 11 Dec)
+    try:
+        snapped = shapely.set_precision(out, 0.001)
+        ps = shapely.get_parts(snapped)
+        ps = ps[np.isin(shapely.get_type_id(ps), (3, 6))]
+        if len(ps):
+            out = shapely.union_all(ps) if len(ps) > 1 else ps[0]
+    except shapely.errors.GEOSException:
+        pass
     return out
 
 

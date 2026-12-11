@@ -311,6 +311,30 @@ def _swept_poly(pts, node):
     return shapely.union_all(shapely.make_valid(rects))
 
 
+def _robust_union(parts, area, fail):
+    """Union of the road surfaces around a junction, clipped to the area, + 0.05 m. GEOS can throw on the
+    real (BGT) outlines ("non-noded intersection", "free hole": two full builds stopped on it on 11 Dec), so
+    on an error it retries on made-valid parts snapped to 1 cm, then 5 cm, then unions them one by one
+    skipping any that still fail."""
+    try:
+        return shapely.intersection(shapely.union_all(parts), area).buffer(0.05)
+    except shapely.errors.GEOSException:
+        fail[0] += 1
+    for grid in (0.01, 0.05):
+        try:
+            ps = [shapely.make_valid(shapely.set_precision(shapely.make_valid(p), grid)) for p in parts]
+            return shapely.intersection(shapely.union_all(ps, grid_size=grid), area, grid_size=grid).buffer(0.05)
+        except shapely.errors.GEOSException:
+            continue
+    u = shapely.Polygon()
+    for p in parts:
+        try:
+            u = shapely.union(u, shapely.intersection(shapely.make_valid(p).buffer(0), area))
+        except shapely.errors.GEOSException:
+            pass
+    return u.buffer(0.05)
+
+
 def _safe_paving(sp, area, surf, bld_tree, bld):
     """Swept area to pave: (swept outline + 0.3 m) inside the junction area, minus the surface and the
     buildings (+ 0.5 m). GEOS can fail on the real (BGT) outlines ("unable to assign free hole to a shell",
@@ -368,12 +392,10 @@ def run(B, pave=False):
             node = np.asarray(J["p"])
             area = Point(node).buffer(NEAR + 15)
             near = road_tree.query(area)
-            surf = shapely.union_all([B.road_polys[i] for i in near])
+            parts = [B.road_polys[i] for i in near]
             if extra_tree is not None:
-                ex = extra_tree.query(area)
-                if len(ex):
-                    surf = shapely.union_all([surf] + [extra[i] for i in ex])
-            surf = shapely.intersection(surf, area).buffer(0.05)
+                parts += [extra[i] for i in extra_tree.query(area)]
+            surf = _robust_union(parts, area, geos_fail)
             shapely.prepare(surf)
             for t in by_j[ji]:
                 best = None
@@ -414,7 +436,7 @@ def run(B, pave=False):
                             big = t[1]["road"] if RANKS.get(ri_["cls"], 0) >= RANKS.get(ro_["cls"], 0) else t[2]["road"]
                             try:
                                 newp = shapely.make_valid(B.road_polys[big].union(add))
-                                surf = shapely.union_all([surf, add])
+                                surf = _robust_union([surf, add.buffer(0.05)], area, geos_fail)
                             except shapely.errors.GEOSException:
                                 geos_fail[0] += 1
                             else:
