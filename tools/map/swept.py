@@ -311,6 +311,26 @@ def _swept_poly(pts, node):
     return shapely.union_all(shapely.make_valid(rects))
 
 
+def _safe_paving(sp, area, surf, bld_tree, bld):
+    """Swept area to pave: (swept outline + 0.3 m) inside the junction area, minus the surface and the
+    buildings (+ 0.5 m). GEOS can fail on the real (BGT) outlines ("unable to assign free hole to a shell",
+    a full build stopped on it on 11 Dec): retry on made-valid inputs snapped to 1 cm, else None (that
+    corner is left unpaved and stays a "swept" problem)."""
+    for grid in (None, 0.01):
+        try:
+            a, s_ = (area, surf) if grid is None else (shapely.make_valid(area), shapely.make_valid(surf))
+            kw = {} if grid is None else {"grid_size": grid}
+            add = shapely.difference(shapely.intersection(sp.buffer(0.3), a, **kw), s_, **kw)
+            if bld_tree is not None and not add.is_empty:
+                hit = bld_tree.query(add)
+                if len(hit):
+                    add = shapely.difference(add, shapely.union_all([bld[i] for i in hit]).buffer(0.5), **kw)
+            return shapely.make_valid(add)
+        except shapely.errors.GEOSException:
+            continue
+    return None
+
+
 def run(B, pave=False):
     """pave=True (map build, before the road tree): where the best line between two main roads
     (PAVE classes) leaves the pavement, the part of the rig's swept area outside it is paved onto the
@@ -319,6 +339,7 @@ def run(B, pave=False):
     (swinging wide there is normal) and stay on the list."""
     roads = B.R.roads
     paved = []
+    geos_fail = [0]
     if pave:
         road_tree = shapely.STRtree(B.road_polys)
         bld = [b[0] for b in B.R.buildings]
@@ -386,21 +407,25 @@ def run(B, pave=False):
                 if pave and off > (BGT_PAVE if both_bgt else 0.3) and ri_["cls"] in PAVE and ro_["cls"] in PAVE:
                     sp = _swept_poly(pts[k + bc], node)
                     if sp is not None:
-                        add = shapely.intersection(sp.buffer(0.3), area).difference(surf)
-                        if bld_tree is not None and not add.is_empty:
-                            hit = bld_tree.query(add)
-                            if len(hit):
-                                add = add.difference(shapely.union_all([bld[i] for i in hit]).buffer(0.5))
-                        if not add.is_empty and add.area < 400.0:
+                        add = _safe_paving(sp, area, surf, bld_tree, bld)
+                        if add is None:
+                            geos_fail[0] += 1
+                        elif not add.is_empty and add.area < 400.0:
                             big = t[1]["road"] if RANKS.get(ri_["cls"], 0) >= RANKS.get(ro_["cls"], 0) else t[2]["road"]
-                            B.road_polys[big] = shapely.make_valid(B.road_polys[big].union(add))
-                            surf = shapely.union_all([surf, add])
-                            paved.append((ji, big, float(add.area), off))
-                            off, wp = 0.0, None
+                            try:
+                                newp = shapely.make_valid(B.road_polys[big].union(add))
+                                surf = shapely.union_all([surf, add])
+                            except shapely.errors.GEOSException:
+                                geos_fail[0] += 1
+                            else:
+                                B.road_polys[big] = newp
+                                paved.append((ji, big, float(add.area), off))
+                                off, wp = 0.0, None
                 k += nc
                 res.append((ji, t[1], t[2], t[3], off, onc, wp))
     probs, stats = [], {"turns": len(res), "skipped": skipped[0], "off_0.5": 0, "off_1.0": 0, "oncoming_1.0": 0,
-                        "paved": len(paved), "paved_m2": round(sum(p[2] for p in paved))}
+                        "paved": len(paved), "paved_m2": round(sum(p[2] for p in paved)),
+                        "geometry_errors": geos_fail[0]}
     for ji, gi, go, kind, off, onc, wp in res:
         ri, ro = roads[gi["road"]], roads[go["road"]]
         main = ri["cls"] in MAIN and ro["cls"] in MAIN
