@@ -74,7 +74,7 @@ set "SWEEP_NORMAL=1"
 if "%DO_NORMAL%"=="0" if "%DO_TRIAL%"=="1" if exist "%OUT%\rotterdam_a15_osm.sweep.json" set "SWEEP_NORMAL=0"
 if "%SWEEP_NORMAL%"=="1" (
     echo.
-    echo [3/5] Lane sweep of the baseline (OSM-only) map ...
+    echo [3/5] Lane sweep of the baseline (OSM-only^) map ...
     echo [3/5] sweep baseline %TIME% >> "%LOG%"
     if exist "%OUT%\rotterdam_a15_osm.sweep.json" del "%OUT%\rotterdam_a15_osm.sweep.json"
     start "" /wait /b "%GODOT%" --headless --path "%GAME%" --fixed-fps 60 --log-file "%OUT%\rotterdam_a15_osm.sweep.log" res://tests/lane_sweep_test.tscn -- map=rotterdam_a15_osm out=res://map_data/rotterdam_a15_osm.sweep.json
@@ -83,7 +83,7 @@ if "%SWEEP_NORMAL%"=="1" (
         goto failed
     )
 ) else (
-    echo [3/5] Lane sweep of the baseline (OSM-only) map: reusing the last one
+    echo [3/5] Lane sweep of the baseline (OSM-only^) map: reusing the last one
 )
 
 echo.
