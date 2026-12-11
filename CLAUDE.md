@@ -281,6 +281,19 @@ When the user reports a bug:
   headroom where a street crosses a tunnel mouth (Statentunnel 428649,5755220: 4.1 m measured both ways); motorway
   tunnel approaches still unfitted (Beneluxplein first); deck pavement no road claims (gores, junctions on decks)
   is not drawn; the land beside a shallow tube shows the tube's side without an outer wall.
+- Fourth whole-map test_map run (Jessie's PC, 2026-12-11, code a2c3727 = round 4 + GEOS fixes; game map build 26 min,
+  peak 11.6 GB): lane sweep OSM-only baseline 1,650 problems / 211 errors (2,016 m) vs BGT game map 1,656 / 157 errors
+  (1,012 m). Vs 2 Dec (code 1fc3644): baseline 1,847 / 300 (2,440 m) -> 1,650 / 211, game map 1,952 / 265 (2,020 m)
+  -> 1,656 / 157 (1,012 m): error length halved. Game map errors by kind: obstacle 71 (516 m), surface_step 60 (320 m),
+  kit 12, no_surface 11, headroom 3. By place: joints 80, plain 49, junction 19, narrow 7. Warnings higher (narrow 160
+  -> 203, obstacle 716 -> 804: real narrow town streets). Build checks 2 Dec -> now: marking errors 44 -> 31, surface
+  42 -> 31, joints 5 -> 4, BUT clearance 13 -> 38 (baseline 36 too: generic). Nearly all are bridges over RAIL whose
+  rail height now comes from Builder._rail_height (measured ground along the rail) and come out ~0-1.5 m below the
+  deck (Teugeweg 428383,5759345, Gust Romijnbrug 428220,5751073, Zaagmolenbrug 430426,5756422, Mathenesserbrug
+  427307,5754573, Joppepad 423757,5757415 ...) plus S100 / S103 Droogleever Fortuynplein 428840,5753570: NEXT to
+  look at (rail on its own embankment / viaduct beside the hole? or the decks that are no longer raised for a rail).
+  The sweep can't see rail headroom, so the game map is not worse to drive there. test_map.bat fix: echo lines
+  inside if blocks need ^) (the run stopped silently after the build).
 - Deliver `<name>.nlmap` + `<name>.json` to the checkout's `map_data\` with device_commit_files (git-ignored;
   files over the commit limit go SendUserFile -> fileUuid).
 - Game grid (since 2026-11-19) = ETRS89 Transverse Mercator, lon_0 5.5 E, x_0 500000 (terrain.GRID_CRS; works
