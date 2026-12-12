@@ -85,6 +85,7 @@ import drivespace  # noqa: E402
 import buildings  # noqa: E402
 import report  # noqa: E402
 import bgtroads  # noqa: E402
+import heights  # noqa: E402
 _tr = Transformer.from_crs(4326, GRID_CRS, always_xy=True)
 
 # ---------------------------------------------------------------- palette (sRGB)
@@ -770,6 +771,7 @@ class Region:
         self.roads = []        # dict(line, width, lanes, oneway, cls, tags, id)
         self.rails = []        # LineString
         self.rail_kinds = []   # parallel to rails: "tram" or "rail" (clearance over it)
+        self.rail_layers = []  # parallel to rails: its OSM layer (a tram on the bridge it shares with a road)
         self.buildings = []    # (Polygon, height, colour)
         self.turbines = []     # (E, N, height)
         self.signals = []      # (E, N) of highway=traffic_signals nodes (junction templates)
@@ -962,6 +964,7 @@ def _load_way(R, o, t):
     if rw in ("rail", "light_rail", "tram", "narrow_gauge", "preserved") and t.get("tunnel") != "yes":
         R.rails.append(LineString(proj(o["c"])))
         R.rail_kinds.append("tram" if rw == "tram" else "rail")
+        R.rail_layers.append(eff_layer(t))
         return
     ww = t.get("waterway")
     if ww in WATERWAY_WIDTH and t.get("tunnel") is None and t.get("layer", "0")[:1] != "-":
@@ -2583,7 +2586,10 @@ class Builder:
                     out.append((iu, jl, (pt.x, pt.y), cls_[iu].project(pt), cls_[jl].project(pt), nm, nn))
                     n_stack += 1
             if rail_tree is not None and layer[i] > 0:
+                rlay = getattr(self.R, "rail_layers", None)
                 for k in rail_tree.query(r["line"], predicate="crosses"):
+                    if rlay and k < len(rlay) and rlay[k] >= layer[i]:
+                        continue        # the track lies on this deck (a tram on the road's bridge)
                     x = r["line"].intersection(self.R.rails[k])
                     kinds = getattr(self.R, "rail_kinds", None)
                     rk = kinds[k] if kinds and k < len(kinds) else "rail"
@@ -2745,6 +2751,26 @@ class Builder:
             return len(shift_end)
 
         join_decks("mean")
+        if os.environ.get("NLMAP_HEIGHTS", "old") == "new":
+            # ONE height calculation (tools/map/heights.py, plan step 3) instead of everything below and
+            # _profile_pass: the inputs are the same (ground profiles, measured decks, crossings, rail heights)
+            crossings = self._level_crossings(line_tree, rail_tree)
+            self._crossings = crossings
+            heights.solve(self, H, deck, locked, crossings, way_vids, way_s, G, SLOW_CLS, grade_of)
+            for r in roads:
+                self._set_rel(r)
+                if "built" not in r or len(r["built"]) != len(r["h"]):
+                    r["rel"] = np.zeros(len(r["h"]))
+                    r["built"] = np.zeros(len(r["h"]), bool)
+                    r["elev"] = False
+            self._clearance_fixed = 0
+            self._measured, self._moved = set(deck) - locked, {}
+            self._vxy = None
+            nb = sum(1 for h in H if h > 0)
+            print(f"  heights: {nb} bridge ways ({len(deck)} with measured deck), {sum(1 for h in H if h < 0)} tunnel "
+                  f"ways, {sum(1 for r in roads if r.get('elev'))} elevated/sunken ways ({time.time() - t0:.0f}s)",
+                  flush=True)
+            return
         # the rest: connected structure pieces share one heuristic height
         parent = list(range(len(roads)))
 
@@ -5749,9 +5775,11 @@ def clip_region(R, area, margin=1500.0):
     n_before = len(R.roads)
     R.roads = keep(R.roads, lambda r: r["line"])
     if R.rails:
-        pairs = keep(list(zip(R.rails, R.rail_kinds)), lambda x: x[0])
+        lay = getattr(R, "rail_layers", None) or [0] * len(R.rails)
+        pairs = keep(list(zip(R.rails, R.rail_kinds, lay)), lambda x: x[0])
         R.rails = [x[0] for x in pairs]
         R.rail_kinds = [x[1] for x in pairs]
+        R.rail_layers = [x[2] for x in pairs]
     R.water = keep(R.water)
     R.waterlines = keep(R.waterlines, lambda x: x[0])
     R.land_extra = keep(R.land_extra)
@@ -5817,11 +5845,14 @@ def main():
     ap.add_argument("--bgt", help="folder with the BGT extract (default <game root>/data/bgt; 'none' = don't use)")
     ap.add_argument("--bgt-roads", dest="bgt_roads", action="store_true", default=True,
                     help="road surfaces from the BGT pavement (bgtroads.py); on by default since 2026-12-02")
+    ap.add_argument("--heights", choices=("old", "new"), default=os.environ.get("NLMAP_HEIGHTS", "old"),
+                    help="new = one height calculation (tools/map/heights.py, a trial); old = the chain of passes")
     ap.add_argument("--no-bgt-roads", dest="bgt_roads", action="store_false",
                     help="old road surfaces from OSM + the rulebook only (the comparison baseline)")
     ap.add_argument("--official", help="official road data extract (default <game root>/data/official_rotterdam.ndjson.gz,"
                                        " from tools/map/extract_official.bat); 'none' = OSM only")
     args = ap.parse_args()
+    os.environ["NLMAP_HEIGHTS"] = args.heights
     if not args.name:
         args.name = "rotterdam_a15" + ("_area" if args.area else "")
 

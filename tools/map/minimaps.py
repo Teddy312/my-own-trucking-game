@@ -545,6 +545,28 @@ def low_bridge_over_water():
 
 
 @minimap
+def tram_on_bridge():
+    """A tram track on the same bridge as the road, crossing the road's centre line on the deck (whole-map run
+    of 2026-12-11: 25 "road over railway: 0-1.5 m" clearance errors at Zaagmolenbrug, Mathenesserbrug ...):
+    a track on the road's own layer is not a crossing below it."""
+    o = Osm()
+    o.way(line((-300, 0), (-30, 0)), highway="secondary", name="Brugweg")
+    o.way(line((-30, 0), (-10, 0), (10, 0), (30, 0)), highway="secondary", name="Brugweg", bridge="yes", layer=1)
+    o.way(line((30, 0), (300, 0)), highway="secondary", name="Brugweg")
+    o.way(line((-300, 3), (-30, 3)), railway="tram")
+    o.way(line((-30, 3), (-5, 2), (5, -2), (30, -3)), railway="tram", bridge="yes", layer=1)
+    o.way(line((30, -3), (300, -3)), railway="tram")
+    o.area([(-20, -300), (20, -300), (20, 300), (-20, 300)], natural="water", water="canal")
+
+    def deck(e, n):
+        return np.where((np.abs(e) < 30) & (np.abs(n) < 6), 0.6, 0.0)
+    exp = {"errors": {}, "checks": [
+        ("no clearance problem with the tram on the deck", lambda B, P: not any(p["kind"] == "clearance" for p in P)),
+        ("the track on the deck is no level crossing", lambda B, P: not any(c[1] < 0 for c in B._crossings))]}
+    return o, SynthTerrain(ground=lambda e, n: np.full_like(e, 1.0), dsm_extra=deck), exp
+
+
+@minimap
 def building_beside_road():
     """Buildings drawn into the road surface are trimmed back (the road wins at ground level); a
     skybridge (layer 1) over the street is lifted, not trimmed."""

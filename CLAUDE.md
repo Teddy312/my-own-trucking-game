@@ -17,7 +17,7 @@ At the start of a session and before starting the next work-order item: db_list 
 updatedAt newer than the last check below, and search the project's chats (recent_chats / conversation_search
 "brainstorm") for new decisions. Fold changes into the work order in the project doc
 `claude/architecture-and-setup.md`, tell Jessie what changed, then update the date here.
-Last check: 2026-12-09 13:15 UTC (board + chats: nothing new since 2 Dec; BGT surfaces are the default, working on decks + tunnels).
+Last check: 2026-12-12 01:00 UTC (board: nothing new. Brainstorm chat 11 Dec: real data for buildings - 3D BAG roofs, BAG year + use, aerial roof colours; no decision yet, Jessie may download bag-light.gpkg into data\bag\ and wants a download script for the 3D BAG tiles: after the base is solid. Working on step 3, one height calculation).
 
 ## Bug reports
 The user presses B in-game (not F8: the Godot editor uses F7-F9 to pause/stop the game). Reports land in
@@ -294,6 +294,43 @@ When the user reports a bug:
   look at (rail on its own embankment / viaduct beside the hole? or the decks that are no longer raised for a rail).
   The sweep can't see rail headroom, so the game map is not worse to drive there. test_map.bat fix: echo lines
   inside if blocks need ^) (the run stopped silently after the build).
+- ONE HEIGHT CALCULATION, part 1 (2026-12-12, Fable 5.2; plan step 3; tools/map/heights.py, OFF BY DEFAULT:
+  build_map --heights new | old, env NLMAP_HEIGHTS). In _compute_heights right after join_decks("mean") the new
+  path calls heights.solve and returns: finish(), the clearance loop, _tunnel_floors, _grade_network and
+  _profile_pass are skipped (later passes still run: _blend_merges, surface.conform, _decks_over_roads). One
+  least-squares problem over the height of every centre-line vertex: data (ground profile g weight 1 / m; measured
+  deck W_DECK 300; hand-set deck 1e5; unmeasured decks and tunnels free), curvature (W_SMOOTH 650, also across the
+  joint of two pieces carrying straight on), grade per segment (class design grade, or the smoothed measured
+  slope if steeper), clearance at every level crossing (need_min under a measured deck, else need_norm; rail =
+  track + need; a tunnel under a path that is solved later = under the path's ground), bounds (tunnel <= land -
+  TUNNEL_COVER 6.5 and deep under water, not within MOUTH 25 m of a mouth; unmeasured deck >= its middle; the
+  lower road not dug in within 40 m of a crossing: dig_road 0 / dig_slow 2), one height per shared OSM node.
+  Two stages: motor roads, then paths with the motor heights fixed at shared vertices. Solver = ADMM (OSQP
+  scheme) on a sparse splu factorisation, rho 300 re-balanced every 25 iterations, stop at step < 2e-3 and (rules
+  within 4e-3 or >= 150 iterations), MAX_ITER 600. Tried and dropped: penalty active set + IRLS (chatters),
+  semismooth Newton (ramps grow one segment per solve). Pre-step: a measured deck too low over what it crosses
+  gets a 4 % cone raise in its data. An open road running into a tunnel mouth: within MOUTH_DATA 25 m its target
+  only goes down towards the mouth (the land over the tube leaks into g). Debug: NLMAP_HEIGHTS_LOG=<file>,
+  NLMAP_HEIGHTS_DBG=1 (/tmp/jx/hdbg.log), /tmp/jx/mmd.py <minimaps> prints every road's h / g / max grade.
+  minimaps: 28 of 28 pass with both settings. Six 2 x 2 km areas, Godot lane sweep, old heights (final round-4
+  code) -> new, problems / errors (error m): city centre 113/5 (32) -> 97/8 (36), Kethelplein 9/2 (16) -> 9/2 (20),
+  Hartelkruis 18/12 (76) -> 12/8 (44), Terbregseplein 14/5 (24) -> 9/0, Beneluxtunnel 6/2 (76) -> 5/0, Maastunnel
+  north 68/9 (84) -> 57/8 (60); sum 228 / 35 (308 m) -> 189 / 26 (160 m). Build checks in the city centre area old
+  -> new: bump errors 3 -> 0, slope warns 5 -> 0, max-grade rule 12 -> 5, surface = own height 60 -> 41, steps
+  between roads 32 -> 11, markings off the pavement 34 -> 21. The area solve takes 16 s (160k + 147k unknowns).
+  WORSE with new heights (rework / decide): the Weenatunnel (S100 429242,5755307, signed 3.5 m) and Statentunnel
+  north (S113 428616,5755438, signed 3.7 m) now have their REAL low headroom (4.2 m ceiling: the sweep wants
+  4.85 m; the old flat guess sat 0.7 m deeper by accident) - the sweep should skip headroom on roads with a signed
+  maxheight under 4.5 m, and the GPS must avoid them for trucks. Part 2: Jessie runs tools/map/test_heights.bat
+  (builds rotterdam_a15_new with --heights new, sweeps it, test_compare vs the game map -> map_data/
+  compare_heights/; `both` rebuilds the game map too, `sweep` = no builds); stage map_data/compare_heights/
+  compare.json, rotterdam_a15_new.sweep.json / .build.log / .score.json. Part 3: make it the default, delete the old
+  passes, fold conform / _blend_merges into the solve as ties.
+- Rail clearance fix (2026-12-12, both height paths): R.rail_layers (eff_layer of every track); _level_crossings
+  skips a track whose layer >= the road's (a tram on the bridge it shares with the road, crossing the road's
+  centre line ON the deck: the 25 "bridge over rail 0-1.5 m" clearance errors of the 11 Dec run - Zaagmolenbrug,
+  Mathenesserbrug, Gust Romijnbrug ...; since round 4 the track height is measured along the rail = the deck).
+  Area 430426,5756422: clearance errors gone with old and new heights. minimap tram_on_bridge (28 maps).
 - Deliver `<name>.nlmap` + `<name>.json` to the checkout's `map_data\` with device_commit_files (git-ignored;
   files over the commit limit go SendUserFile -> fileUuid).
 - Game grid (since 2026-11-19) = ETRS89 Transverse Mercator, lon_0 5.5 E, x_0 500000 (terrain.GRID_CRS; works
