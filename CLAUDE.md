@@ -453,6 +453,24 @@ When the user reports a bug:
   do it geometrically); the follower lookup on prev_ref uses the lane index; GPS lane hints still from turn:lanes.
   /tmp/jx/lj.py + lj2.py <place.pkl> [problems.json] list joins / remaining jumps, /tmp/jx/edge.py <roads> <refs>
   prints an edge's lanes (cloud only). Jessie: Pull, then test_map.bat trial (game map + graph v6).
+- JUNCTION LANES step 4a (2026-12-12, Opus): tools/map/lanemarks.py (docstring) + rulebook junctions.approach_marks.
+  Builder.__init__ now builds junctions.marks (stop lines / give-way teeth -> B.sign_spots) BEFORE _build_markings;
+  lanemarks.approaches(B) = road -> [(s of the mark on r["c"], forward = traffic in the drawing direction)] from the
+  spots (B._approaches). (1) Solid lines: _build_markings lane_line(k, w) draws a divider dashed, and solid
+  (doorgetrokken) where lanemarks.solid_mask is set = the dividers between that direction's lanes over solid_slow 30 m
+  (solid_fast 50 m above 50 km/h) before the mark. (2) Arrows: lanemarks.arrows(B, appr, GROUND_MARK) on approaches
+  with turn:lanes (one-way: turn:lanes; two-way: turn:lanes:forward / :backward) whose token count = that direction's
+  lanes (else report.skip "lane arrows"); only when some lane is not pure through; tokens -> {left, through, right}
+  (slight / sharp folded in; merge_to_* / reverse / none = no arrow); shape(dirs, length) = shaft + turn arms at
+  TURN_ANGLE 50 deg + heads (shapely, cached), triangulated (quads with the last corner doubled, ccw). First arrow tip
+  first_gap 5 m before the mark, then every repeat_slow 25 / repeat_fast 45 m, count 2, length 5 / 7.5 m, only where
+  the lane is >= MIN_ARROW_LANE 2.3 m at tip and tail. marks_meta ("arrow", road per quad); checks.markings SRC 4
+  "lane arrow". City centre area: 614 arrows on 360 lanes (22 approaches skipped: token count != lanes); markings
+  "on the pavement" rule 18 -> 29 fails (arrow triangles within 0.3-0.6 m of an edge; none reported). minimap
+  signal_junction: + arrows on every lane of both approaches, solid 2-25 m before the stop line, dashed > 40 m.
+  Not yet (4b): wear by how busy the road is (needs a per-mark colour in tile section marks + the game material),
+  guide lines through big junctions, arrows on the lane before a lane-drop (merge arrows), arrows on two-way
+  approaches without :forward / :backward tags.
 - Deliver `<name>.nlmap` + `<name>.json` to the checkout's `map_data\` with device_commit_files (git-ignored;
   files over the commit limit go SendUserFile -> fileUuid).
 - Game grid (since 2026-11-19) = ETRS89 Transverse Mercator, lon_0 5.5 E, x_0 500000 (terrain.GRID_CRS; works

@@ -841,7 +841,18 @@
    "back": 1.5
   },
   "signal_search": 30.0,
-  "min_leg_angle": 20.0
+  "min_leg_angle": 20.0,
+  "approach_marks": {
+   "about": "Junction lanes step 4 (tools/map/lanemarks.py): on an approach with a stop line or give-way teeth the lane lines turn solid (doorgetrokken streep) for solid_slow m before the stop line (solid_fast where the road is faster than 50 km/h), and every lane with mapped turn:lanes gets painted arrows (voorsorteerpijlen): the first one first_gap m before the stop line, then every repeat m while the lane is there (count at most). Arrows are length_slow / length_fast m long.",
+   "solid_slow": 30.0,
+   "solid_fast": 50.0,
+   "length_slow": 5.0,
+   "length_fast": 7.5,
+   "first_gap": 5.0,
+   "repeat_slow": 25.0,
+   "repeat_fast": 45.0,
+   "count": 2
+  }
  },
  "clearance": {
   "about": "Clearance rule between layers (build_map _compute_heights): how far a path (dig_slow) or road (dig_road; 0: roads keep their ground, a dug road stepped at the next junction) passing under a structure that can't move (measured deck, hand-set, or a ramp) may be dug in below its measured ground, and the cover over cycle/foot tunnels (their floor = ground - free height - light deck - cover).",

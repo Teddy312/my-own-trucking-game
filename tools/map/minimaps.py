@@ -734,8 +734,53 @@ def signal_junction():
            "checks": [("one junction box of two nodes", lambda B, P: len(B.jareas) == 1 and len(B.jareas[0]["members"]) == 2),
                       ("road graph: both nodes in the box, turn lanes kept", graph_boxes),
                       ("stop lines on the four approaches", lambda B, P: sum(
-                          1 for s in B.sign_spots if s["kind"] == "signals") == 4)]}
+                          1 for s in B.sign_spots if s["kind"] == "signals") == 4),
+                      ("lane arrows on both turn-lane approaches, every lane", approach_arrows),
+                      ("lane lines solid before the stop line, dashed further back", approach_solid)]}
     return o, SynthTerrain(), exp
+
+
+def _turn_pieces(B):
+    return [i for i, r in enumerate(B.R.roads) if r["tags"].get("turn:lanes") and r["tags"].get("name") == "Laan"]
+
+
+def approach_arrows(B, P):
+    """lanemarks.arrows: each of the 3 lanes of both approaches carries arrows (points in each lane's strip)."""
+    import lanemarks
+    ok = 0
+    for i in _turn_pieces(B):
+        r = B.R.roads[i]
+        tris = []
+        for chunks, metas in zip(B.marks_by_tile.values(), B.marks_meta.values()):
+            for q, m in zip(chunks, metas):
+                if m[0] == "arrow":
+                    tris.append(np.asarray(q)[np.asarray(m[1]) == i])
+        if not tris:
+            return False
+        cen = np.concatenate(tris)[:, :3, :2].mean(axis=1)
+        k = len(r["c"]) // 2
+        off = (cen - r["c"][k]) @ r["n"][k]                     # left of the drawing direction
+        cols = lanemarks.lanes_in_travel(r, True)
+        mids = (r["lb"][k][:-1] + r["lb"][k][1:]) / 2
+        if all(np.any(np.abs(off - mids[c]) < 0.9) for c in cols):
+            ok += 1
+    return ok == 2
+
+
+def approach_solid(B, P):
+    import lanemarks
+    for i in _turn_pieces(B):
+        r = B.R.roads[i]
+        m = lanemarks.solid_mask(B, r, i, B._approaches)
+        st = [a for a in B._approaches.get(i, [])]
+        if not st:
+            return False
+        s_stop = st[0][0]
+        near = (r["s"] > s_stop - 25) & (r["s"] < s_stop - 2)
+        far = r["s"] < s_stop - 40
+        if not (m[near][:, 1:-1].all() and not m[far][:, 1:-1].any()):
+            return False
+    return True
 
 
 @minimap

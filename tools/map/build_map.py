@@ -86,6 +86,7 @@ import buildings  # noqa: E402
 import report  # noqa: E402
 import bgtroads  # noqa: E402
 import lanes  # noqa: E402
+import lanemarks  # noqa: E402
 import heights  # noqa: E402
 _tr = Transformer.from_crs(4326, GRID_CRS, always_xy=True)
 
@@ -1125,11 +1126,22 @@ class Builder:
         # markings, binned by quad centre
         self.marks_by_tile = defaultdict(list)
         self.marks_meta = defaultdict(list)      # parallel to marks_by_tile (checks.py): source of each chunk
-        self._build_markings()
         self.sign_spots = []
         self.mark_junctions = junctions.cluster_junctions(self.jareas, self.junctions, RANK, R.roads)
         jq = junctions.marks(self.mark_junctions, R.roads, self.road_polys, GROUND_MARK, self.sign_spots,
                              [c["poly"] for c in self.jareas])
+        # lane lines + arrows on junction approaches need the stop lines / give-way marks (lanemarks.py)
+        self._approaches = lanemarks.approaches(self)
+        self._build_markings()
+        aq, ao = lanemarks.arrows(self, self._approaches, GROUND_MARK)
+        if len(aq):
+            cen = aq[:, :, :2].mean(axis=1)
+            tx = np.floor(cen[:, 0] / TILE).astype(int)
+            ty = np.floor(cen[:, 1] / TILE).astype(int)
+            for k in set(zip(tx.tolist(), ty.tolist())):
+                sel = (tx == k[0]) & (ty == k[1])
+                self.marks_by_tile[k].append(aq[sel])
+                self.marks_meta[k].append(("arrow", ao[sel]))
         if len(jq):
             cen = jq[:, :, :2].mean(axis=1)
             tx = np.floor(cen[:, 0] / TILE).astype(int)
@@ -4785,6 +4797,14 @@ class Builder:
             def divider(k):
                 """Per-vertex validity of the divider between lanes k - 1 and k: both lanes are there."""
                 return there[:, k - 1] & there[:, k]
+            solid = lanemarks.solid_mask(self, r, i, getattr(self, "_approaches", {}))
+
+            def lane_line(k, w):
+                """Lane line k: dashed, solid before a stop line / give-way mark (doorgetrokken streep)."""
+                v = divider(k)
+                quads.append(stripe_var(c, n, lb[:, k], w, 3.0, 9.0, valid=v & ~solid[:, k], hgt=z))
+                if solid[:, k].any():
+                    quads.append(stripe_var(c, n, lb[:, k], w, valid=v & solid[:, k], hgt=z))
             if r["oneway"] and r["cls"] in RANK:
                 lane_w = r.get("lane_w", ROAD[r["cls"]][1])
                 hl, hr_ = lb[:, 0], -lb[:, -1]                  # the lane block's edges (lanes.py)
@@ -4811,7 +4831,7 @@ class Builder:
                     if k in aux:     # acceleration / exit lane: short wide block marks
                         quads.append(stripe_var(c, n, lb[:, k], 0.15, 1.0, 3.0, valid=divider(k), hgt=z))
                     else:
-                        quads.append(stripe_var(c, n, lb[:, k], 0.075, 3.0, 9.0, valid=divider(k), hgt=z))
+                        lane_line(k, 0.075)
             else:
                 w = r["width"]
                 nb = r.get("lane_nb", nl // 2)
@@ -4828,8 +4848,7 @@ class Builder:
                     if kind == "major":
                         for k in range(1, nl):
                             if k != nb:
-                                quads.append(stripe_var(c, n, lb[:, k], 0.06, 3.0, 9.0, trim=8.0,
-                                                        valid=divider(k), hgt=z))
+                                lane_line(k, 0.06)
             quads = [q for q in quads if len(q)]
             edges = [q for q in edges if len(q)]
             if not quads and not edges:
