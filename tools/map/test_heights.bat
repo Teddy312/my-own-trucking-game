@@ -5,7 +5,9 @@ rem calculation (rotterdam_a15_new, --heights new) next to the game map (rotterd
 rem truck-sized test box along every lane (lane sweep) and compares the two. The game map is not touched.
 rem
 rem   test_heights.bat           build the new-heights map, sweep it, compare with the game map   (about 40 min)
-rem   test_heights.bat both      also rebuild + sweep the game map first                             (about 75 min)
+rem   test_heights.bat both      also rebuild + sweep the game map with the OLD heights first      (about 75 min)
+rem                              (since 12 Dec the new heights are the default: "both" puts the game map back on
+rem                              the old ones until the next normal build)
 rem   test_heights.bat sweep     no builds: sweep both existing maps again and compare
 rem
 rem Results (Claude reads these): map_data\compare_heights\compare.txt / compare.json / visit_new.json,

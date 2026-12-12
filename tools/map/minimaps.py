@@ -451,7 +451,7 @@ def twin_tubes_rolling_land():
         o.way(line((x, -900 * d), (x, -450 * d)), **t)
         tubes.append(o.way(line((x, -450 * d), (x, 0), (x, 450 * d)), tunnel="yes", layer=-1, **t))
         o.way(line((x, 450 * d), (x, 900 * d)), **t)
-    new = os.environ.get("NLMAP_HEIGHTS", "old") == "new"
+    new = os.environ.get("NLMAP_HEIGHTS", "new") == "new"
 
     def ground(e, n):
         return 1.0 + 0.8 * np.sin(n / 13.0 + e / 6.0)

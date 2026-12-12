@@ -2751,7 +2751,7 @@ class Builder:
             return len(shift_end)
 
         join_decks("mean")
-        if os.environ.get("NLMAP_HEIGHTS", "old") == "new":
+        if os.environ.get("NLMAP_HEIGHTS", "new") == "new":
             # ONE height calculation (tools/map/heights.py, plan step 3) instead of everything below and
             # _profile_pass: the inputs are the same (ground profiles, measured decks, crossings, rail heights)
             crossings = self._level_crossings(line_tree, rail_tree)
@@ -5851,7 +5851,7 @@ def main():
     ap.add_argument("--bgt", help="folder with the BGT extract (default <game root>/data/bgt; 'none' = don't use)")
     ap.add_argument("--bgt-roads", dest="bgt_roads", action="store_true", default=True,
                     help="road surfaces from the BGT pavement (bgtroads.py); on by default since 2026-12-02")
-    ap.add_argument("--heights", choices=("old", "new"), default=os.environ.get("NLMAP_HEIGHTS", "old"),
+    ap.add_argument("--heights", choices=("old", "new"), default=os.environ.get("NLMAP_HEIGHTS", "new"),
                     help="new = one height calculation (tools/map/heights.py, a trial); old = the chain of passes")
     ap.add_argument("--no-bgt-roads", dest="bgt_roads", action="store_false",
                     help="old road surfaces from OSM + the rulebook only (the comparison baseline)")

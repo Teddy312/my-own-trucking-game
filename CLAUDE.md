@@ -358,6 +358,20 @@ When the user reports a bug:
   A20 433160,5758816 (step 0.58), RING 434989,5748770-834 (steps), Capelseweg 436259,5757452, A16 428662,5760481,
   A38 436035,5749801, Europaweg 398464,5758791, S104 434826,5749072 (ceiling 4.2), Blaak 430596,5754955, the
   signed-low Weena / Statentunnel. NEXT: Jessie reruns test_heights.bat (reuses the game map's sweep).
+- NEW HEIGHTS ON BY DEFAULT (2026-12-12, after Jessie's second test_heights run, code 5345121): whole map, lane
+  sweep old -> new: 1,656 -> 1,467 problems, errors 157 -> 141 (1,012 -> 812 m), warnings 1,499 -> 1,326; errors by
+  kind: obstacle 71 -> 61 (516 -> 328 m), steps 60 -> 51, no surface 11 -> 6, headroom 3 -> 11 (16 -> 88 m); by place:
+  joints 80 -> 86, junction 19 -> 11, plain 49 -> 35. Build checks old -> new: clearance 38 -> 15, slope 12 -> 3,
+  surface 31 -> 20, overlap 9 -> 6, bump 5 -> 3, max-grade rule 118 -> 62, steps between roads 171 -> 137; marking
+  at the surface height 253 -> 271 (worse). build_map --heights defaults to new (--heights old / NLMAP_HEIGHTS=old
+  = the chain of passes, kept until part 3 deletes it); minimaps pass with both. REWORK SPOTS (new heights,
+  headroom): A15 / A16 Ridderkerk 438199,5747788 (motorway under a deck: 3.7 m ceiling, 32 m; the area build q3
+  with the same code shows NO error there - the whole-map solve differs there or the deck is built differently:
+  compare the whole-map roads checkpoint with q3's first) + 437814,5747945; S103 Droogleever Fortuynplein
+  428805,5753666 (4.2 m, 16 m); S125 431678,5751537; S104 434826,5749072; S100 430588,5754625; A24 416740,5754005
+  (4.0 m); signed-low city tunnels Weena / Statentunnel (see part 1). Steps: RING 434989,5748770-834, Capelseweg
+  436259,5757452, Blaak 430596,5754955, A13 425043,5759354, N210 436085,5755185 + no surface 436466,5754571.
+  Part 3 (delete the old passes, fold conform / _blend_merges into the solve) comes after these.
 - Rail clearance fix (2026-12-12, both height paths): R.rail_layers (eff_layer of every track); _level_crossings
   skips a track whose layer >= the road's (a tram on the bridge it shares with the road, crossing the road's
   centre line ON the deck: the 25 "bridge over rail 0-1.5 m" clearance errors of the 11 Dec run - Zaagmolenbrug,
