@@ -570,6 +570,44 @@ When the user reports a bug:
   roundabouts. Area lc2: stop on 1,358, mouth on 288 road sides; lc1 1,742 / 593; markings checks unchanged or
   better. minimap corner_edge_lines (33). Not done: rural edge lines following the curve round (step 3).
   /tmp/jx/mkplot.py <place.pkl> <png> e,n,R ... = surfaces + markings (red edge, black lane) at spots (cloud only).
+- MAP EDITOR phase 1 (2026-12-12, Opus; plan: project doc "Step 4, the map editor"). Patches (data/map_patches.json,
+  tools/map/patches.py docstring = format): way patches + "heights" [[s, h]] (way-s from its start; heights.py holds
+  them at W_LOCK like a hand-set deck; two or more points = a straight line between them, one point = that vertex),
+  "kind" [[s0, s1, bridge|ground|tunnel]] (apply_ways splits the way with shapely substring; pieces keep the way id
+  and get r["s0"]; tags per KIND_TAGS), "move" [[s, dx]] (dx m LEFT of the drawing direction, linear between points,
+  0 outside unless the end point sits at the way's end; the way is densified to 4 m; every road with a vertex on a
+  moved vertex follows (_apply_moves by rounded coords); r["hand_moved"] -> bgtroads.fit skips it), width, tags
+  (lanes ...), drop. "terrain" [{e, n, r, blend, h | dh}] (apply_terrain on DTM + DSM right after Terrain() in
+  build_map main). "remove" [{kind wall|pillar|building|tree, e, n, r | id}]: walls + guardrails in _cut_cands /
+  _build_guardrails (patches.cut_intervals), pillars in _pillar, buildings in buildings.resolve (by OSM id or
+  centroid), trees in build_tile (J.rm_trees). The patches file's sha is in the checkpoint key: after an edit a
+  full build starts from region. minimap editor_patches (34 maps).
+  Export: tools/map/editdata.py -> <map>.edit (export stage; gzip "NLED" v1: roads with OSM id, class, flags, layer,
+  lanes, width, s0, bbox; points = r["c"] Douglas-Peucker 0.15 m plan / 0.05 m height, max 30 m, as i32 cm x / y /
+  h / g + f32 s + u8 built; buildings: OSM id (style element [10] since this date, Builder._building_roofs), centroid,
+  half size, height). Area lc2 (5 x 5 km prepared): 11k roads, 91k points, 2 MB. Buildings get ids only from a
+  `--from place` (or earlier) build.
+  Game: scripts/editor/ (Ctrl+E, debug builds only; MapEditor.allowed): EditData (loader, 250 m cell index by road
+  bbox, pick / nearest_on / at_s / building_at; xf/yf/hf/gf = metres), PatchStore (PatchStore.path, begin()/commit()
+  around a change = undo step, saves on every commit, undo / redo; JSON keys = way ids as strings), MapEditor
+  (CanvasLayer 13, pauses the world like the map screen, own Camera3D: focus _fx/_fy/_fz, height _h 25-4000, yaw,
+  pitch 25-90; streams tiles at the focus via MapStreamer.view_focus; ImmediateMesh road lines (no depth test;
+  patched ways magenta, built segments blue) + marks (selected way strip, height / move points, ghost of the moved
+  line, kind stretches, terrain / removal rings); _world_at = physics ray (works while paused), else the plane at
+  _fz. Tools 1-7: Select, Height (ProfileView: h orange, g green, built bands, kind bars; click adds a point, drag
+  moves, right-click deletes, Shift+drag marks a stretch -> Bridge / Ground / Tunnel / Auto), Move (drag the
+  selected road; first drag makes a +-8 m plateau with fades to +-40 m: the generator smooths the line, a 3 m
+  triangle came out 2.2 m), Width (paved width + lanes tag), Delete (drop), Terrain (flatten to the clicked height +
+  value / lower / raise; blend 0.6 r), Remove (wall / pillar / building by OSM id / tree, radius). Mouse: left = tool
+  (a drag that isn't the tool pans), middle pans, right turns / tilts, wheel zooms; WASD / QE, Ctrl+Z / Y, F zooms
+  to the road, Esc closes. "Rebuild this spot": OS.create_process cmd /c call build_map.bat --area <focus> --name
+  <map>_spot --no-checkpoints --jobs 0 (console window; NLMAP_NOPAUSE), then MapStreamer.set_overlay(MapPack of
+  <map>_spot): its tiles replace the loaded ones until the game restarts (MapPack.close() frees the file first:
+  Windows locks it). NOT TESTED ON WINDOWS yet (the cloud has no build_map.bat run). The editor keeps showing the
+  old road lines after a spot rebuild (the spot's .edit is not loaded). tests/map_editor_test.tscn -- map=<area map
+  with .edit> (xvfb + opengl3; copies nothing, writes user://map_editor_test_patches.json): 21 checks.
+  Not yet (phase 2/3): drawing new roads, hand-made areas, kit / prop removal, lanes per direction, moving a junction
+  node on its own, a profile for the moved line.
 - Deliver `<name>.nlmap` + `<name>.json` to the checkout's `map_data\` with device_commit_files (git-ignored;
   files over the commit limit go SendUserFile -> fileUuid).
 - Game grid (since 2026-11-19) = ETRS89 Transverse Mercator, lon_0 5.5 E, x_0 500000 (terrain.GRID_CRS; works
