@@ -274,6 +274,45 @@ def slip_road_merge():
 
 
 @minimap
+def lamps_beside_slip_road():
+    """A lit motorway with a slip road running alongside each carriageway on the right before it merges
+    (A15 Rozenburg, report 2026-12-12_16-39-54 "street lights in the middle of the highway"): the lamps
+    stand outside the whole same-direction cross-section, not in the strip between carriageway and slip
+    road, and not on the merged pavement."""
+    o = Osm()
+    mw = dict(highway="motorway", ref="A98", oneway="yes", lanes=2, lit="yes")
+    o.way(line((-900, -6), (330, -6)), **mw)               # eastbound, the slip road joins at x 330
+    o.way(line((330, -6), (900, -6)), **mw)
+    o.way(line((900, 6), (-330, 6)), **mw)                 # westbound, the slip road leaves at x -330
+    o.way(line((-330, 6), (-900, 6)), **mw)
+    lk = dict(highway="motorway_link", oneway="yes", lanes=1)
+    # eastbound carriageway at y -6 (right side = south): entry slip road at y -22, merging near x 250
+    o.way(line((-900, -22), (0, -22), (150, -18), (250, -11), (330, -6)), **lk)
+    # westbound at y +6 (right side = north): entry slip road at y +22, merging near x -250
+    o.way(line((900, 22), (0, 22), (-150, 18), (-250, 11), (-330, 6)), **lk)
+
+    def lamps(B):
+        return np.array([(p[0] - E0, p[1] - N0) for lst in B.props_by_tile.values() for p in lst
+                         if p[4] == bm.P_LAMP_MW])
+
+    def none_between(B, P):
+        L = lamps(B)
+        # where both run side by side (x -800..0 / 0..800) nothing between |y| 8 and 19
+        bad = L[(np.abs(L[:, 1]) > 8.0) & (np.abs(L[:, 1]) < 19.0)
+                & (((L[:, 1] < 0) & (L[:, 0] < 0)) | ((L[:, 1] > 0) & (L[:, 0] > 0)))]
+        return len(L) > 0 and len(bad) == 0
+
+    def outside(B, P):
+        L = lamps(B)
+        south = L[(L[:, 1] < 0) & (L[:, 0] > -800) & (L[:, 0] < 0)]
+        north = L[(L[:, 1] > 0) & (L[:, 0] > 0) & (L[:, 0] < 800)]
+        return len(south) >= 10 and len(north) >= 10 and (south[:, 1] < -24).all() and (north[:, 1] > 24).all()
+    exp = {"errors": {}, "checks": [("no lamps between a carriageway and its slip road", none_between),
+                                    ("lamps beyond the slip roads", outside)]}
+    return o, SynthTerrain(ground=lambda e, n: 0.5 + 0 * e), exp
+
+
+@minimap
 def motorway_exit():
     """A motorway exit with OSM destinations and an exit number: a direction panel with the destinations and
     the number stands ~300 m before the diverge, the number also on the gore, and the carriageway gets

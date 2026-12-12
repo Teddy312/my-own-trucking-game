@@ -2015,6 +2015,88 @@ class Builder:
         self.R.buildings = out
         print(f"  building roofs: {n_pitch:,} pitched of {len(out):,}", flush=True)
 
+    LAMP_REACH = 40.0       # m beside a carriageway searched for roads running alongside it
+    LAMP_GAP = 12.0         # largest verge between two same-direction roads still counted as one cross-section
+
+    def _lamp_offsets(self, i, r, edge, nrm, z, s, ss, off, lights_itself):
+        """Offsets (m beyond road i's right edge) for motorway lamps at stations ss. Lamps stand outside the
+        whole same-direction cross-section: where slip roads / parallel carriageways run alongside on the
+        right (gap <= LAMP_GAP, same direction, one-way motor road, about the same height), the lamp moves
+        beyond the outermost of them (it stood in the strip between them, or on the merged pavement:
+        report 2026-12-12_16-39-54, A15 Rozenburg). NaN = leave it out (that outer road has lamps of its own)."""
+        px = np.interp(ss, s, edge[:, 0])
+        py = np.interp(ss, s, edge[:, 1])
+        nx = np.interp(ss, s, nrm[:, 0])
+        ny = np.interp(ss, s, nrm[:, 1])
+        nl = np.maximum(np.hypot(nx, ny), 1e-6)
+        nx, ny = nx / nl, ny / nl
+        pz = np.interp(ss, s, z)
+        tx, ty = -ny, nx                        # along road i (nrm points right: the tangent is nrm turned left)
+        roads = self.R.roads
+        out = np.full(len(ss), float(off))
+        rays = shapely.linestrings(np.stack([np.column_stack([px, py]),
+                                             np.column_stack([px + nx * self.LAMP_REACH,
+                                                              py + ny * self.LAMP_REACH])], axis=1))
+        ri, rj = self.road_tree.query(rays, predicate="intersects")
+        hits = defaultdict(list)
+        for a, j in zip(ri.tolist(), rj.tolist()):
+            if j != i:
+                hits[a].append(j)
+        moved = dropped = 0
+        for k, js in hits.items():
+            spans = []
+            for j in js:
+                rj_ = roads[j]
+                if not rj_["oneway"] or rj_["cls"] not in RANK and not rj_["cls"].endswith("_link"):
+                    spans.append((self._ray_span(rays[k], j), False, j))
+                    continue
+                cj = np.asarray(rj_["c"])
+                if len(cj) < 2:
+                    continue
+                d = np.hypot(cj[:, 0] - px[k], cj[:, 1] - py[k])
+                m = int(np.argmin(d))
+                a0, a1 = max(m - 1, 0), min(m + 1, len(cj) - 1)
+                vx, vy = cj[a1, 0] - cj[a0, 0], cj[a1, 1] - cj[a0, 1]
+                vl = math.hypot(vx, vy) or 1.0
+                same = (vx * tx[k] + vy * ty[k]) / vl > 0.85
+                hj = rj_.get("h")
+                level = hj is None or abs(float(hj[m]) - float(pz[k])) < 2.0
+                spans.append((self._ray_span(rays[k], j), same and level, j))
+            outer, last = 0.0, None
+            for (d0, d1), ok, j in sorted((sp for sp in spans if sp[0] is not None), key=lambda t: t[0][0]):
+                if d0 > outer + self.LAMP_GAP:
+                    break
+                if not ok:
+                    if d0 < outer + 0.5:        # another kind of road right at the edge: leave it to the clash tests
+                        last = None
+                    break
+                if d1 > outer:
+                    outer, last = d1, j
+            if last is None:
+                continue
+            if lights_itself(last):
+                out[k] = np.nan
+                dropped += 1
+            else:
+                out[k] = outer + off
+                moved += 1
+        if moved or dropped:
+            self._lamp_stats[0] += moved
+            self._lamp_stats[1] += dropped
+        return out
+
+    def _ray_span(self, ray, j):
+        """(start, end) distance along a ray where it lies on road j's surface, or None."""
+        g = ray.intersection(self.road_polys[j])
+        if g.is_empty:
+            return None
+        x0, y0 = ray.coords[0]
+        pts = np.asarray(shapely.get_coordinates(g))
+        if not len(pts):
+            return None
+        d = np.hypot(pts[:, 0] - x0, pts[:, 1] - y0)
+        return float(d.min()), float(d.max())
+
     def _build_props(self):
         """Street furniture (tile section 10), entries (e, n, y, yaw, kind, value):
         lamp posts on the right of roads: where the official data (WKD verlichting, tag lit) says the
@@ -2034,6 +2116,15 @@ class Builder:
             if ri >= 0:
                 hm_by_road[ri].append((e, n, v, side))
         n_lamp = n_hm = 0
+        self._lamp_stats = [0, 0]
+
+        def lights_itself(j):
+            """Road j gets lamp posts of its own (same rule as the loop below)."""
+            rj = roads[j]
+            lj = rj["tags"].get("lit")
+            if rj["H"] != 0 or rj["tags"].get("junction") or lj in ("no", "disused"):
+                return False
+            return lj in ("yes", "limited") or rj["cls"] in lamp_cls
 
         def frame(r, side=-1):
             left, right, z = self._edges(r)
@@ -2058,6 +2149,7 @@ class Builder:
             nx, ny = nx / nl, ny / nl
             pz = np.interp(ss, s, z)
             prel = np.interp(ss, s, rel)
+            off = np.broadcast_to(np.asarray(off, dtype=float), px.shape)
             pos = np.column_stack([px + nx * off, py + ny * off])
             ok = np.abs(prel) < 0.3
             if struct:
@@ -2147,8 +2239,16 @@ class Builder:
                 ss = np.arange((r["id"] * 7.31) % step, s[-1] - 2.0, step)
                 if len(ss):
                     mw = cls in ("motorway", "trunk", "motorway_link", "trunk_link")
-                    place(edge, nrm, z, rel, s, ss, 1.4 if mw else 1.1, P_LAMP_MW if mw else P_LAMP,
-                          urban=lit not in ("yes", "limited"))
+                    off = 1.4 if mw else 1.1
+                    if mw and r["oneway"]:
+                        off = self._lamp_offsets(i, r, edge, nrm, z, s, ss, off, lights_itself)
+                        keep = ~np.isnan(off)
+                        ss, off = ss[keep], off[keep]
+                    if len(ss):
+                        place(edge, nrm, z, rel, s, ss, off, P_LAMP_MW if mw else P_LAMP,
+                              urban=lit not in ("yes", "limited"))
+        print(f"  props: motorway lamps moved beyond a road alongside {self._lamp_stats[0]:,}, "
+              f"left to that road's own lamps {self._lamp_stats[1]:,}", flush=True)
         print(f"  props: {n_lamp:,} lamp posts, {n_hm:,} hectometre posts"
               f"{' (official hectopunten)' if hecto else ''}", flush=True)
 

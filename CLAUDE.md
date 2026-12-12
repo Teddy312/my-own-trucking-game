@@ -1275,6 +1275,17 @@ When the user reports a bug:
   Not yet (part 2): decks (lvl > 0) and troughs, BGT fietspad / voetpad surfaces (sidewalks!), parkeervlak / inrit,
   kerb islands as raised geometry, lane markings that follow the real edge on two-way roads, OV-baan for busways,
   scheiding (walls / fences / barriers), using the real outline for junction boxes / stop lines.
+- Motorway lamps beside slip roads (2026-12-12, Jessie's report 2026-12-12_16-39-54, A15 Rozenburg "lamps in the middle
+  of the highway"): _build_props put a lit carriageway's lamps 1.4 m beyond ITS right edge, i.e. in the strip between it
+  and a slip road / parallel carriageway running alongside (and on the merged pavement where it joins). Now
+  Builder._lamp_offsets (motorway / trunk + links, one-way): a ray 40 m (LAMP_REACH) out from each lamp's edge point;
+  same-direction (dot > 0.85) one-way RANK / link roads within 2 m height whose surface starts within LAMP_GAP 12 m
+  of the cross-section so far extend it; anything else stops the search. The lamp goes 1.4 m beyond the outermost,
+  or is left out when that road has lamps of its own (lights_itself). Build prints "motorway lamps moved beyond a road
+  alongside n". minimap lamps_beside_slip_road (31 maps). Real spot (OSM cut 3 x 3 km, flat ground): old lamps at
+  +3.8 / -0.9 / -5.5 m (between the A15 and its slip road), now +16.6 / +10 / +4.1 m (beyond it); opposite side
+  -27 -> -36 m. Not done (same report): random rural tree avenue on the Moldauweg beside the A15 (trees.py; no real
+  trees there) - style pass.
 - Known limits: open North Sea missing (extractor skips natural=coastline), rail bridges are not raised
   (rails follow the AHN ground). AHN only covers the Rotterdam blocks above.
 
