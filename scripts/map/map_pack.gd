@@ -40,6 +40,18 @@ static func open(manifest_path: String) -> MapPack:
 	return p
 
 
+func tiles() -> Array:
+	return _index.keys()
+
+
+## Let go of the pack file (the map editor's spot rebuild replaces it; Windows locks open files).
+func close() -> void:
+	_mutex.lock()
+	_file = null
+	_index.clear()
+	_mutex.unlock()
+
+
 func has_tile(t: Vector2i) -> bool:
 	return _index.has(t)
 
@@ -50,10 +62,11 @@ func tile_count() -> int:
 
 ## Raw (decompressed) tile blob, or empty if the tile isn't in the pack.
 func read_tile(t: Vector2i) -> PackedByteArray:
-	var e = _index.get(t)
-	if e == null:
-		return PackedByteArray()
 	_mutex.lock()
+	var e = _index.get(t)
+	if e == null or _file == null:
+		_mutex.unlock()
+		return PackedByteArray()
 	_file.seek(e[0])
 	var comp := _file.get_buffer(e[1])
 	_mutex.unlock()

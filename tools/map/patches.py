@@ -132,6 +132,7 @@ def _apply_moves(roads, ways):
         from shapely import LineString as _LS
         co = _densify(list(r["line"].coords), 4.0)           # a move bends the road between its vertices too
         r["line"] = _LS(co)
+        r["hand_moved"] = True                               # not fitted to the BGT pavement (bgtroads.fit)
         pts = sorted((float(a), float(b)) for a, b in p["move"])
         L = r["line"].length
         ss = [0.0]

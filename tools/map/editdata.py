@@ -7,14 +7,15 @@ Written in the export stage. gzip of:
   roads   (struct of arrays, n_roads each):
           i64 OSM way id, u8 class (index in CLASSES), u8 flags (1 one-way, 2 bridge tag, 4 tunnel tag,
           8 roundabout, 16 patched), i8 layer, u8 lanes, f32 width, f32 s0 (where this piece starts on the
-          OSM way: pieces split by a "kind" patch), u32 first point, u32 point count, u32 name index
-  points  (n_points each): f32 x, f32 y (m east / north of base), f32 h (road height, m NAP),
-          f32 g (ground profile), f32 s (m along the piece), u8 built (1 = deck / tunnel ribbon)
+          OSM way: pieces split by a "kind" patch), u32 first point, u32 point count, u32 name index,
+          f32 x 4 bounding box (x0, y0, x1, y1)
+  points  (n_points each): i32 x, i32 y (cm east / north of base), i32 h (road height, cm NAP),
+          i32 g (ground profile, cm), f32 s (m along the piece), u8 built (1 = deck / tunnel ribbon)
   buildings (n_buildings each): i64 OSM id, f32 x, f32 y (centroid), f32 radius (half the longest side of
           the bounding box), f32 height
 
-Points are the generator's centre line r["c"] thinned to ~4 m (ends, built changes and bends kept), so the
-editor shows exactly the line markings, heights and the road graph use.
+Points are the generator's centre line r["c"] thinned (Douglas-Peucker: 0.15 m in plan, 0.05 m in height, every
+built change kept), so the editor shows the line markings, heights and the road graph use.
 """
 import gzip
 import json
@@ -27,31 +28,42 @@ CLASSES = ["motorway", "motorway_link", "trunk", "trunk_link", "primary", "prima
            "secondary_link", "tertiary", "tertiary_link", "unclassified", "residential", "living_street",
            "service", "road", "busway", "track", "cycleway", "footway", "path", "pedestrian", "steps",
            "bridleway", "construction", "other"]
-STEP = 4.0
 
 
-def _thin(c, built, step=STEP):
+def _thin(c, built, h, tol_xy=0.15, tol_h=0.05, max_gap=30.0):
+    """Vertices to keep: Douglas-Peucker on the plan (tol_xy) and the profile (tol_h) together, every built
+    change, and no gap over max_gap."""
     n = len(c)
     if n <= 2:
         return np.arange(n)
-    d = np.hypot(*np.diff(c, axis=0).T)
-    s = np.concatenate([[0.0], np.cumsum(d)])
     keep = np.zeros(n, bool)
     keep[0] = keep[-1] = True
-    keep[1:] |= built[1:] != built[:-1]
-    keep[:-1] |= built[1:] != built[:-1]
-    # direction change > 4 deg keeps a vertex (bends stay round)
-    t = np.diff(c, axis=0)
-    t /= np.maximum(np.hypot(*t.T), 1e-9)[:, None]
-    turn = np.einsum("ij,ij->i", t[:-1], t[1:]) < 0.9976
-    keep[1:-1] |= turn
-    last = 0.0
-    for k in range(1, n - 1):
-        if keep[k]:
-            last = s[k]
-        elif s[k] - last >= step:
+    ch = np.nonzero(built[1:] != built[:-1])[0]
+    keep[ch] = True
+    keep[ch + 1] = True
+    d = np.hypot(*np.diff(c, axis=0).T)
+    s = np.concatenate([[0.0], np.cumsum(d)])
+    stack = []
+    kk = np.nonzero(keep)[0]
+    for a, b in zip(kk[:-1], kk[1:]):
+        stack.append((a, b))
+    while stack:
+        a, b = stack.pop()
+        if b - a < 2:
+            continue
+        m = np.arange(a + 1, b)
+        ab = c[b] - c[a]
+        L = max(float(np.hypot(*ab)), 1e-9)
+        perp = np.abs((c[m, 0] - c[a, 0]) * ab[1] - (c[m, 1] - c[a, 1]) * ab[0]) / L
+        f = (s[m] - s[a]) / max(s[b] - s[a], 1e-9)
+        dh = np.abs(h[m] - (h[a] + (h[b] - h[a]) * f))
+        err = np.maximum(perp / tol_xy, dh / tol_h)
+        j = int(np.argmax(err))
+        if err[j] > 1.0 or s[b] - s[a] > max_gap:
+            k = int(m[j]) if err[j] > 1.0 else int(m[len(m) // 2])
             keep[k] = True
-            last = s[k]
+            stack.append((a, k))
+            stack.append((k, b))
     return np.nonzero(keep)[0]
 
 
@@ -65,6 +77,7 @@ def export(B, path, base_e, base_n):
     cls_ix = {c: k for k, c in enumerate(CLASSES)}
     ids, cls, flags, layer, lanes, width, s0, first, count, nm = ([] for _ in range(10))
     X, Y, H, G, S, BU = ([] for _ in range(6))
+    bbox = []
     npts = 0
     for r in R.roads:
         c = np.asarray(r.get("c", ()), float)
@@ -80,7 +93,7 @@ def export(B, path, base_e, base_n):
         built = np.atleast_1d(np.asarray(r.get("built", np.zeros(len(c), bool)), bool))
         if len(built) != len(c):
             built = np.zeros(len(c), bool)
-        k = _thin(c, built)
+        k = _thin(c, built, h)
         t = r["tags"]
         f = (1 if r.get("oneway") else 0) | (2 if t.get("bridge") not in (None, "no") else 0) \
             | (4 if t.get("tunnel") not in (None, "no") else 0) | (8 if t.get("junction") == "roundabout" else 0) \
@@ -103,6 +116,7 @@ def export(B, path, base_e, base_n):
         first.append(npts)
         count.append(len(k))
         nm.append(name_id[name])
+        bbox.append((c[k, 0].min() - base_e, c[k, 1].min() - base_n, c[k, 0].max() - base_e, c[k, 1].max() - base_n))
         X.append(c[k, 0] - base_e)
         Y.append(c[k, 1] - base_n)
         H.append(h[k])
@@ -139,8 +153,13 @@ def export(B, path, base_e, base_n):
         fh.write(np.asarray(first, "<u4").tobytes())
         fh.write(np.asarray(count, "<u4").tobytes())
         fh.write(np.asarray(nm, "<u4").tobytes())
-        for a in (X, Y, H, G, S):
-            fh.write(cat(a, "<f4"))
+        fh.write(np.asarray(bbox, "<f4").reshape(-1, 4).T.copy().tobytes())     # x0[], y0[], x1[], y1[]
+        cm = lambda a, dt: np.round((np.concatenate(a) if a else np.zeros(0)) * 100.0).astype(dt).tobytes()
+        fh.write(cm(X, "<i4"))
+        fh.write(cm(Y, "<i4"))
+        fh.write(cm(H, "<i4"))
+        fh.write(cm(G, "<i4"))
+        fh.write(cat(S, "<f4"))
         fh.write(cat(BU, "u1"))
         ba = np.asarray(bl, dtype=object) if bl else None
         fh.write(np.asarray([b[0] for b in bl], "<i8").tobytes())
@@ -172,8 +191,13 @@ def read(path):
     for key, dt in (("id", "<i8"), ("cls", "u1"), ("flags", "u1"), ("layer", "i1"), ("lanes", "u1"),
                     ("width", "<f4"), ("s0", "<f4"), ("first", "<u4"), ("count", "<u4"), ("name", "<u4")):
         take(key, dt, nr)
-    for key in ("x", "y", "h", "g", "s"):
-        take(key, "<f4", npt)
+    for key in ("bx0", "by0", "bx1", "by1"):
+        take(key, "<f4", nr)
+    take("x", "<i4", npt)
+    take("y", "<i4", npt)
+    take("h", "<i4", npt)
+    take("g", "<i4", npt)
+    take("s", "<f4", npt)
     take("built", "u1", npt)
     take("b_id", "<i8", nbl)
     for key in ("b_x", "b_y", "b_r", "b_h"):

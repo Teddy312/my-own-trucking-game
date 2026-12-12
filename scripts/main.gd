@@ -115,6 +115,11 @@ func _ready() -> void:
 		map_screen.name = "MapScreen"
 		map_screen.main = self
 		add_child(map_screen)
+		if MapEditor.allowed():
+			var editor := MapEditor.new()
+			editor.name = "MapEditor"
+			editor.main = self
+			add_child(editor)
 
 	# Saves: only when this scene is the game itself (tests run main.tscn inside their own scene).
 	saves = SaveManager.new()

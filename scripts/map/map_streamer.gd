@@ -20,6 +20,10 @@ var target: Node3D
 ## The floating origin stays with the truck (the map only looks, nothing drives there).
 var view_focus: Array = []
 var view_radius := LOAD_RADIUS
+## Map editor: tiles of a spot rebuilt in the running game come from this pack instead (until the
+## next full build replaces the map). overlay_tiles: Vector2i -> true.
+var overlay: MapPack = null
+var overlay_tiles := {}
 var origin_e := 0.0
 var origin_n := 0.0
 
@@ -145,6 +149,29 @@ func _shift(delta: Vector3) -> void:
 
 # --- streaming ---------------------------------------------------------------
 
+## Map editor: show the tiles of a rebuilt spot (pack = null drops the overlay). Loaded tiles it covers are
+## unloaded so they stream in again from the new pack.
+func set_overlay(p: MapPack) -> void:
+	for t in _jobs.values():
+		WorkerThreadPool.wait_for_task_completion(t)
+	_collect_finished()
+	var old := overlay_tiles.keys()
+	if overlay != null and overlay != p:
+		overlay.close()
+	overlay = p
+	overlay_tiles.clear()
+	if p != null:
+		for t in p.tiles():
+			overlay_tiles[t] = true
+	for t in old + overlay_tiles.keys():
+		_results_mutex.lock()
+		_results.erase(t)
+		_results_mutex.unlock()
+		if _tiles.has(t):
+			_tiles[t].queue_free()
+			_tiles.erase(t)
+
+
 func _target_grid() -> Array:
 	return local_to_grid_precise(target.global_position)
 
@@ -199,7 +226,8 @@ func _tile_distance(t: Vector2i, rd: Array) -> float:
 
 
 func _job(t: Vector2i) -> void:
-	var blob := pack.read_tile(t)
+	var ov := overlay
+	var blob := ov.read_tile(t) if ov != null and overlay_tiles.has(t) else pack.read_tile(t)
 	var data := TileBuilder.build(blob)
 	if data.has("collision"):
 		data.coll_parts = _split_faces(data.collision)

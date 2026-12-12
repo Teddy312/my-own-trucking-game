@@ -245,6 +245,9 @@ def fit(B, eff_layer, rank, slow):
         if i in near_tunnel:
             r["bgt_why"] = "near a tunnel"
             continue
+        if r.get("hand_moved"):
+            r["bgt_why"] = "moved in the map editor"      # the hand-set line wins over the measured pavement
+            continue
         ids.append(i)
         r["_blv"] = _level(r, eff_layer)
     n_fit = n_shift = n_width = n_sq = 0

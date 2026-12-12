@@ -153,6 +153,9 @@ func open() -> void:
 	var pm := main.get_node_or_null("PauseMenu")
 	if pm and pm.has_method("is_open") and pm.is_open():
 		return
+	var ed := main.get_node_or_null("MapEditor")
+	if ed and ed.is_open:
+		return
 	if not _built:
 		_build_data()
 	is_open = true
