@@ -17,12 +17,11 @@ At the start of a session and before starting the next work-order item: db_list 
 updatedAt newer than the last check below, and search the project's chats (recent_chats / conversation_search
 "brainstorm") for new decisions. Fold changes into the work order in the project doc
 `claude/architecture-and-setup.md`, tell Jessie what changed, then update the date here.
-Last check: 2026-12-12 13:10 UTC (board: nothing new. Brainstorm chat 12 Dec: new project doc
-`claude/national-skeleton-plan.md` = AGREED: after the map editor and region builds, build a rough skeleton of the
-whole country once (terrain, water, motorways + N-roads, plain buildings; same generator with detail off; centre
-lines + heights computed once nationally) and fill it in with detailed tiles area by area; folded into the work
-order. Not decided: real data for buildings (3D BAG / BAG), waits until the base is solid. Jessie keeps the world
-on disk (no streaming) and stays on Godot. Working on step 3, one height calculation, part 2; a parallel session built the map screen, see "Map screen").
+Last check: 2026-12-12 14:20 UTC (brainstorm 12 Dec: `claude/junction-lanes-plan.md` = AGREED, next after the
+height calculation and BEFORE the map editor: one lane model (lane objects with boundaries + links, fitted to the
+BGT pavement) that markings, AI traffic and the GPS all read; step 1 = continuity checks to measure, steps 2-3 Fable.
+Also `claude/national-skeleton-plan.md` (after region builds) and `claude/map-screen.md`. Not decided: real data for
+buildings (3D BAG / BAG). Height calculation is on by default; waiting for Jessie's test_map.bat trial).
 
 ## Bug reports
 The user presses B in-game (not F8: the Godot editor uses F7-F9 to pause/stop the game). Reports land in
