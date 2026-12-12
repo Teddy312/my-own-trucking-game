@@ -497,6 +497,15 @@ When the user reports a bug:
   median): now u = (sin a, cos a), a one-sided arrow's stem sits STEM_SHIFT 0.55 m to the other side and the arm tip
   REACH_ONE 1.3 m from the stem (REACH_TWO 0.75 with both sides), so every arrow stays within +-0.95 m of the lane
   middle. /tmp/jx/mmplot.py <minimap> <png> [R] plots a minimap's surfaces + marks by kind (cloud only).
+- Whole-map test_map trial after junction lanes 1-4c (2026-12-12, Jessie's PC, code d1c0d52, game map build 29 min, peak
+  11.4 GB): lane sweep game map 1,467 -> 1,268 problems, errors 141 -> 136 (812 -> 836 m), warnings 1,326 -> 1,132
+  (OSM-only baseline 1,650 / 211). Errors by place: junction 11 -> 13, joints 86 -> 78, plain 35 -> 37. Whole map: 4,257
+  arrows on 2,501 lanes (95 approaches skipped), 1,329 guide lines (581 turns), 69,507 patches. Build checks: lane joins
+  that jump 995 (warn; mostly "plain, same count": pieces too far apart), lanes wider than the real pavement on 6,884 of
+  36,404 fitted roads; marking errors 32 -> 196 and "marking at the surface height" 271 -> 7,266 were ALL guide lines
+  (height linear between the road ends over a box that is not flat; 176 off the pavement) -> fixed in 69d00fb:
+  lanemarks._box_surface gives guide lines the box's surface height (surface rule over the box's ground roads) and a
+  line needs GUIDE_ON 90 % of its points on that pavement (area lc1: 36 of 184 left out, guide height errors 0).
 - Deliver `<name>.nlmap` + `<name>.json` to the checkout's `map_data\` with device_commit_files (git-ignored;
   files over the commit limit go SendUserFile -> fileUuid).
 - Game grid (since 2026-11-19) = ETRS89 Transverse Mercator, lon_0 5.5 E, x_0 500000 (terrain.GRID_CRS; works
