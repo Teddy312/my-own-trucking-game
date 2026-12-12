@@ -61,6 +61,19 @@ func _ready() -> void:
 		_bold = load("res://assets/fonts/BarlowSemiCondensed-Bold.ttf")
 
 
+## Switch between the sat nav look and the dark minimap (the road chunks are drawn per style).
+func set_satnav(on: bool) -> void:
+	if on == satnav:
+		return
+	satnav = on
+	for nodes: Array in _chunks.values():
+		for n: Node2D in nodes:
+			n.queue_free()
+	_chunks.clear()
+	_jv = 0.0
+	queue_redraw()
+
+
 func _style() -> Dictionary:
 	return DAY if satnav else DARK
 

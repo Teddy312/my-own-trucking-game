@@ -1309,6 +1309,10 @@ When the user reports a bug:
   under the roads), and from data the road graph does not carry (export from build_map, then a rebuild): exit numbers and the
   real sign destinations (OSM destination / junction:ref, as signage.py uses), arrival clock time (no world clock
   yet), per-lane arrows from turn:lanes in the junction view, spoken instructions.
+- Outside-camera map = the sat nav (2026-12-12, Jessie): Hud._apply_minimap_style - Settings "minimap" "satnav"
+  (default) | "dark" (F2 "Map outside the cab", re-applied on Settings.changed): satnav = the same Minimap drawing as
+  the cab screen, 500 x 290 bottom left in a black rounded Panel (_bezel, hidden in the cab); dark = the old 320 x
+  320 map. Minimap.set_satnav(on) frees the road chunks (drawn per style).
 - Cameras (scripts/camera/truck_camera.gd, 2026-11-19): C cycles CHASE -> CAB -> TOP. Cab: looks straight ahead
   (CAB_PITCH/CAB_YAW 0) from SEAT z 2.05 (eyes ~0.65 m behind the dash), vertical fov Settings "cab_fov"
   (66/72/80, panel "Cab view"), cab laid out like ETS2's modern cabs (truck.gd _build_interior):

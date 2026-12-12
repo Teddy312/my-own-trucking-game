@@ -19,6 +19,7 @@ var _job_status: Label
 var _outside: Array[Control] = []       # hidden in the cab view (no HUD in the cab)
 var _cab_dash: DashGauges
 var _cab_nav: Minimap
+var _bezel: Panel
 var _road_name := ""              # the road the truck is on (sat nav), from _road_limit
 var _road_cls := 99
 var _cab_viewports: Array[SubViewport] = []
@@ -81,13 +82,22 @@ func _ready() -> void:
 		_minimap.nav = nav
 		_minimap.truck = truck
 		_minimap.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-		_minimap.offset_left = 16.0
-		_minimap.offset_top = -366.0
-		_minimap.offset_right = 336.0
-		_minimap.offset_bottom = -46.0
 		_minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_bezel = Panel.new()                 # the device's black casing around the sat nav look
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.07, 0.07, 0.08)
+		sb.set_corner_radius_all(14)
+		sb.border_color = Color(0.25, 0.26, 0.28)
+		sb.set_border_width_all(1)
+		_bezel.add_theme_stylebox_override("panel", sb)
+		_bezel.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+		_bezel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		root.add_child(_bezel)
+		_outside.append(_bezel)
 		root.add_child(_minimap)
 		_outside.append(_minimap)
+		_apply_minimap_style()
+		Settings.changed.connect(_apply_minimap_style)
 	_money = _shadow_label(20)
 	_money.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	_money.offset_left = -300.0
@@ -305,7 +315,7 @@ func _process(delta: float) -> void:
 		return
 	var in_cab := camera != null and camera.mode == TruckCamera.Mode.CAB
 	for c in _outside:
-		c.visible = not in_cab
+		c.visible = not in_cab and (c != _bezel or bool(_bezel.get_meta("on", false)))
 	for v in _cab_viewports:
 		v.render_target_update_mode = SubViewport.UPDATE_ALWAYS if in_cab else SubViewport.UPDATE_DISABLED
 	if _cab_nav:
@@ -360,6 +370,27 @@ func _road_limit() -> int:
 
 func show_arrival(dest_name: String) -> void:
 	show_message("You have arrived at " + dest_name)
+
+
+
+## Outside cameras: the minimap looks like the cab sat nav (Settings "minimap" = "satnav", a wide screen like a
+## real device) or the old dark round-cornered map ("dark").
+func _apply_minimap_style() -> void:
+	if _minimap == null:
+		return
+	var sat := str(Settings.get_value("minimap", "satnav")) == "satnav"
+	_minimap.set_satnav(sat)
+	_minimap.offset_left = 16.0
+	_minimap.offset_bottom = -46.0
+	_minimap.offset_right = 16.0 + (500.0 if sat else 320.0)
+	_minimap.offset_top = -46.0 - (290.0 if sat else 320.0)
+	_bezel.visible = sat and (camera == null or camera.mode != TruckCamera.Mode.CAB)
+	_bezel.set_meta("on", sat)
+	var m := 9.0
+	_bezel.offset_left = _minimap.offset_left - m
+	_bezel.offset_right = _minimap.offset_right + m
+	_bezel.offset_top = _minimap.offset_top - m
+	_bezel.offset_bottom = _minimap.offset_bottom + m
 
 
 ## Instrument cluster and sat nav in the cab: the same 2D drawings rendered into
