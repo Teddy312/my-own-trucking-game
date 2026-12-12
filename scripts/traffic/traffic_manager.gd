@@ -905,8 +905,14 @@ func _advance(v: TrafficVehicle, delta: float) -> bool:
 		v.changing = maxf(0.0, v.changing - delta)
 	var off0 := v.offset
 	var lat_v := clampf(0.7 + v.speed * 0.035, 0.7, 1.5)
-	v.offset = move_toward(v.offset, lane_offset(v.ref, v.lane, v.s), lat_v * delta)
 	var ds := v.speed * delta
+	# (the lane itself can move against the line - lanes opening, pieces welded together at a join: that
+	# part is the road's shape, not a lane change, and is followed as it is)
+	var tgt := lane_offset(v.ref, v.lane, v.s)
+	var shape := 0.0
+	if _has_lanes and _flat[v.ref] != 1:
+		shape = absf(tgt - lane_offset(v.ref, v.lane, maxf(v.s - ds, 0.0)))
+	v.offset = move_toward(v.offset, tgt, lat_v * delta + shape)
 	var slope := (v.offset - off0) / ds if ds > 0.01 else 0.0
 	v.off_slope = lerpf(v.off_slope, slope, clampf(delta * 4.0, 0.0, 1.0))
 	var L: float = _geom(v.ref).len

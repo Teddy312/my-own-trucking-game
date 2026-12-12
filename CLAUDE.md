@@ -529,6 +529,25 @@ When the user reports a bug:
   the check on a checkpoint (20 s), gap.py = centre-line gaps per join by cause, jplot.py <pkl> <png> e,n,R ... =
   picture of surfaces + lane edges at a spot (cloud only). After a pull with new class_name scripts by another
   session: godot --headless --import once (lights_test failed to load main.gd without it).
+- JUNCTION LANES: centre lines that meet (2026-12-12 night, Fable 5.2). lanes._meet (in lanes.build, before the lane
+  pin): at a join the LINE of one piece moves by the sideways distance its lanes are off (J["_g"] = mean move of the
+  lanes that carry on), fading out along the piece (>= 20 m, 1 : 15, motorway links 1 : 20, <= 0.9 / 0.5 of its length):
+  fork / merge = the branch (OSM starts a branch on the parent's centre line; it now starts on the parent's lane on
+  its side), straight on = the piece WITHOUT a measured pavement (its surface is drawn round its line, so lanes and
+  pavement move together; both unfitted: the one the lane rule moves; both BGT-fitted: left to the lane pin).
+  MEET_MIN 0.15 .. MAX_FAR 6 m; not roundabouts / tunnels; not when the piece would slant more than MEET_SLANT 0.2;
+  bgt_lr of a moved fitted branch is corrected (real edges stay); r["meet"] = the shift per vertex.
+  Game: (1) RoadGraph._weld_joints moved shape points onto the node WITHOUT correcting the lane offsets (graph v6
+  lanes are relative to the line), so wherever two pieces' ends were apart the AI's lanes were displaced by the gap -
+  now the sideways part of the weld is taken off lane_off (lanes stay where the generator put them). (2)
+  TrafficManager: v.offset follows the lane's own shape along the edge at any rate (lateral speed limit only for lane
+  changes): a lane moving against the welded line gave 0.7 m hops at junction-curve starts.
+  RESULT (area builds, honest check): lc1 joins that jump 86 -> 59 of 2,987 (too far apart 113 -> 66; 391 lines moved,
+  39 over 2.6 m), lc2 27 of 1,832 (159 moved); Godot lane sweep lc1 95 / 8 -> 87 / 8 (narrow 9 -> 6, obstacle warns
+  70 -> 67), lc2 5 / 1 -> 3 / 1; lights_test ok, box_turn_test ok, traffic_test on lc2: cost 3.0-3.9 ms on the noisy
+  cloud box (old code 3.0 on the same map; "move" share 43 -> 45 %). Left: joins of two BGT-fitted pieces metres
+  apart inside junction boxes (no lines there), branches too short to come back. minimaps 32: lane_joins + fork
+  (both branches start on the parent's lane), slip_road_merge + the slip road ends on the right lane.
 - Deliver `<name>.nlmap` + `<name>.json` to the checkout's `map_data\` with device_commit_files (git-ignored;
   files over the commit limit go SendUserFile -> fileUuid).
 - Game grid (since 2026-11-19) = ETRS89 Transverse Mercator, lon_0 5.5 E, x_0 500000 (terrain.GRID_CRS; works

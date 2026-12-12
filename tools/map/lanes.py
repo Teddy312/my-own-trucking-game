@@ -32,6 +32,8 @@ FORK_COS = 0.85          # a fork / merge branch leaves within this of the singl
 MAX_PIN = 2.6            # a boundary is never moved further than this at a join (m): data that doesn't fit
 MAX_FAR = 6.0            # ... unless the moved lanes still lie on that road's own measured pavement there
 FAR_TOL = 0.5
+MEET_MIN = 0.15          # centre lines are moved together from this sideways distance at a join (m)
+MEET_SLANT = 0.2         # ... when the piece can come back to its own line at this sideways rate at most
 FAR_RATE = 8.0           # ... and half that road is long enough to come back at 1 m sideways per this many m
 MIN_BLEND = 20.0         # the change fades out over at least this (m)
 RATE_MAIN = 40.0         # ... and at most 1 m sideways per this many m along motorways / trunk roads
@@ -336,6 +338,7 @@ def build(B):
         # the limit is for lanes that carry on; a lane that opens / closes here moves by its own width too
         part = np.asarray(J.get("_partner", np.ones(len(dt), bool)))
         lim = float(np.abs(dt[part]).max()) if part.any() else float(np.abs(d).max())
+        J["_g"] = float(dt[part].mean()) if part.any() else 0.0      # the part a sideways move of the line takes
         return e, d, lim, want
 
     def on_pavement(e, want):
@@ -347,6 +350,7 @@ def build(B):
         k = -1 if e[1] else 0
         return bool(want.max() <= float(lr[0][k]) + FAR_TOL and want.min() >= -float(lr[1][k]) - FAR_TOL)
 
+    n_meet, far_meet = _meet(B, roads, joins, pin)
     n_far = n_swap = 0
     for J in joins:
         e, d, lim, want = pin(J)
@@ -393,7 +397,68 @@ def build(B):
         kinds[J["kind"]] += 1
     print(f"    lanes: {len(idx):,} roads, joins: {kinds['on']:,} straight on, {kinds['fork']:,} fork, "
           f"{kinds['merge']:,} merge branches; {n_pin:,} ends moved onto their neighbour (most {worst:.1f} m), "
-          f"{n_far:,} of them over {MAX_PIN} m on their own pavement ({n_swap:,} the other way round), {n_skip:,} too far apart", flush=True)
+          f"{n_meet:,} centre lines moved to meet ({far_meet:,} over {MAX_PIN} m), {n_far:,} lane moves over {MAX_PIN} m on their own pavement ({n_swap:,} the other way round), {n_skip:,} too far apart", flush=True)
+
+
+def _meet(B, roads, joins, pin):
+    """Centre lines that meet (2026-12-12). OSM draws a slip road / fork branch from a node ON the parent's
+    centre line, and the generator moves pieces sideways one by one (carriageways apart, fork branches apart, each
+    piece onto its own BGT pavement), so at a join the lanes of the two pieces can lie metres beside each other.
+    Moving only the lanes (the pin) leaves an unfitted road's lanes beside its own pavement, so here the LINE
+    moves: the sideways distance its lanes are off at the join (J["_g"]), fading out along the road -
+      fork / merge   the branch (its lanes start / end on the parent's lanes on its side),
+      straight on    the piece without a measured pavement (its surface follows its line); both without: the
+                     one the lane rule moves; both measured: left to the lane pin.
+    Not roundabouts and tunnels, not when the piece is too short to come back at 1 : MEET_SLANT."""
+    from build_map import vertex_normals, cumdist
+    moves = {}
+    for J in joins:
+        e, d, lim, want = pin(J)
+        g = J.get("_g", 0.0)
+        if abs(g) < MEET_MIN or abs(g) > MAX_FAR:
+            continue
+        o = J["b"] if J["moved"] == "a" else J["a"]
+        rm, ro = roads[e[0]], roads[o[0]]
+        take, sh = e, g
+        if J["kind"] == "on":
+            fm, fo = rm.get("bgt_lr") is not None, ro.get("bgt_lr") is not None
+            if fm and fo:
+                continue
+            if fm and not fo:          # the anchor is the one without a pavement of its own: it comes over
+                sgn = 1.0 if float(rm["n"][-1 if e[1] else 0] @ ro["n"][-1 if o[1] else 0]) >= 0 else -1.0
+                take, sh = o, -g * sgn
+        r = roads[take[0]]
+        t = r.get("tags", {})
+        if t.get("junction") in ("roundabout", "circular") or r.get("H", 0) < 0 or t.get("tunnel") not in (None, "no"):
+            continue
+        if take not in moves or abs(sh) > abs(moves[take]):
+            moves[take] = sh
+    by_road = defaultdict(list)
+    for (i, at_end), sh in moves.items():
+        by_road[i].append((at_end, sh))
+    n = far = 0
+    for i, lst in by_road.items():
+        r = roads[i]
+        s = r["s"]
+        rate = RATE_MAIN / 2 if r["cls"] in FAST else RATE_TOWN
+        add = np.zeros(len(s))
+        for at_end, sh in lst:
+            Lb = min(max(MIN_BLEND, rate * abs(sh)), s[-1] * (0.5 if len(lst) > 1 else 0.9))
+            if abs(sh) > MEET_SLANT * Lb:
+                continue
+            add += (1.0 - _smooth(((s[-1] - s) if at_end else s) / max(Lb, 1e-3))) * sh
+            n += 1
+            far += abs(sh) > MAX_PIN
+        if not np.abs(add).max() > 0:
+            continue
+        r["c"] = r["c"] + r["n"] * add[:, None]
+        r["n"] = vertex_normals(r["c"])
+        r["s"] = cumdist(r["c"])
+        r["meet"] = add
+        lr = r.get("bgt_lr")
+        if lr is not None:                              # the real edges stay where they are
+            r["bgt_lr"] = (np.asarray(lr[0], float) - add, np.asarray(lr[1], float) + add)
+    return n, far
 
 
 def centres(r, k):

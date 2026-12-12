@@ -268,6 +268,17 @@ def slip_road_merge():
     o.way(line((-500, -60), (-200, -25), (-60, -6), (0, 0)), highway="motorway_link", oneway="yes", lanes=1)
     exp = {"errors": {}, "checks": [("no joint step > 0.3 m", lambda B, P: not any(p["kind"] == "joint" for p in P))]}
 
+    def meets(B, P):
+        """OSM ends the slip road ON the motorway's centre line; its line is moved (lat_refs in _link_roads,
+        lanes._meet) so that its lane arrives on the motorway's right-hand lane (the third lane beyond the merge)."""
+        ln = road(B, lambda r: r["cls"] == "motorway_link")
+        mw = road(B, lambda r: r["cls"] == "motorway" and r["lanes"] == 3)
+        end = ln["c"][-1] + ln["n"][-1] * float(np.mean(ln["lb"][-1]))          # middle of the slip road's lane
+        right = mw["c"][0] + mw["n"][0] * float(np.mean(mw["lb"][0][-2:]))      # middle of the right lane
+        return bool(abs(end[1] - right[1]) < 0.3 and abs(ln["c"][-1][1] - N0) > 2.0
+                    and not any(p["kind"] == "lane" for p in P))
+    exp["checks"].append(("the slip road's line ends on the motorway's right lane, not on its centre line", meets))
+
     def ground(e, n):           # a gentle 1 m rise across the map, so the profiles aren't trivially flat
         return 0.5 + 0.5 * np.tanh(e / 300.0)
     return o, SynthTerrain(ground=ground), exp
@@ -411,7 +422,22 @@ def lane_joins():
     t = dict(highway="secondary", name="Bochtweg")
     o.way(line((-300, -300), (0, -300)), lanes=2, width=7, **t)
     o.way(line((0, -300), (190, -530)), lanes=2, width=10, **t)
+    # a two-lane one-way street splitting into two one-lane streets: OSM starts both branches on the parent's
+    # centre line; lanes._meet starts each on the parent's lane on its side
+    t = dict(highway="residential", oneway="yes")
+    o.way(line((-300, -700), (0, -700)), lanes=2, name="Splitsing", **t)
+    o.way(line((0, -700), (120, -690), (300, -650)), lanes=1, name="Links", **t)
+    o.way(line((0, -700), (120, -710), (300, -750)), lanes=1, name="Rechts", **t)
     exp = {"errors": {}, "checks": []}
+
+    def split(B, P):
+        a = road(B, lambda r: r["tags"].get("name") == "Links")
+        b = road(B, lambda r: r["tags"].get("name") == "Rechts")
+        p = road(B, lambda r: r["tags"].get("name") == "Splitsing")
+        w = float(p["lb"][-1][0] - p["lb"][-1][1])
+        return bool(abs((a["c"][0][1] - b["c"][0][1]) - w) < 0.4 and w > 2.0
+                    and not any(q["kind"] == "lane" and ("Links" in q["msg"] or "Rechts" in q["msg"]) for q in P))
+    exp["checks"].append(("fork: both branches start on the parent's lane on their side", split))
 
     def bend(B, P):
         a = road(B, lambda r: r["tags"].get("name") == "Bochtweg" and r["c"][0][0] < E0 - 100)

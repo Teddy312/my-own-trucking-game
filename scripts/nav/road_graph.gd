@@ -166,6 +166,18 @@ func _weld_joints() -> void:
 		var total := acc
 		var blend := minf(WELD_BLEND, total * 0.5) if use0 and use1 else minf(WELD_BLEND, total)
 		blend = maxf(blend, 0.01)
+		# the lanes (version 6: m left of the shape line) stay where they are in the world: what the line
+		# moves sideways is taken off their offsets (the generator already made the LANES of two pieces meet)
+		var has_l := e < e_lane0.size() and not lane_off.is_empty()
+		var nl1 := maxi(1, e_lanes[e]) + 1
+		var lefts := PackedVector2Array()
+		if has_l:
+			lefts.resize(np)
+			for k in np:
+				var a := point(p0 + maxi(k - 1, 0))
+				var b := point(p0 + mini(k + 1, np - 1))
+				var t := Vector2(b.x - a.x, b.y - a.y)
+				lefts[k] = Vector2(-t.y, t.x).normalized() if t.length() > 1e-6 else Vector2.ZERO
 		for k in np:
 			var off := Vector3.ZERO
 			if use0:
@@ -177,6 +189,11 @@ func _weld_joints() -> void:
 				pts[i] += off.x
 				pts[i + 1] += off.y
 				pts[i + 2] += off.z
+				if has_l:
+					var side := off.x * lefts[k].x + off.y * lefts[k].y
+					var o := e_lane0[e] + k * nl1
+					for q in nl1:
+						lane_off[o + q] -= side
 
 
 func _index() -> void:
