@@ -17,8 +17,12 @@ At the start of a session and before starting the next work-order item: db_list 
 updatedAt newer than the last check below, and search the project's chats (recent_chats / conversation_search
 "brainstorm") for new decisions. Fold changes into the work order in the project doc
 `claude/architecture-and-setup.md`, tell Jessie what changed, then update the date here.
-Last check: 2026-12-12 13:00 UTC (board + brainstorm: nothing new; map screen built on Jessie's request, see "Map screen").
-Previous check: 2026-12-12 01:00 UTC (board: nothing new. Brainstorm chat 11 Dec: real data for buildings - 3D BAG roofs, BAG year + use, aerial roof colours; no decision yet, Jessie may download bag-light.gpkg into data\bag\ and wants a download script for the 3D BAG tiles: after the base is solid. Working on step 3, one height calculation).
+Last check: 2026-12-12 13:10 UTC (board: nothing new. Brainstorm chat 12 Dec: new project doc
+`claude/national-skeleton-plan.md` = AGREED: after the map editor and region builds, build a rough skeleton of the
+whole country once (terrain, water, motorways + N-roads, plain buildings; same generator with detail off; centre
+lines + heights computed once nationally) and fill it in with detailed tiles area by area; folded into the work
+order. Not decided: real data for buildings (3D BAG / BAG), waits until the base is solid. Jessie keeps the world
+on disk (no streaming) and stays on Godot. Working on step 3, one height calculation, part 2; a parallel session built the map screen, see "Map screen").
 
 ## Bug reports
 The user presses B in-game (not F8: the Godot editor uses F7-F9 to pause/stop the game). Reports land in
@@ -1273,6 +1277,24 @@ When the user reports a bug:
   (forest/park/cemetery/...), sand as constrained-Delaunay triangles, unioned + closed + simplified, small pieces
   dropped; same base as the .roads. Rotterdam: 125k triangles, 3 MB, 92 s. A failure only prints (build goes on).
   Needs `build_map.bat --from export` (or a full build) on Jessie's PC to appear.
+- Sat nav v2 (2026-12-12, Jessie: "like a real GPS", Garmin photos): Minimap with satnav = true (the cab screen) is a
+  day map: roads in 3 tiers (cls <= 3 motorway / trunk orange, 4-7 primary / secondary pale yellow, rest white) with
+  one casing layer under three fill layers (4 chunk nodes per 400 m chunk, round caps), magenta route with casing,
+  a white outlined arrow along the route through the next manoeuvre, zoom closes in on the turn below 450 m.
+  Floating boxes: green banner [distance + turn icon (_icon by kind)][Afrit | road name], bottom left limit sign +
+  speed (red when > limit + 3) + distance to go, bottom right time to go + destination, in between the current road
+  name (blue pill on motorway / trunk; Hud sets road_name / road_cls from _road_limit's nearest edge). Junction
+  view (_junction: lanes in perspective, the leaving lane in magenta, blue sign with the road name) comes up
+  JV_DIST 900 m before exit_* / keep_* manoeuvres and turns with "lanes"; the map centre slides left (_jv).
+  Navigator: next_maneuver() returns the whole manoeuvre + dist; manoeuvres carry "road" (the name they lead
+  onto; exits: the next named road), "lanes_in", roundabouts "exits". The outside minimap keeps the dark look
+  (DARK style, _draw_hud_bands). tests/satnav_shot.tscn -- out.png [kind prefix = exit] [metres before = 250]
+  [map=<name>] saves the sat nav's own texture before such a manoeuvre (run with xvfb + opengl3: ~1 min; after a
+  teleport the test calls nav.reroute(): the tracker only looks near its last progress; set the truck's transform
+  a few frames AFTER map.recentre, the origin-shift handlers move it too). Not yet: water / green areas on the map (the map screen's <map>.overview layer has them: draw it
+  under the roads), and from data the road graph does not carry (export from build_map, then a rebuild): exit numbers and the
+  real sign destinations (OSM destination / junction:ref, as signage.py uses), arrival clock time (no world clock
+  yet), per-lane arrows from turn:lanes in the junction view, spoken instructions.
 - Cameras (scripts/camera/truck_camera.gd, 2026-11-19): C cycles CHASE -> CAB -> TOP. Cab: looks straight ahead
   (CAB_PITCH/CAB_YAW 0) from SEAT z 2.05 (eyes ~0.65 m behind the dash), vertical fov Settings "cab_fov"
   (66/72/80, panel "Cab view"), cab laid out like ETS2's modern cabs (truck.gd _build_interior):

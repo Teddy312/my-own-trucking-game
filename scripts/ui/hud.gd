@@ -19,6 +19,8 @@ var _job_status: Label
 var _outside: Array[Control] = []       # hidden in the cab view (no HUD in the cab)
 var _cab_dash: DashGauges
 var _cab_nav: Minimap
+var _road_name := ""              # the road the truck is on (sat nav), from _road_limit
+var _road_cls := 99
 var _cab_viewports: Array[SubViewport] = []
 var _limit_t := 0.0
 var _board: PanelContainer
@@ -317,6 +319,10 @@ func _process(delta: float) -> void:
 	if _limit_t <= 0.0:
 		_limit_t = 0.5
 		var lim := _road_limit()
+		for m in [_minimap, _cab_nav]:
+			if m:
+				m.road_name = _road_name
+				m.road_cls = _road_cls
 		for d in [_dash, _cab_dash]:
 			if d:
 				d.speed_limit = lim
@@ -339,9 +345,13 @@ func _road_limit() -> int:
 	var tp := nav._truck_graph_pos()
 	var fw := truck.global_basis.z
 	var hit := g.nearest(tp.x, tp.y, tp.z, Vector2(fw.x, -fw.z), 15.0)
+	_road_name = ""
+	_road_cls = 99
 	if hit.is_empty():
 		return 0
 	var e: int = hit.edge
+	_road_name = g.name_of(e)
+	_road_cls = g.e_cls[e]
 	var road := int(g.e_speed[e])
 	if road <= 0:
 		return 0

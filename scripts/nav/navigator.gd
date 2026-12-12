@@ -82,11 +82,13 @@ func remaining_s() -> float:
 	return maxf(0.0, path_t[path_t.size() - 1] - t_now)
 
 
-## Next instruction: {text, dist} or {}.
+## Next instruction: {text, dist, kind, s, road (name it leads onto, may be ""), lanes [lo, hi, n] (optional)} or {}.
 func next_maneuver() -> Dictionary:
 	for m in maneuvers:
 		if m.s > progress + 5.0:
-			return {"text": m.text, "dist": m.s - progress, "kind": m.kind}
+			var out: Dictionary = m.duplicate()
+			out["dist"] = m.s - progress
+			return out
 	return {}
 
 
@@ -486,7 +488,7 @@ func _make_maneuvers(refs: PackedInt32Array, junctions: Array) -> void:
 			var txt := "At the roundabout, take the %s exit" % _ordinal(maxi(1, exits))
 			if leave_name != "":
 				txt += " onto " + leave_name
-			maneuvers.append({"s": s, "text": txt, "kind": "roundabout"})
+			maneuvers.append({"s": s, "text": txt, "kind": "roundabout", "road": leave_name, "exits": maxi(1, exits)})
 			i = j + 1
 			continue
 		# one intersection = one instruction: a junction box (dual carriageways, turn lanes) is many
@@ -513,6 +515,7 @@ func _make_maneuvers(refs: PackedInt32Array, junctions: Array) -> void:
 					if graph.turn_lanes(r_in).size() == n_l and lr.y - lr.x + 1 < n_l:
 						m = {"s": s, "text": "Go straight on", "kind": "straight"}
 			if not m.is_empty():
+				m["road"] = nm
 				if n_l >= 2 and lr.y - lr.x + 1 < n_l:
 					m["lanes"] = [lr.x, lr.y, n_l]
 					m["hint"] = _lane_hint(lr, n_l)
@@ -560,9 +563,10 @@ func _make_maneuvers(refs: PackedInt32Array, junctions: Array) -> void:
 			text = "Make a U-turn"
 			kind = "uturn"
 		if text != "":
-			maneuvers.append({"s": s, "text": text, "kind": kind})
+			maneuvers.append({"s": s, "text": text, "kind": kind, "lanes_in": graph.lanes_dir(r_in),
+				"road": _next_major_name(refs, k + 1) if kind.begins_with("exit") else onto})
 		i += 1
-	maneuvers.append({"s": path_s[path_s.size() - 1], "text": "Arrive at " + dest_name, "kind": "arrive"})
+	maneuvers.append({"s": path_s[path_s.size() - 1], "text": "Arrive at " + dest_name, "kind": "arrive", "road": dest_name})
 	# instructions close together are said as one ("Turn left, then turn right")
 	var merged: Array = []
 	for m in maneuvers:
