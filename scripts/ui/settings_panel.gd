@@ -142,6 +142,7 @@ func _build_wheel() -> void:
 	if Settings.get_value("gearbox", "") == "h_shifter":
 		for s in slots:
 			_bind_row(grid, "button:" + s, "Shifter " + ("slot " + s if s.is_valid_int() or s == "R" else s))
+	_bind_row(grid, "button:map", "Map screen")
 	var clear := Button.new()
 	clear.text = "Clear wheel bindings"
 	clear.pressed.connect(func() -> void:

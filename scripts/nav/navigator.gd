@@ -6,6 +6,7 @@ extends Node3D
 
 signal route_changed
 signal arrived(dest_name: String)
+signal stop_reached(stop_name: String)
 
 const LINE_AHEAD := 2500.0       # m of route drawn in front of the truck
 const LINE_WIDTH := 1.1
@@ -19,8 +20,15 @@ var truck: Node3D
 var destinations: Array = []      # [{name, e, n}]
 var dest_index := -1
 var dest_name := ""
-var dest_e := 0.0                 # grid E/N of the destination (for saves)
+var dest_e := 0.0                 # grid E/N of the final destination (for saves)
 var dest_n := 0.0
+## Stops on the way (map screen), driven in order before the destination: [{e, n, name}].
+## The active route (path) always runs to the first stop, or to the destination when there is none;
+## later_legs are the rest of the trip (stop -> stop -> destination), planned for the map only.
+var stops: Array = []
+var later_legs: Array = []        # [PackedVector3Array] graph coordinates
+var later_m := 0.0
+var later_s := 0.0
 
 # The active route: polyline in graph coordinates (x, y, h) with cumulative distance
 # and time, and maneuvers [{s, text, kind}] sorted by s.
@@ -94,22 +102,105 @@ func next_destination() -> void:
 	set_destination(float(d.e), float(d.n), d.name)
 
 
-func set_destination(e: float, n: float, label: String) -> bool:
+func set_destination(e: float, n: float, label: String, keep_stops := false) -> bool:
+	if not keep_stops:
+		stops = []
 	dest_name = label
 	dest_e = e
 	dest_n = n
-	_goal = graph.nearest(e - graph.base_e, n - graph.base_n, NAN, Vector2.ZERO, 300.0)
+	return _retarget()
+
+
+## Destination plus stops in one go (saves, map screen).
+func plan(e: float, n: float, label: String, stop_list: Array) -> bool:
+	stops = stop_list.duplicate(true)
+	return set_destination(e, n, label, true)
+
+
+## Add a stop before the destination (or make it the destination when there is none).
+func add_stop(e: float, n: float, label: String) -> bool:
+	if not has_destination():
+		return set_destination(e, n, label)
+	stops.append({"e": e, "n": n, "name": label})
+	return _retarget()
+
+
+func remove_stop(i: int) -> void:
+	if i < 0 or i >= stops.size():
+		return
+	stops.remove_at(i)
+	_retarget()
+
+
+func has_destination() -> bool:
+	return dest_name != "" or has_route()
+
+
+## Name of where the active route goes (the first stop, else the destination).
+func target_name() -> String:
+	return str(stops[0].name) if not stops.is_empty() else dest_name
+
+
+func _retarget() -> bool:
+	var t: Dictionary = {"e": dest_e, "n": dest_n, "name": dest_name} if stops.is_empty() else stops[0]
+	_goal = graph.nearest(float(t.e) - graph.base_e, float(t.n) - graph.base_n, NAN, Vector2.ZERO, 300.0)
 	if _goal.is_empty():
-		push_warning("No road near destination %s" % label)
+		push_warning("No road near destination %s" % t.name)
 		clear()
 		return false
-	return reroute()
+	var ok := reroute()
+	_plan_later()
+	route_changed.emit()
+	return ok
+
+
+## The rest of the trip after the active route, for the map screen and the total distance.
+func _plan_later() -> void:
+	later_legs = []
+	later_m = 0.0
+	later_s = 0.0
+	if stops.is_empty():
+		return
+	var pts: Array = []
+	for st in stops:
+		pts.append(Vector2(float(st.e), float(st.n)))
+	pts.append(Vector2(dest_e, dest_n))
+	for i in range(pts.size() - 1):
+		var a := graph.nearest(pts[i].x - graph.base_e, pts[i].y - graph.base_n, NAN, Vector2.ZERO, 300.0)
+		var b := graph.nearest(pts[i + 1].x - graph.base_e, pts[i + 1].y - graph.base_n, NAN, Vector2.ZERO, 300.0)
+		if a.is_empty() or b.is_empty():
+			continue
+		var refs := graph.route(a, b)
+		var line := PackedVector3Array()
+		for ref in refs:
+			var sh := graph.shape(ref)
+			for k in sh.size():
+				if line.size() > 0 and k == 0:
+					continue
+				line.append(sh[k])
+			later_m += graph.e_len[ref >> 1]
+			later_s += graph.cost(ref >> 1)
+		if line.size() >= 2:
+			later_legs.append(line)
+
+
+## Distance and time to the destination including the stops.
+func total_remaining_m() -> float:
+	return remaining_m() + later_m
+
+
+func total_remaining_s() -> float:
+	return remaining_s() + later_s
 
 
 func clear() -> void:
 	dest_index = -1
 	dest_name = ""
 	_goal = {}
+	stops = []
+	later_legs = []
+	later_m = 0.0
+	later_s = 0.0
 	path = PackedVector3Array()
 	maneuvers = []
 	_line.mesh = null
@@ -128,7 +219,7 @@ func reroute() -> bool:
 		return false
 	var refs := graph.route(start, _goal)
 	if refs.is_empty():
-		push_warning("No route to %s" % dest_name)
+		push_warning("No route to %s" % target_name())
 		return false
 	_build_path(refs, start, _goal)
 	progress = 0.0
@@ -150,6 +241,11 @@ func _physics_process(delta: float) -> void:
 	var p := _truck_graph_pos()
 	_track(Vector2(p.x, p.y), p.z)
 	if remaining_m() < ARRIVE_DIST:
+		if not stops.is_empty():
+			var st: Dictionary = stops.pop_front()
+			stop_reached.emit(str(st.name))
+			_retarget()
+			return
 		var n := dest_name
 		clear()
 		arrived.emit(n)

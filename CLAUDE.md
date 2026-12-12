@@ -17,7 +17,8 @@ At the start of a session and before starting the next work-order item: db_list 
 updatedAt newer than the last check below, and search the project's chats (recent_chats / conversation_search
 "brainstorm") for new decisions. Fold changes into the work order in the project doc
 `claude/architecture-and-setup.md`, tell Jessie what changed, then update the date here.
-Last check: 2026-12-12 01:00 UTC (board: nothing new. Brainstorm chat 11 Dec: real data for buildings - 3D BAG roofs, BAG year + use, aerial roof colours; no decision yet, Jessie may download bag-light.gpkg into data\bag\ and wants a download script for the 3D BAG tiles: after the base is solid. Working on step 3, one height calculation).
+Last check: 2026-12-12 13:00 UTC (board + brainstorm: nothing new; map screen built on Jessie's request, see "Map screen").
+Previous check: 2026-12-12 01:00 UTC (board: nothing new. Brainstorm chat 11 Dec: real data for buildings - 3D BAG roofs, BAG year + use, aerial roof colours; no decision yet, Jessie may download bag-light.gpkg into data\bag\ and wants a download script for the 3D BAG tiles: after the base is solid. Working on step 3, one height calculation).
 
 ## Bug reports
 The user presses B in-game (not F8: the Godot editor uses F7-F9 to pause/stop the game). Reports land in
@@ -1236,6 +1237,42 @@ When the user reports a bug:
   Help (F1) is hidden by default. Minimap roads are drawn once into cached 400 m chunk Node2Ds (grid metres,
   y = -north) under two layers whose transform is set per frame; only the overlay (route, arrow, bands) is
   redrawn at 20 Hz. Minimap/DashGauges `active` = false while their cab screen isn't shown (no redraws). Speed limit = min(road maxspeed, 80) from RoadGraph.nearest every 0.5 s.
+- Map screen (2026-12-12, scripts/ui/map_screen.gd, node "MapScreen" in main; M, controller D-pad up, wheel button
+  bound in F2 as "Map screen" = Settings wheel.buttons.map, skipped by DriverInput). Jessie's choices: the world
+  pauses in single player (pause_world; co-op later keeps it running), real 3D world close up blending into a clean
+  daylight map further out, all features in v1. Own Camera3D (interpolation off, process ALWAYS) rising from the
+  current camera over OPEN_TIME 0.7 s; north up; focus (graph coords) + height _h 150 m .. 400 km. Pitch TILT 52 deg
+  at street zoom -> 90 deg by 1.3 km, and straight down whenever the focus is > NEAR_TRUCK 1.3 km from the truck (the
+  3D world is only loaded around the truck). Clean map (_clean Control, alpha _ca: 1.3 -> 3.2 km, or away from the
+  truck): background C_LAND, MeshInstance2D of <map>.overview, road chunks (4 km, drawn in grid metres y = -north,
+  widths px x metres-per-px redrawn per sqrt2 zoom band, minor hidden > 25 km, mid > 140 km; toll layer). Its
+  Transform2D is taken from the camera itself (two unprojected points), so it lines up exactly when straight down.
+  Overlay (_over, every frame): road number shields (A/N/E refs of cls <= 2), limit signs (graph v5), route = rest of
+  the active leg + later legs (Navigator.later_legs), companies (badge = offers from there, ring = current job's
+  pickup / delivery, labels decluttered), stops (numbered), destination flag, truck arrow, scale bar. Overlay points
+  use real heights flattened onto the map plane (_yf = truck height) as _ca grows; _ground_at = ray to that plane.
+  Mouse: drag pan, wheel zoom to the cursor, click: marker -> company panel / stop menu, else the plan menu ("Drive
+  here", "Add as a stop on the way") at the nearest road (250 m); right click = plan menu. Keys WASD/arrows, Q/E,
+  Space back to the truck, M/Esc close (Esc first closes the menu / company panel). Controller: sticks pan / zoom,
+  A = click at the centre (crosshair), B back. Side panel: route (stops with remove, total km / min, clear), the
+  selected company (ships / takes, its offers with "Take this job" -> JobManager.accept, "Drive here"), layers.
+  Headless map tests need only map_data/<map>.json + .roads (+ .overview) and a pack with no tiles
+  (b"NLMP" + <II 2, 0): tests/map_screen_test.tscn [-- shots=<dir>] (xvfb-run + --rendering-driver opengl3 for
+  shots; fakes v5 limits / toll on older graphs). Not yet: street-level 3D away from the truck (would need the
+  streamer to follow the map focus), place names (the loader keeps no place nodes), closures and zero-emission
+  zones (no data / system yet), the map on the cab sat nav, separate windows for triple monitors.
+- Navigator stops (2026-12-12): stops [{e, n, name}] before the destination (dest_e/n/name = the FINAL one);
+  path = route to the first stop; set_destination(.., keep_stops=false) clears them; add_stop / remove_stop / plan()
+  (saves: gps.stops); arriving at a stop pops it (signal stop_reached, HUD message) and routes on. later_legs /
+  later_m / later_s = the trip after the first stop (for the map); total_remaining_m/_s.
+- Road graph v5 (2026-12-12): + per edge u8 maxheight 0.1 m, u8 maxweight t, u8 extra flags (1 toll:hgv, 2 nl:kom)
+  from the (official) tags; RoadGraph.max_height_of / max_weight_of / is_toll; route() adds truck_penalty
+  LOW_PENALTY 3600 s on edges signed under TRUCK_HEIGHT 4.0 + 0.1 m (avoided, not forbidden). Older maps read as before.
+- Overview layer (2026-12-12, tools/map/overview.py, export stage after the road graph): <map>.overview = water
+  (B.water_geoms >= 400 m2), built-up (residential/retail/commercial), industry (industrial/port/railway/...), green
+  (forest/park/cemetery/...), sand as constrained-Delaunay triangles, unioned + closed + simplified, small pieces
+  dropped; same base as the .roads. Rotterdam: 125k triangles, 3 MB, 92 s. A failure only prints (build goes on).
+  Needs `build_map.bat --from export` (or a full build) on Jessie's PC to appear.
 - Cameras (scripts/camera/truck_camera.gd, 2026-11-19): C cycles CHASE -> CAB -> TOP. Cab: looks straight ahead
   (CAB_PITCH/CAB_YAW 0) from SEAT z 2.05 (eyes ~0.65 m behind the dash), vertical fov Settings "cab_fov"
   (66/72/80, panel "Cab view"), cab laid out like ETS2's modern cabs (truck.gd _build_interior):

@@ -6021,6 +6021,11 @@ def main():
     import checks
     from road_graph import export as export_roads
     export_roads(B, os.path.join(args.out_dir, args.name + ".roads"), tx0 * TILE, ty0 * TILE)
+    try:                     # the map screen's zoomed-out layer (water, towns, industry, green)
+        import overview
+        overview.export(B, os.path.join(args.out_dir, args.name + ".overview"), tx0 * TILE, ty0 * TILE)
+    except Exception as ex:  # noqa: BLE001 - never lose a build over the overview
+        print(f"  overview: FAILED ({type(ex).__name__}: {ex})", flush=True)
 
     if area:
         spawn = _area_spawn(B, area)

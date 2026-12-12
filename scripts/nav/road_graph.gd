@@ -13,7 +13,11 @@ const TUNNEL := 8
 const CLASSES := ["motorway", "motorway_link", "trunk", "trunk_link", "primary", "primary_link", "secondary",
 		"secondary_link", "tertiary", "tertiary_link", "unclassified", "residential", "living_street",
 		"service", "road"]
+const XF_TOLL := 1                 # truck toll (toll:hgv)
+const XF_KOM := 2                  # inside a built-up area
 const CELL := 100.0
+const TRUCK_HEIGHT := 4.0          # m; the GPS keeps away from roads signed lower than this + 0.1
+const LOW_PENALTY := 3600.0        # s added to such a road (avoided, but still a way out of a dead end)
 const TRUCK_MAX_KMH := 85.0
 
 var base_e := 0.0
@@ -38,6 +42,10 @@ var pt_half: PackedByteArray       # per point: half the width of the lanes as b
 var node_box: PackedInt32Array     # per node: junction box id (one intersection = one box), -1 = none (version 4+)
 var e_turn_f: PackedInt32Array     # per edge: names index of its turn lanes in the stored direction (version 4+)
 var e_turn_b: PackedInt32Array     # ... and against it
+var e_maxh: PackedByteArray        # per edge: signed max height in 0.1 m, 0 = none (version 5+)
+var e_maxw: PackedByteArray        # per edge: max weight in t, 0 = none (version 5+)
+var e_xflags: PackedByteArray      # per edge: XF_TOLL | XF_KOM (version 5+)
+var version := 0
 var names: Array = []
 var out_refs: Array = []           # per node: Array of refs leaving it
 var _grid := {}                    # Vector2i -> Array of edges
@@ -53,6 +61,7 @@ static func load_file(path: String) -> RoadGraph:
 		push_error("Not a road graph: " + path)
 		return null
 	var version := f.get_32()
+	g.version = version
 	g.base_e = f.get_double()
 	g.base_n = f.get_double()
 	g.node_count = f.get_32()
@@ -82,6 +91,10 @@ static func load_file(path: String) -> RoadGraph:
 		g.node_box = f.get_buffer(g.node_count * 4).to_int32_array()
 		g.e_turn_f = f.get_buffer(n * 4).to_int32_array()
 		g.e_turn_b = f.get_buffer(n * 4).to_int32_array()
+	if version >= 5:
+		g.e_maxh = f.get_buffer(n)
+		g.e_maxw = f.get_buffer(n)
+		g.e_xflags = f.get_buffer(n)
 	g._weld_joints()
 	g._index()
 	return g
@@ -378,6 +391,27 @@ func lane_width_of(e: int) -> float:
 	return e_lane_w[e] * 0.1 if e < e_lane_w.size() else 0.0
 
 
+## Signed headroom in m (0 = none / unknown map version).
+func max_height_of(e: int) -> float:
+	return e_maxh[e] * 0.1 if e < e_maxh.size() else 0.0
+
+
+## Signed weight limit in t (0 = none).
+func max_weight_of(e: int) -> int:
+	return e_maxw[e] if e < e_maxw.size() else 0
+
+
+func is_toll(e: int) -> bool:
+	return e < e_xflags.size() and (e_xflags[e] & XF_TOLL) != 0
+
+
+## Extra routing cost for a truck: signed headroom too low for a 4 m truck.
+func truck_penalty(e: int) -> float:
+	if e < e_maxh.size() and e_maxh[e] > 0 and e_maxh[e] < int((TRUCK_HEIGHT + 0.1) * 10.0):
+		return LOW_PENALTY
+	return 0.0
+
+
 func cls_of(e: int) -> String:
 	return CLASSES[e_cls[e]]
 
@@ -499,13 +533,13 @@ func route(start: Dictionary, goal: Dictionary) -> PackedInt32Array:
 				continue        # no U-turn back along the edge we came from
 			if e == g_edge:
 				var part := g_along_a if ref & 1 == 0 else e_len[e] - g_along_a
-				var tot := dv + cost(e, part) + _switch_penalty(prev.get(v, -1), e)
+				var tot := dv + cost(e, part) + _switch_penalty(prev.get(v, -1), e) + truck_penalty(e)
 				if tot < best_total:
 					best_total = tot
 					best_last = ref
 					prev[-1] = v
 			var u := to_node(ref)
-			var du := dv + cost(e) + _switch_penalty(prev.get(v, -1), e)
+			var du := dv + cost(e) + _switch_penalty(prev.get(v, -1), e) + truck_penalty(e)
 			if du < float(dist.get(u, INF)):
 				dist[u] = du
 				prev[u] = ref

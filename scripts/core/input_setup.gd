@@ -54,6 +54,8 @@ func _enter_tree() -> void:
 	_keys("toggle_help", [KEY_F1])
 	_keys("nav_next", [KEY_N])
 	_keys("job_board", [KEY_J])
+	_keys("map_screen", [KEY_M])
+	_button("map_screen", JOY_BUTTON_DPAD_UP)
 	_keys("couple", [KEY_T])
 	_keys("job_cancel", [KEY_X])
 	for i in 5:

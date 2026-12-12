@@ -90,7 +90,7 @@ func snapshot(label: String, kind: String) -> Dictionary:
 		d.career = main.jobs.career_to_dict()
 		d.job = main.jobs.job_to_dict()
 	if main.nav and main.nav.has_route() and (main.jobs == null or main.jobs.state == JobManager.State.IDLE):
-		d.gps = {"e": main.nav.dest_e, "n": main.nav.dest_n, "name": main.nav.dest_name}
+		d.gps = {"e": main.nav.dest_e, "n": main.nav.dest_n, "name": main.nav.dest_name, "stops": main.nav.stops.duplicate(true)}
 	return d
 
 
@@ -220,7 +220,7 @@ func load_save(id: String) -> bool:
 	if main.jobs:
 		main.jobs.job_from_dict(d.get("job", {}))
 	if main.nav and d.has("gps") and (main.jobs == null or main.jobs.state == JobManager.State.IDLE):
-		main.nav.set_destination(float(d.gps.e), float(d.gps.n), str(d.gps.name))
+		main.nav.plan(float(d.gps.e), float(d.gps.n), str(d.gps.name), d.gps.get("stops", []))
 	_timer = 0.0
 	message.emit("Loaded: %s" % d.get("name", id))
 	return true

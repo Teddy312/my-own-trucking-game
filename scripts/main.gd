@@ -14,6 +14,7 @@ var saves: SaveManager
 var traffic: TrafficManager
 var lights: TrafficLights
 var matrix: MatrixBoards
+var map_screen: MapScreen
 
 
 func _ready() -> void:
@@ -108,6 +109,12 @@ func _ready() -> void:
 	add_child(settings_panel)
 	if nav:
 		nav.arrived.connect(hud.show_arrival)
+		nav.stop_reached.connect(func(n: String) -> void: hud.show_message("Stop reached: %s. On to the next one." % n))
+	if map and nav:
+		map_screen = MapScreen.new()
+		map_screen.name = "MapScreen"
+		map_screen.main = self
+		add_child(map_screen)
 
 	# Saves: only when this scene is the game itself (tests run main.tscn inside their own scene).
 	saves = SaveManager.new()

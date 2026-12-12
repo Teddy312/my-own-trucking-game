@@ -69,7 +69,7 @@ func poll() -> void:
 		var buttons: Dictionary = w.get("buttons", {})
 		for key in buttons:
 			var b: Dictionary = buttons[key]
-			if not b.has("button"):
+			if not b.has("button") or String(key) == "map":     # "map": the map screen reads it
 				continue
 			var down := Input.is_joy_button_pressed(int(b.get("device", 0)), int(b.button))
 			match String(key):

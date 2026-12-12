@@ -42,6 +42,7 @@ F6         route test: teleport to any company and drive to another
 Ctrl+N     next map problem from the checking pass (Ctrl+Shift+N back, Ctrl+M it's fine)
 Ctrl+U     debug ruler (road and lane widths, distance to the road edge)
 N          GPS: next company (cycles, then off)
+M          Map (plan a route, stops, jobs)
 R          reset truck
 B          report a bug   ·   Shift+B  replay last bug position
 F2         driving settings (gearbox, controller, wheel)   ·   F4  repair (test)

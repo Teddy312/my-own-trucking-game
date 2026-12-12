@@ -12,6 +12,10 @@ Written next to the tile pack as <name>.roads (little endian), read by scripts/n
   names  utf-8 JSON array of road names ("A15", "Europaweg", ...); name 0 = ""
   version 3 appends u8[n_points] drive half-width per point in 0.1 m: half the width of the lanes
          as built (lane-drop tapers and slip-road gore points included; shoulders excluded)
+  version 4 appends i32[n_nodes] junction box per node, u32[n_edges] x 2 turn lanes (names index)
+  version 5 appends per edge: u8 maxheight in 0.1 m (0 = none), u8 maxweight in t (0 = none),
+         u8 extra flags (1 = truck toll / toll:hgv, 2 = inside a built-up area / nl:kom)
+         (for the map screen layers and the GPS: trucks avoid signed headroom under 4.1 m)
 """
 import json
 import re
@@ -33,6 +37,24 @@ DEFAULT_SPEED = {"motorway": 100, "motorway_link": 60, "trunk": 80, "trunk_link"
                  "service": 20, "road": 40}
 NL_ZONE = {"nl:urban": 50, "nl:rural": 80, "nl:motorway": 100, "nl:trunk": 100, "nl:living_street": 15,
            "nl:zone30": 30, "nl:zone60": 60}
+
+
+def _num(v):
+    """First number in a tag value ("3.5", "3,5 m", "30 t"), None when there is none."""
+    if not v:
+        return None
+    m = re.search(r"\d+(?:[.,]\d+)?", str(v))
+    return float(m.group(0).replace(",", ".")) if m else None
+
+
+def limits_of(t):
+    """(maxheight dm, maxweight t, extra flags) for graph v5."""
+    mh = _num(t.get("maxheight:physical") or t.get("maxheight"))
+    mw = _num(t.get("maxweight:hgv") or t.get("maxweight"))
+    xf = (1 if str(t.get("toll:hgv", t.get("toll", ""))).lower() in ("yes", "true", "1") else 0) \
+        | (2 if str(t.get("nl:kom", "")).lower() in ("yes", "true", "1", "binnen") else 0)
+    return (int(np.clip(round(mh * 10), 0, 255)) if mh and 1.5 <= mh < 25 else 0,
+            int(np.clip(round(mw), 0, 255)) if mw and 1 <= mw < 255 else 0, xf)
 
 
 def speed_of(t, cls):
@@ -170,6 +192,7 @@ def export(B, path, base_e, base_n):
             name_id[nm] = len(names)
             names.append(nm)
         spd = speed_of(t, r["cls"])
+        lim = limits_of(t)
         # turn lanes per travel direction of the stored edge (v4; OSM lists them left to right)
         tf = t.get("turn:lanes:forward") or (t.get("turn:lanes") if r["oneway"] else "") or ""
         tb = t.get("turn:lanes:backward") or ""
@@ -197,7 +220,7 @@ def export(B, path, base_e, base_n):
             edges.append((a, b, npts, len(p), flags, DRIVABLE.index(r["cls"]), min(r["lanes"], 255),
                           min(spd, 255), name_id[nm], length,
                           int(np.clip(round(r["width"] * 10), 0, 255)), int(np.clip(round(lane_w * 10), 0, 255)),
-                          name_id[tf], name_id[tb]))
+                          name_id[tf], name_id[tb]) + lim)
             halfw.append(np.clip(np.round(p[:, 3] * 10), 0, 255).astype(np.uint8))
             p = p[:, :3]
             q = p.copy()
@@ -244,9 +267,9 @@ def export(B, path, base_e, base_n):
     pts = np.concatenate(kept_pts) if kept_pts else np.zeros((0, 3), np.float32)
     nb = json.dumps(names, ensure_ascii=False).encode("utf-8")
     with open(path, "wb") as f:
-        f.write(b"NLRG" + struct.pack("<IddIIII", 4, base_e, base_n, len(nodes), len(kept_edges), len(pts), len(nb)))
+        f.write(b"NLRG" + struct.pack("<IddIIII", 5, base_e, base_n, len(nodes), len(kept_edges), len(pts), len(nb)))
         f.write(nodes.tobytes())
-        E = list(zip(*kept_edges)) if kept_edges else [[]] * 14
+        E = list(zip(*kept_edges)) if kept_edges else [[]] * 17
         for col in (0, 1, 2, 3, 8):
             f.write(np.asarray(E[col], np.uint32).tobytes())
         f.write(np.asarray(E[9], np.float32).tobytes())
@@ -259,6 +282,9 @@ def export(B, path, base_e, base_n):
         f.write(node_box.astype(np.int32).tobytes())
         f.write(np.asarray(E[12], np.uint32).tobytes())
         f.write(np.asarray(E[13], np.uint32).tobytes())
+        # v5: maxheight dm, maxweight t, extra flags (toll, built-up area)
+        for col in (14, 15, 16):
+            f.write(np.asarray(E[col], np.uint8).tobytes())
     total = sum(e[9] for e in kept_edges) / 1000
     print(f"  road graph: {len(nodes):,} nodes, {len(kept_edges):,} edges, {total:,.0f} km, "
           f"{len(pts):,} shape points, {int((node_box >= 0).sum()):,} nodes in junction boxes, "
@@ -297,4 +323,7 @@ def read(path):
         G["node_box"] = take(np.int32, nn)
         G["turn_f"] = take(np.uint32, ne)
         G["turn_b"] = take(np.uint32, ne)
+    if ver >= 5:
+        for k in ("maxh_dm", "maxw_t", "xflags"):
+            G[k] = take(np.uint8, ne)
     return G
