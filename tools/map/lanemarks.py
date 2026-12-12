@@ -380,6 +380,43 @@ GUIDE_GAP = 1.0
 GUIDE_W = 0.10
 GUIDE_BIG = 50.0           # box at least this big across: a single turning lane gets guide lines too
 GUIDE_ANGLE = (40.0, 140.0)  # a left / right turn leaves within this angle (degrees) of the approach
+GUIDE_ON = 0.9             # share of a guide line's points that must lie on the junction's pavement
+
+
+def _box_surface(B, box):
+    """f(points) -> (height, inside) on the junction's drawn ground surface: the most important ground road whose
+    surface holds the point (then the nearest centre line), at its own height there (surface.resolve's rule)."""
+    import shapely
+    from build_map import ROAD, GROUP_PRIO, RANK
+    roads = B.R.roads
+    ids = [i for i in box["roads"] if not roads[i].get("elev") and len(roads[i]["c"]) >= 2]
+    polys = [B.road_polys[i] for i in ids]
+    prio = np.array([GROUP_PRIO[ROAD[roads[i]["cls"]][2]] * 10 + RANK.get(roads[i]["cls"], 0) for i in ids])
+
+    def f(pts):
+        pts = np.asarray(pts, float)
+        z = np.full(len(pts), np.nan)
+        best = np.full(len(pts), -1e9)
+        bestd = np.full(len(pts), np.inf)
+        P = shapely.points(pts)
+        for k, i in enumerate(ids):
+            poly = polys[k]
+            if poly is None or poly.is_empty:
+                continue
+            inn = shapely.contains_xy(poly.buffer(0.15), pts[:, 0], pts[:, 1])
+            if not inn.any():
+                continue
+            line = B.road_lines[i]
+            d = shapely.distance(line, P)
+            take = inn & ((prio[k] > best) | ((prio[k] == best) & (d < bestd)))
+            if take.any():
+                r = roads[i]
+                sp = shapely.line_locate_point(line, P[take])
+                z[take] = np.interp(sp, r["s"], r["h"])
+                best[take] = prio[k]
+                bestd[take] = d[take]
+        return z, np.isfinite(z)
+    return f
 
 
 def _lane_edges_world(r, s_, cols, forward):
@@ -423,12 +460,13 @@ def guides(B, mark_z):
     from build_map import stripe_var, vertex_normals
     roads = B.R.roads
     quads, owner = [], []
-    n_turn = n_line = 0
+    n_turn = n_line = n_off = 0
     for box in getattr(B, "jareas", []) or []:
         if not box.get("signals"):
             continue
         x0, y0, x1, y1 = box["poly"].bounds
         big = max(x1 - x0, y1 - y0) >= GUIDE_BIG
+        surf = None
         ends = []                 # (road, g, point, dir towards the box, s, inbound, forward)
         for k, g, d in box["mouths"]:
             r = roads[g["road"]]
@@ -480,14 +518,22 @@ def guides(B, mark_z):
                 pb, zb = _lane_edges_world(rb, best["s"], b_cols, fwd_out)
                 ta, tb = a["t"], -best["t"]
                 drawn = 0
+                if surf is None:
+                    surf = _box_surface(B, box)
                 for e0, e1 in zip(pa, pb):
                     line = _bezier(np.asarray(e0), ta, np.asarray(e1), tb)
                     seg = np.hypot(*np.diff(line, axis=0).T)
                     if seg.sum() < 4.0 or seg.sum() > 3.0 * float(np.hypot(*(line[-1] - line[0]))) + 10.0:
                         continue
-                    z = np.linspace(za, zb, len(line)) + mark_z
+                    # on the junction's surface and at its height (the box is not flat); a line that leaves the
+                    # pavement for more than a few metres has the wrong exit / shape: left out
+                    z, inside = surf(line)
+                    if inside.mean() < GUIDE_ON:
+                        n_off += 1
+                        continue
+                    z = np.where(inside, z, np.interp(np.arange(len(line)), np.nonzero(inside)[0], z[inside]))
                     q = stripe_var(line, vertex_normals(line), np.zeros(len(line)), GUIDE_W, GUIDE_DASH,
-                                   GUIDE_GAP, hgt=z)
+                                   GUIDE_GAP, valid=inside, hgt=z + mark_z)
                     if len(q):
                         quads.append(q)
                         owner.append(np.full(len(q), a["i"]))
@@ -496,7 +542,8 @@ def guides(B, mark_z):
                     n_turn += 1
                     n_line += drawn
     rules.log_counts[("junction", "guide_lines", "turns")] += n_turn
-    print(f"  guide lines: {n_line:,} lines for {n_turn:,} turns through signalised junctions", flush=True)
+    print(f"  guide lines: {n_line:,} lines for {n_turn:,} turns through signalised junctions ({n_off:,} left out: "
+          f"off the pavement)", flush=True)
     if not quads:
         return np.zeros((0, 4, 3)), np.zeros(0, np.int64)
     return np.concatenate(quads), np.concatenate(owner)
