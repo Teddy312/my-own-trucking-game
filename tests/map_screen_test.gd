@@ -13,6 +13,8 @@ var shots := ""
 var fails: Array = []
 var step := 0
 var _wait := 0
+var _t_last := 0
+var _times: Array = []
 
 
 func _ready() -> void:
@@ -92,12 +94,31 @@ func _process(_delta: float) -> void:
 			var g := ms._ground_at(p)
 			var back := ms._to_screen(g.x, g.y, ms._yf)
 			_check(back.distance_to(p) < 1.5, "street zoom: click maps back to the same pixel (%.2f px)" % back.distance_to(p))
+			_check(main.map.view_focus.size() == 2 and main.map.process_mode == Node.PROCESS_MODE_ALWAYS,
+				"street zoom: tiles stream around the map focus")
+			# turned view: clicks still map back, and screen-right panning moves along the turned axis
+			ms._yaw = 0.8
+			ms._update_view(0.0)
+			g = ms._ground_at(p)
+			back = ms._to_screen(g.x, g.y, ms._yf)
+			_check(back.distance_to(p) < 1.5, "turned view: click maps back (%.2f px)" % back.distance_to(p))
+			var c0 := ms._to_screen(ms._fx, ms._fy, ms._yf)
+			var fx0: float = ms._fx
+			var fy0: float = ms._fy
+			ms._pan_screen(100.0, 0.0)
+			ms._update_view(0.0)
+			var moved := ms._to_screen(fx0, fy0, ms._yf)
+			_check(moved.x < c0.x - 5.0 and absf(moved.y - c0.y) < 5.0, "turned view: panning right moves the map left on screen")
+			_shot("1b_turned.png")
 			ms._want_h = 6000.0
 			ms._h = 6000.0
 			step = 2
 			_wait = 30
 		2:
 			_shot("2_region.png")
+			_check(absf(ms._yaw) < 0.01, "zoomed out: turned back to north up (%.3f)" % ms._yaw)
+			_check(main.map.view_focus.is_empty(), "zoomed out: no tiles streamed around the focus")
+			_check(ms._cam.cull_mask == 0, "zoomed out: 3D world not drawn under the clean map")
 			_check(ms._ca > 0.99, "region zoom shows the clean map (%.2f)" % ms._ca)
 			var vs := get_viewport().get_visible_rect().size
 			var p := vs * Vector2(0.3, 0.4)
@@ -130,6 +151,27 @@ func _process(_delta: float) -> void:
 			_wait = 30
 		4:
 			_shot("4_country.png")
+			_times = []
+			_t_last = Time.get_ticks_usec()
+			step = 40
+		40:
+			# zoom sweep 3 -> 80 km and back, one zoom step per frame: frame times
+			var now := Time.get_ticks_usec()
+			_times.append(now - _t_last)
+			_t_last = now
+			var k := _times.size()
+			var hh := 3000.0 * pow(80000.0 / 3000.0, (k if k <= 120 else 240 - k) / 120.0)
+			ms._want_h = hh
+			ms._h = hh
+			if k >= 240:
+				_times.sort()
+				var avg := 0.0
+				for t in _times:
+					avg += t
+				avg /= _times.size()
+				print("PERF zoom sweep: avg %.1f ms, p95 %.1f ms, max %.1f ms" % [avg / 1000.0, _times[int(_times.size() * 0.95)] / 1000.0, _times[-1] / 1000.0])
+				step = 41
+		41:
 			ms.layers.toll = true
 			ms.layers.limits = true
 			ms._want_h = 3500.0
@@ -139,6 +181,7 @@ func _process(_delta: float) -> void:
 		5:
 			_shot("5_layers.png")
 			ms.close()
+			_check(main.map.view_focus.is_empty() and main.map.process_mode == Node.PROCESS_MODE_INHERIT, "close: streamer back to the truck only")
 			_check(not ms.is_open and not get_tree().paused, "close resumes the game")
 			_check(get_viewport().get_camera_3d() == main.cam, "truck camera back")
 			_end()

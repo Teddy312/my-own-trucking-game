@@ -16,6 +16,10 @@ const WATER_BED_Y := -30.0    # m NAP
 
 var pack: MapPack
 var target: Node3D
+## Map screen: a second point (grid E, N) to load tiles around, next to the truck; [] = none.
+## The floating origin stays with the truck (the map only looks, nothing drives there).
+var view_focus: Array = []
+var view_radius := LOAD_RADIUS
 var origin_e := 0.0
 var origin_n := 0.0
 
@@ -148,28 +152,41 @@ func _target_grid() -> Array:
 func _update_wanted() -> void:
 	var rd := _target_grid()
 	var ts := pack.tile_size
-	var cx := int(floor(rd[0] / ts))
-	var cy := int(floor(rd[1] / ts))
-	var r := int(ceil(LOAD_RADIUS / ts))
-	# load, nearest first
+	var centres: Array = [[rd, LOAD_RADIUS]]
+	if view_focus.size() == 2:
+		centres.append([view_focus, view_radius])
+	# load, nearest first (to whichever centre is closer)
 	var wanted: Array = []
-	for y in range(cy - r, cy + r + 1):
-		for x in range(cx - r, cx + r + 1):
-			var t := Vector2i(x, y)
-			if _tiles.has(t) or _jobs.has(t) or _results.has(t) or not pack.has_tile(t):
-				continue
-			var d := _tile_distance(t, rd)
-			if d <= LOAD_RADIUS:
-				wanted.append([d, t])
+	var seen := {}
+	for c in centres:
+		var cg: Array = c[0]
+		var rad: float = c[1]
+		var cx := int(floor(cg[0] / ts))
+		var cy := int(floor(cg[1] / ts))
+		var r := int(ceil(rad / ts))
+		for y in range(cy - r, cy + r + 1):
+			for x in range(cx - r, cx + r + 1):
+				var t := Vector2i(x, y)
+				if seen.has(t) or _tiles.has(t) or _jobs.has(t) or _results.has(t) or not pack.has_tile(t):
+					continue
+				var d := _tile_distance(t, cg)
+				if d <= rad:
+					seen[t] = true
+					wanted.append([d, t])
 	wanted.sort_custom(func(a, b): return a[0] < b[0])
 	for w in wanted:
 		if _jobs.size() >= MAX_JOBS:
 			break
 		var t: Vector2i = w[1]
 		_jobs[t] = WorkerThreadPool.add_task(_job.bind(t), false, "tile %s" % t)
-	# unload
+	# unload what is far from every centre
 	for t in _tiles.keys():
-		if _tile_distance(t, rd) > UNLOAD_RADIUS:
+		var keep := false
+		for c in centres:
+			if _tile_distance(t, c[0]) <= float(c[1]) + (UNLOAD_RADIUS - LOAD_RADIUS):
+				keep = true
+				break
+		if not keep:
 			_tiles[t].queue_free()
 			_tiles.erase(t)
 

@@ -9,7 +9,9 @@ extends CanvasLayer
 ##           (overview layer from the map builder: water, towns, industry, green; roads from
 ##           the road graph, drawn with a fixed width on screen);
 ##   country: the same clean map with only the main roads.
-## The 3D world is only loaded around the truck, so further away the map is always the clean one.
+## While the map is open the tile streamer also loads tiles around the map's focus (street zoom only),
+## so the 3D view works anywhere; not-yet-loaded ground shows as a plain plane until its tile arrives.
+## Right mouse drag turns the view at street zoom; zooming out turns it back to north up.
 ## Drawn on top: the route (and the legs after each stop), the truck, destination + stops,
 ## company yards with their jobs, the current job's pickup / delivery, and the layers
 ## height / weight limits and truck toll (needs a map built with road graph v5).
@@ -23,8 +25,10 @@ const OPEN_H := 900.0
 const OPEN_TIME := 0.7
 const MAP_FOV := 50.0
 const TILT := 52.0                 # deg below the horizon at street zoom
-const NEAR_TRUCK := 1300.0         # m: the 3D world is loaded around the truck; past this the map turns flat
 const CHUNK := 4000.0              # m: road drawing chunks
+const STREAM_H := 2600.0           # m: below this height tiles load around the map focus
+const FLAT_H := 1300.0             # m: straight down (and north up) from here
+const GROUND_Y := -8.0             # m NAP: plain plane under tiles that aren't loaded yet (below the deepest polder)
 const MARKER_R := 11.0             # px: click radius of markers
 
 const C_LAND := Color(0.87, 0.89, 0.81)
@@ -73,6 +77,10 @@ var _from_xf := Transform3D()
 var _from_fov := 60.0
 var _ca := 0.0                     # how much of the clean map shows (0 = 3D world only)
 var _ppm := 1.0                    # px per m at the focus
+var _yaw := 0.0                    # view rotation (rad, 0 = north up), street zoom only
+var _rot_drag := false
+var _rot_px := 0.0
+var _ground: MeshInstance3D
 var _drag := false
 var _drag_px := 0.0
 var _pad_used := false
@@ -86,8 +94,8 @@ var _root: Control
 var _clean: Control
 var _layer: Node2D
 var _overview: MeshInstance2D
-var _chunks := {}                  # Vector2i -> _Chunk
-var _band := -999
+var _road_layers := {}             # name -> [Node2D, ShaderMaterial, px, metres]
+var _n_meshes := 0
 var _over: Control
 var _limits: Array = []            # [Vector3 graph x, y, h, text]
 var _shields: Array = []           # [Vector3, text]
@@ -120,6 +128,19 @@ func _ready() -> void:
 	_cam.process_mode = Node.PROCESS_MODE_ALWAYS
 	_cam.fov = MAP_FOV
 	main.add_child.call_deferred(_cam)
+	_ground = MeshInstance3D.new()
+	_ground.name = "MapGround"
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(60000.0, 60000.0)
+	var gm := StandardMaterial3D.new()
+	gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	gm.albedo_color = C_LAND.darkened(0.25)
+	pm.material = gm
+	_ground.mesh = pm
+	_ground.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_ground.visible = false
+	_ground.top_level = true
+	main.add_child.call_deferred(_ground)
 	_build_ui()
 
 
@@ -145,6 +166,7 @@ func open() -> void:
 	_h = OPEN_H
 	_want_h = OPEN_H
 	_anim = 0.0
+	_yaw = 0.0
 	_selected = ""
 	_close_menu()
 	_setup_env()
@@ -156,6 +178,8 @@ func open() -> void:
 		get_tree().paused = true
 		_paused_by_us = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_map.process_mode = Node.PROCESS_MODE_ALWAYS     # keep streaming tiles while the game is paused
+	_ground.visible = true
 	_update_view(0.0)
 	_refresh_side()
 
@@ -166,6 +190,11 @@ func close() -> void:
 	is_open = false
 	visible = false
 	_drag = false
+	_rot_drag = false
+	_map.view_focus = []
+	_map.process_mode = Node.PROCESS_MODE_INHERIT
+	_ground.visible = false
+	_cam.cull_mask = 0xFFFFF
 	_close_menu()
 	if _prev_cam and is_instance_valid(_prev_cam):
 		_prev_cam.make_current()
@@ -199,34 +228,46 @@ func _build_data() -> void:
 	_built = true
 	var t0 := Time.get_ticks_msec()
 	_load_overview()
-	# roads: every edge drawn by the chunk its first point lies in
+	# roads: one line mesh per 4 km chunk and class; the shader widens them on the GPU, so zooming
+	# never redraws anything (the widths are uniforms set every frame)
+	var buckets := {}                 # [chunk, group] -> [verts, offsets, indices]
 	for e in _g.edge_count:
 		var p0 := _g.e_p0[e]
 		var np := _g.e_np[e]
 		if np < 2:
 			continue
 		var k := Vector2i(floori(_g.pts[p0 * 3] / CHUNK), floori(_g.pts[p0 * 3 + 1] / CHUNK))
-		var ch: _Chunk = _chunks.get(k)
-		if ch == null:
-			ch = _Chunk.new()
-			ch.rect = Rect2(k.x * CHUNK, -(k.y + 1) * CHUNK, CHUNK, CHUNK)
-			_chunks[k] = ch
-			_layer.add_child(ch)
 		var pl := PackedVector2Array()
-		pl.resize(np)
 		for j in np:
 			var i := (p0 + j) * 3
-			pl[j] = Vector2(_g.pts[i], -_g.pts[i + 1])
-		ch.rect = ch.rect.merge(Rect2(pl[0], Vector2.ZERO)).merge(Rect2(pl[np - 1], Vector2.ZERO))
+			var q := Vector2(_g.pts[i], -_g.pts[i + 1])
+			if pl.size() > 0 and j < np - 1 and pl[pl.size() - 1].distance_squared_to(q) < 9.0:
+				continue
+			pl.append(q)
 		var c: int = _g.e_cls[e]
-		if c <= 3:
-			ch.major.append(pl)
-		elif c <= 7:
-			ch.mid.append(pl)
-		else:
-			ch.minor.append(pl)
+		var group := "major" if c <= 3 else "mid" if c <= 7 else "minor"
+		_add_strip(buckets, [k, group], pl)
 		if _g.is_toll(e):
-			ch.toll.append(pl)
+			_add_strip(buckets, [k, "toll"], pl)
+	for key in buckets:
+		var arr: Array = buckets[key]
+		if (arr[2] as PackedInt32Array).is_empty():
+			continue
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = arr[0]
+		arrays[Mesh.ARRAY_TEX_UV] = arr[1]
+		arrays[Mesh.ARRAY_INDEX] = arr[2]
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		var group: String = key[1]
+		var names := ["toll"] if group == "toll" else [group + "_case", group]
+		for nm in names:
+			var mi := MeshInstance2D.new()
+			mi.mesh = mesh
+			mi.use_parent_material = true     # the layer's road shader (width + colour)
+			_road_layers[nm][0].add_child(mi)
+		_n_meshes += 1
 	# limit signs (one per value per 80 m) and road number shields (one per number per ~3 km)
 	var seen := {}
 	var shield_seen := {}
@@ -249,7 +290,7 @@ func _build_data() -> void:
 				if not shield_seen.has(sk):
 					shield_seen[sk] = true
 					_shields.append([mid, nm])
-	print("map screen: %d road chunks, %d limit signs, %d shields, overview %s (%d ms)" % [_chunks.size(),
+	print("map screen: %d road meshes, %d limit signs, %d shields, overview %s (%d ms)" % [_n_meshes,
 		_limits.size(), _shields.size(), "yes" if _has_overview else "no", Time.get_ticks_msec() - t0])
 
 
@@ -327,8 +368,7 @@ func _process(delta: float) -> void:
 		_want_h = clampf(_want_h * exp(-2.0 * delta), MIN_H, MAX_H)
 	if pan != Vector2.ZERO:
 		var v := pan.limit_length(1.0) * _h * 1.1 * delta
-		_fx += v.x
-		_fy += v.y
+		_pan_screen(v.x, v.y)
 		_close_menu()
 	_update_view(delta)
 	_side_t -= delta
@@ -340,15 +380,21 @@ func _process(delta: float) -> void:
 func _update_view(delta: float) -> void:
 	_h = _want_h if delta <= 0.0 else lerpf(_h, _want_h, 1.0 - exp(-10.0 * delta))
 	_anim = minf(1.0, _anim + delta / OPEN_TIME)
-	var far := 1.0 - _near_truck()
-	var flat := maxf(smoothstep(350.0, 1300.0, _h), smoothstep(0.0, 0.5, far))
-	_ca = maxf(smoothstep(1300.0, 3200.0, _h), smoothstep(0.5, 1.0, far))
+	var flat := smoothstep(350.0, FLAT_H, _h)
+	_ca = smoothstep(FLAT_H, 3200.0, _h)
 	if _anim < 1.0:
 		_ca *= _anim
+	# zoomed out, the view turns back to north up
+	if flat > 0.0 and absf(_yaw) > 1e-4:
+		_yaw = wrapf(_yaw, -PI, PI)
+		_yaw = lerpf(_yaw, 0.0, 1.0 - exp(-(2.0 + 10.0 * flat) * maxf(delta, 0.0)))
+		if flat >= 1.0 and absf(_yaw) < 0.002:
+			_yaw = 0.0
 	var pitch := deg_to_rad(lerpf(TILT, 90.0, flat))
 	var f := _local(_fx, _fy, _yf)
 	var back := 0.0 if flat >= 1.0 else _h / tan(pitch)
-	var xf := Transform3D(Basis.from_euler(Vector3(-pitch, 0.0, 0.0)), f + Vector3(0.0, _h, back))
+	var basis := Basis.from_euler(Vector3(-pitch, _yaw, 0.0))
+	var xf := Transform3D(basis, f + Vector3(0.0, _h, 0.0) + basis.z.slide(Vector3.UP).normalized() * back)
 	var fov := MAP_FOV
 	if _anim < 1.0:
 		var e := ease(_anim, -2.2)
@@ -358,50 +404,114 @@ func _update_view(delta: float) -> void:
 	_cam.fov = fov
 	_cam.near = clampf(_h / 3000.0, 0.3, 40.0)
 	_cam.far = clampf(_h * 8.0, 6000.0, 3000000.0)
+	# once the clean map covers everything, the 3D world isn't drawn at all (it was still rendered under it)
+	_cam.cull_mask = 0 if _ca >= 0.999 else 0xFFFFF
 	if _env:
 		_env.fog_depth_begin = maxf(700.0, _h * 2.0)
 		_env.fog_depth_end = maxf(2300.0, _h * 7.0)
+	_ground.global_position = Vector3(f.x, GROUND_Y, f.z)
+	# tiles around the focus at street zoom (the streamer keeps loading around the truck as well)
+	if _h < STREAM_H:
+		_map.view_focus = [_fx + _g.base_e, _fy + _g.base_n]
+		_map.view_radius = clampf(_h * 2.2, 1200.0, MapStreamer.LOAD_RADIUS)
+	else:
+		_map.view_focus = []
 	# the clean map: an affine copy of the ground plane as the camera sees it (straight down by now)
 	var s0 := _cam.unproject_position(f)
-	var s1 := _cam.unproject_position(_local(_fx + 1000.0, _fy, _yf))
-	_ppm = maxf((s1.x - s0.x) / 1000.0, 1e-6)
+	var sx := (_cam.unproject_position(_local(_fx + 1000.0, _fy, _yf)) - s0) / 1000.0
+	var sy := (_cam.unproject_position(_local(_fx, _fy + 1000.0, _yf)) - s0) / 1000.0
+	_ppm = maxf(sx.length(), 1e-6)
 	_clean.modulate.a = _ca
 	_clean.visible = _ca > 0.003
 	if _clean.visible:
-		_layer.transform = Transform2D(0.0, Vector2(_ppm, _ppm), 0.0, s0 - Vector2(_fx, -_fy) * _ppm)
-		_update_chunks()
+		var t2 := Transform2D(sx, -sy, Vector2.ZERO)    # layer y = -north
+		t2.origin = s0 - t2.basis_xform(Vector2(_fx, -_fy))
+		_layer.transform = t2
+		_update_roads()
 	_scale_lbl.text = _scale_text()
 	_over.queue_redraw()
 
 
-## 1 near the truck (where the 3D world is loaded), 0 well away from it.
-func _near_truck() -> float:
-	var tp := _truck_xy()
-	return 1.0 - smoothstep(NEAR_TRUCK, NEAR_TRUCK + 700.0, Vector2(_fx - tp.x, _fy - tp.y).length())
+## A polyline as a strip of quads: vertices on the centre line, the offset direction (unit normal,
+## mitred at bends, square caps at the ends) in UV; the road shader moves each vertex by UV x half width.
+func _add_strip(buckets: Dictionary, key: Array, pl: PackedVector2Array) -> void:
+	var n := pl.size()
+	if n < 2:
+		return
+	if not buckets.has(key):
+		buckets[key] = [PackedVector2Array(), PackedVector2Array(), PackedInt32Array()]
+	var arr: Array = buckets[key]
+	var verts: PackedVector2Array = arr[0]
+	var offs: PackedVector2Array = arr[1]
+	var idx: PackedInt32Array = arr[2]
+	var base := verts.size()
+	for i in n:
+		var t_in := (pl[i] - pl[i - 1]).normalized() if i > 0 else (pl[1] - pl[0]).normalized()
+		var t_out := (pl[i + 1] - pl[i]).normalized() if i < n - 1 else t_in
+		var n_in := Vector2(-t_in.y, t_in.x)
+		var n_out := Vector2(-t_out.y, t_out.x)
+		var m := (n_in + n_out)
+		m = n_in if m.length_squared() < 1e-6 else m.normalized()
+		var off := m / maxf(m.dot(n_in), 0.4)
+		var cap := Vector2.ZERO
+		if i == 0:
+			cap = -t_out
+		elif i == n - 1:
+			cap = t_in
+		verts.append(pl[i])
+		offs.append(off + cap)
+		verts.append(pl[i])
+		offs.append(-off + cap)
+		if i < n - 1:
+			var a := base + i * 2
+			idx.append_array(PackedInt32Array([a, a + 1, a + 2, a + 1, a + 3, a + 2]))
+	arr[0] = verts
+	arr[1] = offs
+	arr[2] = idx
 
 
-func _update_chunks() -> void:
-	# widths are in metres on the layer, so they are redrawn per zoom band to stay the same on screen
+static var _road_shader: Shader
+
+func _road_material(col: Color) -> ShaderMaterial:
+	if _road_shader == null:
+		_road_shader = Shader.new()
+		_road_shader.code = """shader_type canvas_item;
+uniform float half_w = 1.0;
+uniform vec4 col : source_color = vec4(1.0);
+void vertex() { VERTEX += UV * half_w; }
+void fragment() { COLOR = col; }
+"""
+	var m := ShaderMaterial.new()
+	m.shader = _road_shader
+	m.set_shader_parameter("col", col)
+	return m
+
+
+## Road widths: at least `px` on screen, the real width (m) when zoomed in that far.
+func _update_roads() -> void:
 	var mpp := 1.0 / _ppm
-	var band := roundi(log(mpp) / log(1.41421))
-	var view := Rect2(_screen_to_layer(Vector2.ZERO), Vector2.ZERO).expand(_screen_to_layer(get_viewport().get_visible_rect().size))
-	view = view.grow(view.size.length() * 0.1)
-	var show_minor := _h < 25000.0
-	var show_mid := _h < 140000.0
-	for ch: _Chunk in _chunks.values():
-		var vis := ch.rect.intersects(view)
-		ch.visible = vis
-		var want_mpp := pow(1.41421, band)
-		if ch.mpp != want_mpp or ch.show_minor != show_minor or ch.show_mid != show_mid or ch.show_toll != bool(layers.toll):
-			ch.mpp = want_mpp
-			ch.show_minor = show_minor
-			ch.show_mid = show_mid
-			ch.show_toll = layers.toll
-			ch.dirty = true
-		if vis and ch.dirty:
-			ch.dirty = false
-			ch.queue_redraw()
-	_band = band
+	for nm in _road_layers:
+		var item: Array = _road_layers[nm]
+		var node: Node2D = item[0]
+		var vis := true
+		if nm.begins_with("minor"):
+			vis = _h < 25000.0
+		elif nm.begins_with("mid"):
+			vis = _h < 140000.0
+		elif nm == "toll":
+			vis = layers.toll
+		node.visible = vis
+		if vis:
+			(item[1] as ShaderMaterial).set_shader_parameter("half_w", maxf(float(item[2]) * mpp, float(item[3])) * 0.5)
+
+
+## Move the focus by (right, up) metres as seen on screen (the view may be turned).
+func _pan_screen(right: float, up: float) -> void:
+	var r := Vector2(cos(_yaw), sin(_yaw))          # screen right in grid E/N
+	var u := Vector2(-sin(_yaw), cos(_yaw))         # screen up (forward)
+	var d := r * right + u * up
+	_fx += d.x
+	_fy += d.y
 
 
 func _screen_to_layer(p: Vector2) -> Vector2:
@@ -519,15 +629,28 @@ func _unhandled_input(event: InputEvent) -> void:
 				if _drag and _drag_px < 6.0:
 					_click(mb.position)
 				_drag = false
-		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
-			_click(mb.position, true)
+		elif mb.button_index == MOUSE_BUTTON_RIGHT:
+			# right drag turns the view (street zoom); a right click without dragging opens the plan menu
+			if mb.pressed:
+				_rot_drag = true
+				_rot_px = 0.0
+			else:
+				if _rot_drag and _rot_px < 6.0:
+					_click(mb.position, true)
+				_rot_drag = false
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseMotion and _drag:
 		var mm := event as InputEventMouseMotion
 		_drag_px += mm.relative.length()
 		if _drag_px >= 6.0:
-			_fx -= mm.relative.x / _ppm
-			_fy += mm.relative.y / _ppm
+			_pan_screen(-mm.relative.x / _ppm, mm.relative.y / _ppm)
+			_close_menu()
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseMotion and _rot_drag:
+		var mr := event as InputEventMouseMotion
+		_rot_px += mr.relative.length()
+		if _rot_px >= 6.0 and _h < FLAT_H:
+			_yaw -= mr.relative.x * 0.006
 			_close_menu()
 		get_viewport().set_input_as_handled()
 
@@ -661,6 +784,16 @@ func _build_ui() -> void:
 	_clean.add_child(_layer)
 	_overview = MeshInstance2D.new()
 	_layer.add_child(_overview)
+	# road layers, bottom to top: casings under fills; [node, material, min px, real width m]
+	for item in [["toll", C_TOLL, 13.0, 34.0], ["minor_case", C_MINOR_CASE, 2.4, 7.0], ["minor", C_MINOR, 1.4, 5.5],
+			["mid_case", C_MID_CASE, 3.6, 11.0], ["major_case", C_MAJOR_CASE, 4.6, 15.0], ["mid", C_MID, 2.4, 8.5],
+			["major", C_MAJOR, 3.2, 12.0]]:
+		var node := Node2D.new()
+		node.name = item[0]
+		var mat := _road_material(item[1])
+		node.material = mat
+		_layer.add_child(node)
+		_road_layers[item[0]] = [node, mat, item[2], item[3]]
 	_over = Control.new()
 	_over.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_over.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -707,10 +840,10 @@ func _build_ui() -> void:
 			cb.add_theme_stylebox_override(st, sb)
 		cb.button_pressed = layers[item[0]]
 		var key: String = item[0]
-		cb.toggled.connect(func(on: bool) -> void: layers[key] = on; _update_chunks())
+		cb.toggled.connect(func(on: bool) -> void: layers[key] = on; _update_roads())
 		_layer_box.add_child(cb)
 	var help := Label.new()
-	help.text = "Drag or WASD: move   ·   wheel or Q/E: zoom\nClick: plan a route   ·   Space: back to the truck\nM or Esc: close"
+	help.text = "Drag or WASD: move  ·  wheel or Q/E: zoom\nRight drag: turn the view (close up)\nClick: plan a route  ·  Space: back to the truck\nM or Esc: close"
 	help.add_theme_font_size_override("font_size", 14)
 	help.add_theme_color_override("font_color", Color(1, 1, 1, 0.6))
 	v.add_child(help)
@@ -994,7 +1127,14 @@ func _draw_overlay() -> void:
 	_over.draw_line(Vector2(24, y), Vector2(24 + px, y), Color.BLACK, 4.0)
 	_over.draw_line(Vector2(24, y), Vector2(24 + px, y), Color.WHITE, 2.0)
 	# north
-	_shadow_text(font, Vector2(vs.x - 420.0, 44.0), "N ↑", 18, Color.WHITE)
+	var cp := Vector2(vs.x - 420.0, 48.0)
+	var nd := Vector2(-sin(_yaw), -cos(_yaw))
+	if absf(_yaw) > 0.001:
+		nd = Vector2(sin(_yaw), -cos(_yaw))
+	_over.draw_circle(cp, 16.0, Color(0, 0, 0, 0.55))
+	_tri(cp + nd * 13.0, cp + Vector2(-nd.y, nd.x) * 5.0, cp - Vector2(-nd.y, nd.x) * 5.0, Color(1.0, 0.35, 0.3))
+	_tri(cp - nd * 13.0, cp + Vector2(-nd.y, nd.x) * 5.0, cp - Vector2(-nd.y, nd.x) * 5.0, Color(0.9, 0.9, 0.9))
+	_shadow_text(font, cp + nd * 26.0 - Vector2(5, -6), "N", 15, Color.WHITE)
 
 
 ## A filled triangle without polygon triangulation (that fails on degenerate input).
@@ -1030,42 +1170,3 @@ func _route_line(pl: PackedVector2Array, alpha: float) -> void:
 func _shadow_text(font: Font, p: Vector2, t: String, fs: int, col: Color) -> void:
 	_over.draw_string_outline(font, p, t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, Color(0, 0, 0, 0.75))
 	_over.draw_string(font, p, t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
-
-
-## Roads of one 4 km square, drawn in grid metres (y = -north); widths per zoom band.
-class _Chunk extends Node2D:
-	var rect := Rect2()
-	var minor: Array[PackedVector2Array] = []
-	var mid: Array[PackedVector2Array] = []
-	var major: Array[PackedVector2Array] = []
-	var toll: Array[PackedVector2Array] = []
-	var mpp := 1.0                 # metres per pixel this chunk was drawn for
-	var show_minor := true
-	var show_mid := true
-	var show_toll := false
-	var dirty := true
-
-	func _w(px: float, metres: float) -> float:
-		return maxf(px * mpp, metres)  # never thinner than px on screen, real width when zoomed in
-
-	func _draw() -> void:
-		if show_toll:
-			for pl in toll:
-				draw_polyline(pl, MapScreen.C_TOLL, _w(13.0, 34.0))
-		if show_minor:
-			var wc := _w(2.4, 7.0)
-			var wf := _w(1.4, 5.5)
-			for pl in minor:
-				draw_polyline(pl, MapScreen.C_MINOR_CASE, wc)
-			for pl in minor:
-				draw_polyline(pl, MapScreen.C_MINOR, wf)
-		if show_mid:
-			for pl in mid:
-				draw_polyline(pl, MapScreen.C_MID_CASE, _w(3.6, 11.0))
-		for pl in major:
-			draw_polyline(pl, MapScreen.C_MAJOR_CASE, _w(4.6, 15.0))
-		if show_mid:
-			for pl in mid:
-				draw_polyline(pl, MapScreen.C_MID, _w(2.4, 8.5))
-		for pl in major:
-			draw_polyline(pl, MapScreen.C_MAJOR, _w(3.2, 12.0))

@@ -1259,12 +1259,24 @@ When the user reports a bug:
   bound in F2 as "Map screen" = Settings wheel.buttons.map, skipped by DriverInput). Jessie's choices: the world
   pauses in single player (pause_world; co-op later keeps it running), real 3D world close up blending into a clean
   daylight map further out, all features in v1. Own Camera3D (interpolation off, process ALWAYS) rising from the
-  current camera over OPEN_TIME 0.7 s; north up; focus (graph coords) + height _h 150 m .. 400 km. Pitch TILT 52 deg
-  at street zoom -> 90 deg by 1.3 km, and straight down whenever the focus is > NEAR_TRUCK 1.3 km from the truck (the
-  3D world is only loaded around the truck). Clean map (_clean Control, alpha _ca: 1.3 -> 3.2 km, or away from the
-  truck): background C_LAND, MeshInstance2D of <map>.overview, road chunks (4 km, drawn in grid metres y = -north,
-  widths px x metres-per-px redrawn per sqrt2 zoom band, minor hidden > 25 km, mid > 140 km; toll layer). Its
-  Transform2D is taken from the camera itself (two unprojected points), so it lines up exactly when straight down.
+  current camera over OPEN_TIME 0.7 s; focus (graph coords) + height _h 150 m .. 400 km + yaw _yaw (right mouse
+  drag below FLAT_H; eased back to 0 = north up as the view flattens, so the clean map is always north up).
+  Pitch TILT 52 deg at street zoom -> 90 deg by FLAT_H 1.3 km; clean map alpha _ca 1.3 -> 3.2 km (height only).
+  Tile streaming at the map focus (2026-12-12 evening): below STREAM_H 2.6 km MapScreen sets MapStreamer.view_focus
+  [E, N] + view_radius (h x 2.2, 1.2-2.3 km); the streamer loads around the truck AND the focus (nearest first) and
+  unloads tiles far from both; the floating origin stays with the truck (tiles 40 km out render fine, nothing
+  drives there). The streamer runs PROCESS_MODE_ALWAYS while the map is open (the tree is paused); close() clears
+  view_focus and sets INHERIT again (far tiles unload). MapGround = 60 km unshaded plane at GROUND_Y -8 m NAP under
+  the focus so tiles not loaded yet show as land, not sky. Once _ca >= 0.999 the map camera's cull_mask = 0 (the
+  3D world was still rendered under the clean map: the lag at far zoom). Clean map (_clean Control): background
+  C_LAND, MeshInstance2D of <map>.overview, roads as line meshes per 4 km chunk and class (centre-line vertices +
+  mitred / square-capped unit offsets in UV, _add_strip) under 7 layer Node2Ds (toll, minor_case, minor, mid_case,
+  major_case, mid, major) whose ShaderMaterial (children use_parent_material) widens them on the GPU: half_w =
+  max(px x metres-per-px, real width) / 2 set per frame in _update_roads - nothing is redrawn while zooming (the
+  old draw_polyline chunks redrew per zoom band: ~30 ms of script per frame at far zoom, now ~1.5 ms; first open
+  builds the meshes in ~0.8 s). Minor hidden > 25 km, mid > 140 km. The layer's Transform2D comes from three
+  unprojected camera points (handles a turned view). tests/map_perf_test.tscn prints frame / script times while
+  zooming (llvmpipe numbers are GPU-bound and meaningless; use --headless for script time).
   Overlay (_over, every frame): road number shields (A/N/E refs of cls <= 2), limit signs (graph v5), route = rest of
   the active leg + later legs (Navigator.later_legs), companies (badge = offers from there, ring = current job's
   pickup / delivery, labels decluttered), stops (numbered), destination flag, truck arrow, scale bar. Overlay points
@@ -1276,8 +1288,8 @@ When the user reports a bug:
   selected company (ships / takes, its offers with "Take this job" -> JobManager.accept, "Drive here"), layers.
   Headless map tests need only map_data/<map>.json + .roads (+ .overview) and a pack with no tiles
   (b"NLMP" + <II 2, 0): tests/map_screen_test.tscn [-- shots=<dir>] (xvfb-run + --rendering-driver opengl3 for
-  shots; fakes v5 limits / toll on older graphs). Not yet: street-level 3D away from the truck (would need the
-  streamer to follow the map focus), place names (the loader keeps no place nodes), closures and zero-emission
+  shots; fakes v5 limits / toll on older graphs; checks streaming hooks, turned view, north-up when zoomed out).
+  Not yet: place names (the loader keeps no place nodes), closures and zero-emission
   zones (no data / system yet), the map on the cab sat nav, separate windows for triple monitors.
 - Navigator stops (2026-12-12): stops [{e, n, name}] before the destination (dest_e/n/name = the FINAL one);
   path = route to the first stop; set_destination(.., keep_stops=false) clears them; add_stop / remove_stop / plan()
