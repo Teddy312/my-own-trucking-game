@@ -1115,21 +1115,10 @@ LANE_CONT_COS = math.cos(math.radians(25.0))
 
 
 def _marked_centres(r, k):
-    """Left offsets (+ = left of the centre line, in the road's drawing direction) of the lane centres the
-    markings imply at vertex k (same formulas as Builder._build_markings)."""
-    h = float(np.broadcast_to(np.asarray(r["half"], float), (len(r["c"]),))[k])
-    if "fade" in r:
-        h *= float(np.asarray(r["fade"], float)[k])
-    n = max(1, int(r["lanes"]))
-    if r["oneway"]:
-        if r["cls"] in RANK_CLS:
-            lw = float(r.get("lane_w", ROAD_LW(r)))
-            cs = [h - (j + 0.5) * lw for j in range(n)]
-            return [x for x in cs if x > -h] or [0.0]
-        return [h - (j + 0.5) * (2 * h / n) for j in range(n)]       # no dividers: lanes share the width
-    nd = max(1, n // 2)
-    w = h / nd
-    return [(j + 0.5) * w for j in range(nd)] + [-(j + 0.5) * w for j in range(nd)]
+    """Left offsets (+ = left of the centre line, in the road's drawing direction) of the lane centres at
+    vertex k: the lane model (lanes.py r["lb"]) the markings are drawn from."""
+    import lanes as lanemod
+    return [float(x) for x in lanemod.centres(r, k)]
 
 
 def _ai_centres(r):
@@ -1167,7 +1156,7 @@ def lanes(B, add, tested_many, report=None):
     lane count change and BGT fit, so the build log says which pattern dominates."""
     roads = B.R.roads
     drive = [i for i, r in enumerate(roads)
-             if len(r["c"]) >= 2 and "half" in r and r["cls"] not in rules.SLOW
+             if len(r["c"]) >= 2 and "lb" in r and r["cls"] not in rules.SLOW
              and r["cls"] not in ("footway", "cycleway", "path", "pedestrian", "steps", "bridleway", "track")
              and not r.get("H", 0) < 0]
     areas = getattr(B, "jareas", []) or []
@@ -1196,6 +1185,8 @@ def lanes(B, add, tested_many, report=None):
                     continue                    # carriageway split: lanes move on purpose
                 if ri["oneway"] and ea == eb:
                     continue                    # two one-way ends / starts: a merge or a fork, not a join
+                if not ri["oneway"] and min(ri["lanes"], rj["lanes"]) < 2 and ri["lanes"] != rj["lanes"]:
+                    continue                    # a single-lane two-way piece: its one lane is the middle
                 ki = len(ri["c"]) - 1 if ea else 0
                 kj = len(rj["c"]) - 1 if eb else 0
                 ti = np.asarray(ri["c"][ki], float) - np.asarray(ri["c"][ki - 1 if ea else 1], float)

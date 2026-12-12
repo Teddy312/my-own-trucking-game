@@ -631,6 +631,7 @@ def fit(B, eff_layer, rank, slow):
                 from scipy.ndimage import minimum_filter1d
                 f2 = np.minimum(1.0, gaussian_filter1d(minimum_filter1d(f2, 3, mode="nearest"), 1.0, mode="nearest"))
             r["fade"] = fade * f2
+            r["sq"] = f2          # (lanes.py: a squeeze narrows every lane, a taper / gore ends one)
             n_sq += 1
     n_deck = n_tun = 0
     for i in ids:

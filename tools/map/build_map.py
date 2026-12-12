@@ -85,6 +85,7 @@ import drivespace  # noqa: E402
 import buildings  # noqa: E402
 import report  # noqa: E402
 import bgtroads  # noqa: E402
+import lanes  # noqa: E402
 import heights  # noqa: E402
 _tr = Transformer.from_crs(4326, GRID_CRS, always_xy=True)
 
@@ -1502,6 +1503,8 @@ class Builder:
         self._merge_tapers()
         # the real pavement (BGT) decides where a carriageway lies and how wide it is (bgtroads.py)
         bgtroads.fit(self, eff_layer, RANK, SLOW_CLS)
+        # one lane model (lanes.py): lane boundaries that carry on across joins; markings, checks, graph read it
+        lanes.build(self)
 
     def _opposite_pairs(self, idx, roads):
         """For each one-way main carriageway (index into idx): per vertex, the distance to the
@@ -4658,13 +4661,23 @@ class Builder:
             quads = []
             edges = []          # edge lines (stop at side roads), the rest are lane/centre lines
             real = bool(r.get("bgt_surf")) and not r["elev"]
+            lb = r.get("lb")
+            if lb is None or lb.shape[0] != len(c):
+                continue
+            nl = lb.shape[1] - 1
+            lane_wd = lb[:, :-1] - lb[:, 1:]                    # width of each lane per vertex
+            there = lane_wd > lanes.MIN_LANE_SHOWN
+
+            def divider(k):
+                """Per-vertex validity of the divider between lanes k - 1 and k: both lanes are there."""
+                return there[:, k - 1] & there[:, k]
             if r["oneway"] and r["cls"] in RANK:
                 lane_w = r.get("lane_w", ROAD[r["cls"]][1])
-                hl = hr_ = h
+                hl, hr_ = lb[:, 0], -lb[:, -1]                  # the lane block's edges (lanes.py)
                 if real:                        # (edge lines on the real pavement, never outward)
-                    room = self._edge_room(i, h, h)
-                    hl = self._edge_in(h, room[0])
-                    hr_ = self._edge_in(h, room[1])
+                    room = self._edge_room(i, hl, hr_)
+                    hl = self._edge_in(hl, room[0])
+                    hr_ = self._edge_in(hr_, room[1])
                 edges.append(stripe_var(c, n, hl, 0.10 if kind == "motorway" else 0.08, hgt=z))
                 ew = 0.10 if kind == "motorway" else 0.08
                 if r.get("aux"):
@@ -4672,35 +4685,37 @@ class Builder:
                     # edge line was, a solid edge line outside the extra lane, tapering at its end
                     aw = junctions.aux_profile(r, lane_w, rules.normal(r["cls"], "lane_drop_taper", TAPER))
                     on = aw > 0.3
-                    edges.append(stripe_var(c, n, -h, ew, hgt=z, valid=~on))
-                    quads.append(stripe_var(c, n, -h, 0.15, 1.0, 3.0, hgt=z, valid=aw > lane_w * 0.5))
-                    edges.append(stripe_var(c, n, -(h + aw), ew, hgt=z, valid=on))
+                    edges.append(stripe_var(c, n, -hr_, ew, hgt=z, valid=~on))
+                    quads.append(stripe_var(c, n, -hr_, 0.15, 1.0, 3.0, hgt=z, valid=aw > lane_w * 0.5))
+                    edges.append(stripe_var(c, n, -(hr_ + aw), ew, hgt=z, valid=on))
                 else:
                     edges.append(stripe_var(c, n, -hr_, ew, hgt=z))
-                lanes_max = max(r["lanes"],
-                                roads[r["pred"]]["lanes"] if r["pred"] is not None else 0,
-                                roads[r["succ"]]["lanes"] if r["succ"] is not None else 0)
                 aux = aux_lane_dividers(r["tags"], r["lanes"])
                 if r.get("aux_block") and r["lanes"] >= 2:
                     aux.add(r["lanes"] - 1)       # OSM lane gain/drop at a slip road, no turn:lanes
-                for k in range(1, lanes_max):
-                    off = h - k * lane_w
+                for k in range(1, nl):
                     if k in aux:     # acceleration / exit lane: short wide block marks
-                        quads.append(stripe_var(c, n, off, 0.15, 1.0, 3.0, valid=off > -h + 0.8, hgt=z))
+                        quads.append(stripe_var(c, n, lb[:, k], 0.15, 1.0, 3.0, valid=divider(k), hgt=z))
                     else:
-                        quads.append(stripe_var(c, n, off, 0.075, 3.0, 9.0, valid=off > -h + 0.8, hgt=z))
+                        quads.append(stripe_var(c, n, lb[:, k], 0.075, 3.0, 9.0, valid=divider(k), hgt=z))
             else:
                 w = r["width"]
-                const = lambda v: np.full(len(c), v)
+                nb = r.get("lane_nb", nl // 2)
                 if kind == "major" or (kind == "rural" and w >= 5.0):
-                    el = er = const(w / 2 - 0.3)
+                    el, er = lb[:, 0] - 0.3, -lb[:, -1] - 0.3
                     if real:
                         room = self._edge_room(i, el, er)
                         el, er = self._edge_in(el, room[0]), self._edge_in(er, room[1])
                     edges.append(stripe_var(c, n, el, 0.06, 1.0, 1.0, trim=8.0, hgt=z))
                     edges.append(stripe_var(c, n, -er, 0.06, 1.0, 1.0, trim=8.0, hgt=z))
-                if not r["oneway"] and kind != "rural":
-                    quads.append(stripe_var(c, n, const(0.0), 0.06, 3.0, 9.0, trim=8.0, hgt=z))
+                if not r["oneway"] and kind != "rural" and 0 < nb < nl:
+                    # the centre line lies on the centre divider; more lanes per direction: lane lines too
+                    quads.append(stripe_var(c, n, lb[:, nb], 0.06, 3.0, 9.0, trim=8.0, hgt=z))
+                    if kind == "major":
+                        for k in range(1, nl):
+                            if k != nb:
+                                quads.append(stripe_var(c, n, lb[:, k], 0.06, 3.0, 9.0, trim=8.0,
+                                                        valid=divider(k), hgt=z))
             quads = [q for q in quads if len(q)]
             edges = [q for q in edges if len(q)]
             if not quads and not edges:

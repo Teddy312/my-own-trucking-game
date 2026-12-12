@@ -349,6 +349,42 @@ def dual_split():
 
 
 @minimap
+def lane_joins():
+    """Junction lanes step 2 (lanes.py): lane boundaries carry on across the join of two road pieces. A
+    two-way road whose pieces have different widths: the edges and the centre divider meet. A one-way road
+    gaining a left-turn lane (turn:lanes left|through|through): the two through lanes run straight on and
+    the new lane opens on the left with no width at the join."""
+    o = Osm()
+    t = dict(highway="secondary", name="Breedweg")
+    o.way(line((-300, 0), (0, 0)), lanes=2, width=7, **t)
+    o.way(line((0, 0), (300, 0)), lanes=2, width=10, **t)
+    t = dict(highway="primary", name="Voorsorteerweg", oneway="yes")
+    o.way(line((-300, 200), (0, 200)), lanes=2, **t)
+    o.way(line((0, 200), (300, 200)), lanes=3, turn__lanes="left|through|through", **t)
+    exp = {"errors": {}, "checks": []}
+
+    def ends(B, name):
+        a = road(B, lambda r: r["tags"].get("name") == name and r["c"][0][0] < E0 - 100)
+        b = road(B, lambda r: r["tags"].get("name") == name and r["c"][-1][0] > E0 + 100)
+        return a, b, a["c"][-1][1] + a["n"][-1][1] * a["lb"][-1], b["c"][0][1] + b["n"][0][1] * b["lb"][0]
+
+    def two_way(B, P):
+        a, b, ya, yb = ends(B, "Breedweg")
+        mid = len(b["c"]) // 2
+        return bool(np.abs(ya - yb).max() < 0.05 and (b["lb"][mid, 0] - b["lb"][mid, -1]) > (a["lb"][0, 0] - a["lb"][0, -1]) + 0.5)
+
+    def turn_lane(B, P):
+        a, b, ya, yb = ends(B, "Voorsorteerweg")
+        mid = len(b["c"]) // 2
+        wl = b["lb"][:, 0] - b["lb"][:, 1]                 # the new left lane
+        return bool(len(yb) == 4 and np.abs(yb[1:] - ya).max() < 0.05 and wl[0] < 0.05 and wl[mid] > 2.5
+                    and np.abs(b["lb"][mid, 1:] - b["lb"][0, 1:]).max() < 1.8)   # (half a lane: the block stays centred)
+    exp["checks"].append(("two-way pieces of different width: lane boundaries meet", two_way))
+    exp["checks"].append(("left-turn lane opens on the left, through lanes carry straight on", turn_lane))
+    return o, SynthTerrain(ground=lambda e, n: 0.5 + 0 * e), exp
+
+
+@minimap
 def side_road_on_slope():
     """A side street coming down from higher ground onto a main road: inside the main road's surface the
     side street takes the main road's height (one surface per place), so nothing floats or steps."""
