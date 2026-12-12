@@ -17,7 +17,14 @@ At the start of a session and before starting the next work-order item: db_list 
 updatedAt newer than the last check below, and search the project's chats (recent_chats / conversation_search
 "brainstorm") for new decisions. Fold changes into the work order in the project doc
 `claude/architecture-and-setup.md`, tell Jessie what changed, then update the date here.
-Last check: 2026-12-12 14:20 UTC (brainstorm 12 Dec: `claude/junction-lanes-plan.md` = AGREED, next after the
+Last check: 2026-12-12 15:50 UTC (new doc `claude/brainstorm-decisions.md` = the brainstorm's log for the build chat, read it
+first: junction lanes are bad at EVERY junction type (order of attention: motorway exits + roundabouts, signalised
+city junctions, big interchanges); markings wanted: lane arrows, guide lines, WEAR by how busy the road is (a level
+per road in the rulebook); map editor phase 1 also needs "remove a wall / pillar / building" as a patch type, mouse +
+a few shortcuts, never the answer to a recurring error; skeleton = motorways + N-roads + plain building blocks;
+second region = rest of the Randstad (The Hague - Delft - Westland, then corridors to Utrecht); real Dutch money
+amounts in a dated data file; brand names a mix; REMIND Jessie when map editor phase 1 is done: consider a
+coordinated project (coordinator chat + threads, max two, one on the generator). Earlier, brainstorm 12 Dec: `claude/junction-lanes-plan.md` = AGREED, next after the
 height calculation and BEFORE the map editor: one lane model (lane objects with boundaries + links, fitted to the
 BGT pavement) that markings, AI traffic and the GPS all read; step 1 = continuity checks to measure, steps 2-3 Fable.
 Also `claude/national-skeleton-plan.md` (after region builds) and `claude/map-screen.md`. Not decided: real data for
@@ -397,6 +404,55 @@ When the user reports a bug:
   keep the left edge); (c) the AI never drives the marked lane where lane_w / half differ from 3.4 x n. So step 2 =
   per-lane boundaries that carry across joins (width blended over the join, added / dropped lanes on their own side)
   and the AI reading them (step 3). /tmp/jx/lanean.py <place.pkl> breaks the jumps down (cloud only).
+- JUNCTION LANES steps 2 + 3 (2026-12-12, Fable 5.2): ONE LANE MODEL, tools/map/lanes.py (docstring = the rules),
+  lanes.build(B) at the end of _link_roads (after bgtroads.fit). Every drivable road: r["lb"] (vertices x lanes + 1) =
+  lane boundaries in m LEFT of r["c"] along r["n"], left to right in the drawing direction; r["lane_nb"] = lanes left
+  of the centre divider (two-way; lanes:backward / :forward tags, else half). Base = the old formulas (one-way RANK
+  roads: full lanes from the left edge, a taper / gore fade clips the far lanes, a BGT squeeze r["sq"] (new, the f2
+  of bgtroads) narrows all; other roads share width x fade evenly). B.lane_joins: "on" = two ends at one OSM node
+  carrying straight on (cos >= 0.88; one-way in -> out by TRAVEL direction (oneway=-1 roads keep their drawing
+  direction!), two-way either way; pairs by straightness, + pred / succ, class, name), "fork" / "merge" = the left- and
+  rightmost branch of 1 in / >= 2 out one-way roads (within FORK_COS 0.85). Per join the side with fewer lanes (else
+  the narrower block; fork / merge: the single road) is the anchor; the other side's boundaries are moved onto it
+  at the join and the change fades out along the road (>= 20 m, 1 : 40 on motorway / trunk, 1 : 15 else, <= half the
+  road when both ends move). Lane match: one-way from the left edge, from the right when the tags say the LEFT lane
+  opens / ends / turns off (turn:lanes leftmost left-only, merge_to_right); two-way on the centre divider; a
+  single-lane two-way piece edge on edge; fork branches take the parent's lanes on their side. A lane without a
+  partner has no width at the join and opens / closes along the road - EXCEPT at a junction (r["jn"] = (start, end):
+  a third non-service road meets or passes the node; Builder._link_roads): there the extra lanes are turn lanes, they
+  keep their width (moved along with the nearest lane that carries on) and _drive_half_profile no longer tapers the
+  wider piece towards its pred / succ. Moves > MAX_PIN 2.6 m are skipped (centre lines metres apart: J["skipped"]).
+  Consumers: _build_markings draws edge lines, lane dividers (valid where both lanes are wider than MIN_LANE_SHOWN
+  0.8) and the two-way centre line (on the centre divider; + lane lines on multi-lane two-way major roads, new) from
+  lb; checks.lanes measures the model (kind "lane" warn; a 1-lane two-way piece is exempt); road graph v6.
+  GRAPH v6 (road_graph.py): + per edge u8 lanes left of the centre divider in the stored direction, u32 first value,
+  then f32 per shape point x (lanes + 1) boundaries (left of the shape line, stored direction; _simplify keeps them
+  within 0.1 m). Game: RoadGraph.has_lanes / lane_edges(ref, lane, k) / lane_centre / lane_width (lane 0 = rightmost
+  in the travel direction, k = shape point in travel order, metres RIGHT of the line), lanes_dir uses the divider.
+  TrafficManager: lane_offset(ref, lane, s) = the middle of the marked lane (per-ref caches: _nl lanes, _flat /
+  _flat_c for edges whose lanes keep their offset, else _geom(ref).lc; older maps: LANE_W as before);
+  carry_lane(prev, lane, r) = the lane of r nearest to this lane's end where the refs carry straight on (cached;
+  an opening lane with no width yet only wins when nothing else is near), used in _advance, the look-ahead loops,
+  _lane_leader, _plan_turn; _route_lanes at a lane drop keeps the lanes that still have width (LANE_THERE 2.0) at
+  the end of the piece. Junction curves: no lane change while on a curve, v.lane = the curve's exit lane on the
+  exit, and the curve's ends are taken as _pose places a body (rear + front axle on the centre line with the
+  vehicle's own wheelbase: welded road ends kink in the last metres, the curve started up to 0.65 m beside the
+  vehicle). lane_sweep_test / drive_bot use the lanes too (sweep: lanes_dir per direction, a lane narrower than
+  LANE_THERE 2.2 m is not swept: opening / closing). lights_test `jumps` prints every body jump > 0.35 m.
+  RESULT, city centre area 429400,5755300 (lc1) / Kethelplein 422250,5755750 (lc2), joins whose lanes jump > 0.3 m
+  (prepared area): markings 654 of 2,083 -> 80 of 2,025 / 391 of 1,292 -> 68 of 1,242 (the rest: centre lines that
+  don't meet = "too far apart" 128 / 54, check pairs the model sees as a fork); AI 457 / 263 -> the same lanes as the
+  markings by construction. Godot lane sweep vs Jessie's whole-map sweep cut to the box: lc1 108 problems / 9 errors
+  (840 m warn) -> 96 / 8 (696 m); lc2 8 / 1 -> 5 / 1, nothing new. lights_test on lc1: curve jumps worst 1.00 m (old
+  AI, same map) -> 0.02 m; traffic_test ok (cost the same within noise). minimaps 30 (+ lane_joins: two-way width
+  change, left-turn lane opening on the left, turn lane kept at a junction). tests/data/signal_junction.roads is v6.
+  NOT YET (step 4+): lane arrows, solid lines before stop lines, guide lines in big junctions, wear by road class;
+  through lanes still drift half a lane where an unfitted road gains / loses a lane (the block stays centred on the
+  OSM line); pavement of unfitted roads is not widened to the moved lanes; per-vertex fit of the lanes to the BGT
+  width (only the squeeze); joins "too far apart"; lane-level turn links inside boxes (the AI's curve + carry_lane
+  do it geometrically); the follower lookup on prev_ref uses the lane index; GPS lane hints still from turn:lanes.
+  /tmp/jx/lj.py + lj2.py <place.pkl> [problems.json] list joins / remaining jumps, /tmp/jx/edge.py <roads> <refs>
+  prints an edge's lanes (cloud only). Jessie: Pull, then test_map.bat trial (game map + graph v6).
 - Deliver `<name>.nlmap` + `<name>.json` to the checkout's `map_data\` with device_commit_files (git-ignored;
   files over the commit limit go SendUserFile -> fileUuid).
 - Game grid (since 2026-11-19) = ETRS89 Transverse Mercator, lon_0 5.5 E, x_0 500000 (terrain.GRID_CRS; works
