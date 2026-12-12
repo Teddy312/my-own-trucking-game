@@ -563,9 +563,9 @@ def markings(B, add, tested, tested_many):
                 SRC.append(np.zeros(len(q), np.int8))
                 EDGE.append(np.asarray(m[2], np.int8))
                 JIDX.append(np.full(len(q), -1))
-            elif m[0] == "arrow":
+            elif m[0] in ("arrow", "guide"):
                 ROADI.append(np.asarray(m[1]))
-                SRC.append(np.full(len(q), 4, np.int8))
+                SRC.append(np.full(len(q), 4 if m[0] == "arrow" else 5, np.int8))
                 EDGE.append(np.zeros(len(q), np.int8))
                 JIDX.append(np.full(len(q), -1))
             elif m[0] == "junction":
@@ -604,7 +604,7 @@ def markings(B, add, tested, tested_many):
     zq = Q[:, :, 2].mean(axis=1)
     N = len(Q)
     print(f"  checks: {N:,} marking quads (lane/edge lines: every {LINE_EVERY}th)", flush=True)
-    srcname = ("line", "junction mark", "gore hatching", "splitter island", "lane arrow")
+    srcname = ("line", "junction mark", "gore hatching", "splitter island", "lane arrow", "guide line")
     pts = shapely.points(cen)
     drv = [i for i, r in enumerate(roads) if len(r["c"]) >= 2 and not B.road_polys[i].is_empty]
     drv = np.array(drv)

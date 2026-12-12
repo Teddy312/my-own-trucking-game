@@ -1144,6 +1144,17 @@ class Builder:
                 self.marks_by_tile[k].append(aq[sel])
                 self.marks_meta[k].append(("arrow", ao[sel]))
                 self.marks_wear[k].append(np.array([lanemarks.wear_of(R.roads[x]) for x in ao[sel]], np.float32))
+        # guide lines through big / double-turn signalised junctions (lanemarks.guides)
+        gq_, go_ = lanemarks.guides(self, GROUND_MARK)
+        if len(gq_):
+            cen = gq_[:, :, :2].mean(axis=1)
+            tx = np.floor(cen[:, 0] / TILE).astype(int)
+            ty = np.floor(cen[:, 1] / TILE).astype(int)
+            for k in set(zip(tx.tolist(), ty.tolist())):
+                sel = (tx == k[0]) & (ty == k[1])
+                self.marks_by_tile[k].append(gq_[sel])
+                self.marks_meta[k].append(("guide", go_[sel]))
+                self.marks_wear[k].append(np.array([lanemarks.wear_of(R.roads[x]) for x in go_[sel]], np.float32))
         # worn asphalt: repair patches (drawn under the paint; marks_meta "patch" so the checks skip them)
         pq, pc = lanemarks.patches(self, GROUND_MARK)
         if len(pq):

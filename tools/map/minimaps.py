@@ -803,6 +803,54 @@ def approach_solid(B, P):
 
 
 @minimap
+def double_left_turn():
+    """Two dual carriageways crossing at traffic lights; the eastbound approach has two left-turn lanes
+    (turn:lanes left|left|through|through). lanemarks.guides draws dashed guide lines through the box for the
+    double left turn: three boundaries (left edge, divider, right edge) from the approach to the northbound exit."""
+    o = Osm()
+    ew = dict(highway="primary", oneway="yes", name="Oostweg", maxspeed=50)
+    o.way(line((-400, -7), (-90, -7)), lanes=2, **ew)
+    o.way(line((-90, -7), (-7, -7)), lanes=4, turn__lanes="left|left|through|through", **ew)
+    o.way(line((-7, -7), (7, -7)), lanes=2, **ew)
+    o.way(line((7, -7), (400, -7)), lanes=2, **ew)
+    o.way(line((400, 7), (7, 7)), lanes=2, **ew)
+    o.way(line((7, 7), (-7, 7)), lanes=2, **ew)
+    o.way(line((-7, 7), (-400, 7)), lanes=2, **ew)
+    ns = dict(highway="primary", oneway="yes", name="Noordweg", maxspeed=50)
+    o.way(line((7, -400), (7, -7)), lanes=2, **ns)
+    o.way(line((7, -7), (7, 7)), lanes=2, **ns)
+    o.way(line((7, 7), (7, 400)), lanes=2, **ns)
+    o.way(line((-7, 400), (-7, 7)), lanes=2, **ns)
+    o.way(line((-7, 7), (-7, -7)), lanes=2, **ns)
+    o.way(line((-7, -7), (-7, -400)), lanes=2, **ns)
+    for x, y in ((-7, -7), (7, -7), (7, 7), (-7, 7)):
+        o.node((x, y), highway="traffic_signals")
+
+    def guide_lines(B, P):
+        pts = []
+        for chunks, metas in zip(B.marks_by_tile.values(), B.marks_meta.values()):
+            for q, m in zip(chunks, metas):
+                if m[0] == "guide":
+                    pts.append(np.asarray(q)[:, :, :2].mean(axis=1))
+        if not pts:
+            return False
+        p = np.concatenate(pts) - np.array([E0, N0])
+        # inside the junction, between the approach (west) and the exit (north)
+        return bool(len(p) >= 12 and (p[:, 0] > -40).all() and (p[:, 0] < 30).all() and (p[:, 1] > -20).all()
+                    and (p[:, 1] < 45).all() and p[:, 1].max() > 5)
+    def arrows_point_left(B, P):
+        """The two left-turn lanes' arrows bend to the driver's left (north of the eastbound approach)."""
+        import lanemarks
+        sh = lanemarks.shape({"left"}, 5.0)
+        x = np.asarray(sh.exterior.coords)[:, 0]
+        return bool(x.max() > 1.0 and x.min() > -0.6)       # local x = left of the travel direction
+    exp = {"errors": {}, "allow": ("swept",),
+           "checks": [("guide lines for the double left turn, inside the junction", guide_lines),
+                      ("left-turn arrows bend to the left", arrows_point_left)]}
+    return o, SynthTerrain(), exp
+
+
+@minimap
 def trough_beside_street():
     """A tunnel approach with a street 9 m beside it at ground level: the approach is a concrete trough
     (retaining walls on both sides, rulebook earthworks.trough) and the street keeps its own height."""

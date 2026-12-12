@@ -147,7 +147,7 @@ def shape(dirs, length):
     arm = length * 0.42
     for d in turns:
         a = math.radians(TURN_ANGLE) * (1 if d == "left" else -1)
-        u = np.array([-math.sin(a), math.cos(a)])            # rotate (0, 1) towards +x (left) / -x (right)
+        u = np.array([math.sin(a), math.cos(a)])             # (0, 1) turned towards +x (left) / -x (right)
         start = np.array([0.0, y_branch])
         tip = start + u * (arm + hl)
         parts.append(bar(start - u * sw / 2, tip - u * (hl - 0.05), sw))
@@ -356,3 +356,131 @@ def patches(B, mark_z):
     print(f"  asphalt patches: {len(quads):,} on {n_road:,} roads", flush=True)
     q = np.asarray(quads, np.float64).reshape(-1, 4, 3) if quads else np.zeros((0, 4, 3))
     return q, np.asarray(codes, np.float32)
+
+
+# ---------------------------------------------------------------- guide lines through junctions (step 4c)
+GUIDE_DASH = 1.0           # m paint, then GUIDE_GAP m gap (dashed guide lines / geleidelijnen)
+GUIDE_GAP = 1.0
+GUIDE_W = 0.10
+GUIDE_BIG = 50.0           # box at least this big across: a single turning lane gets guide lines too
+GUIDE_ANGLE = (40.0, 140.0)  # a left / right turn leaves within this angle (degrees) of the approach
+
+
+def _lane_edges_world(r, s_, cols, forward):
+    """World points of the boundaries of the lanes cols (travel order, contiguous) at s_: left edge of the first,
+    then the right edge of each, as the driver sees them."""
+    s, c, nn, lb = r["s"], r["c"], r["n"], r["lb"]
+    p = np.array([np.interp(s_, s, c[:, 0]), np.interp(s_, s, c[:, 1])])
+    v = np.array([np.interp(s_, s, nn[:, 0]), np.interp(s_, s, nn[:, 1])])
+    v /= max(np.hypot(*v), 1e-9)
+    off = [np.interp(s_, s, lb[:, k]) for k in range(lb.shape[1])]
+    out = []
+    if forward:               # travel = drawing direction: lane col between off[col] (left) and off[col + 1]
+        out.append(off[cols[0]])
+        out += [off[k + 1] for k in cols]
+    else:                     # against it: the driver's left edge of lane col is off[col + 1]
+        out.append(off[cols[0] + 1])
+        out += [off[k] for k in cols]
+    return [p + v * o for o in out], float(np.interp(s_, s, r["h"]))
+
+
+def _contiguous(cols):
+    return all(abs(a - b) == 1 for a, b in zip(cols, cols[1:]))
+
+
+def _bezier(p0, t0, p3, t3, step=0.5):
+    chord = float(np.hypot(*(p3 - p0)))
+    k = 0.4 * chord
+    c1, c2 = p0 + t0 * k, p3 - t3 * k
+    n = max(4, int(chord * 1.6 / step))
+    u = np.linspace(0.0, 1.0, n)[:, None]
+    w = 1.0 - u
+    return w ** 3 * p0 + 3 * w * w * u * c1 + 3 * w * u * u * c2 + u ** 3 * p3
+
+
+def guides(B, mark_z):
+    """Dashed guide lines through signalised junction boxes for turning lanes: two or more lanes turning the same
+    way (double left / right turns), or one turning lane in a box at least GUIDE_BIG across. Each boundary of
+    the turning lanes runs on a smooth curve from the approach's mouth to the matching boundary of the exit's
+    lanes (left turns pair from the left, right turns from the right). Returns (quads, roads, wear)."""
+    import junctions
+    from build_map import stripe_var, vertex_normals
+    roads = B.R.roads
+    quads, owner = [], []
+    n_turn = n_line = 0
+    for box in getattr(B, "jareas", []) or []:
+        if not box.get("signals"):
+            continue
+        x0, y0, x1, y1 = box["poly"].bounds
+        big = max(x1 - x0, y1 - y0) >= GUIDE_BIG
+        ends = []                 # (road, g, point, dir towards the box, s, inbound, forward)
+        for k, g, d in box["mouths"]:
+            r = roads[g["road"]]
+            if "lb" not in r or r.get("elev"):
+                continue
+            p, t, sp = junctions._leg_point(r, g, d)
+            kk = int(np.clip(np.searchsorted(r["s"], sp), 1, len(r["c"]) - 1))
+            tan = r["c"][kk] - r["c"][kk - 1]
+            ends.append({"r": r, "i": g["road"], "p": p, "t": t, "s": sp, "in": junctions._inbound(r, g),
+                         "out": (not r["oneway"]) or not junctions._inbound(r, g),
+                         "fwd_in": float(np.dot(tan, t)) > 0})
+        for a in ends:
+            if not a["in"]:
+                continue
+            r = a["r"]
+            fwd = a["fwd_in"]
+            tl = (r["tags"].get("turn:lanes") if r["oneway"] else None) or \
+                r["tags"].get("turn:lanes:forward" if fwd else "turn:lanes:backward") or ""
+            cols = lanes_in_travel(r, fwd)
+            toks = tl.split("|") if tl else []
+            if len(toks) != len(cols):
+                continue
+            for side, sg in (("left", 1.0), ("right", -1.0)):
+                turn = [col for col, tk in zip(cols, toks) if _dirs(tk) == {side}]
+                if not turn or not _contiguous(turn) or not (len(turn) >= 2 or (big and side == "left")):
+                    continue
+                # the exit: an outgoing leg leaving to that side, nearest to a right angle
+                best, best_err = None, 1e9
+                for b in ends:
+                    if b is a or b["i"] == a["i"] or not b["out"]:
+                        continue
+                    u = -b["t"]
+                    ang = math.degrees(math.atan2(a["t"][0] * u[1] - a["t"][1] * u[0], float(np.dot(a["t"], u))))
+                    if GUIDE_ANGLE[0] <= sg * ang <= GUIDE_ANGLE[1] and abs(abs(ang) - 90.0) < best_err:
+                        best, best_err = b, abs(abs(ang) - 90.0)
+                if best is None:
+                    continue
+                rb = best["r"]
+                fwd_out = not best["fwd_in"]                  # leaving = against the "towards the box" direction
+                ecols = lanes_in_travel(rb, fwd_out)
+                n = min(len(turn), len(ecols))
+                if n < 1:
+                    continue
+                if side == "left":
+                    a_cols, b_cols = turn[:n], ecols[:n]
+                else:
+                    a_cols, b_cols = turn[-n:], ecols[-n:]
+                pa, za = _lane_edges_world(r, a["s"], a_cols, fwd)
+                pb, zb = _lane_edges_world(rb, best["s"], b_cols, fwd_out)
+                ta, tb = a["t"], -best["t"]
+                drawn = 0
+                for e0, e1 in zip(pa, pb):
+                    line = _bezier(np.asarray(e0), ta, np.asarray(e1), tb)
+                    seg = np.hypot(*np.diff(line, axis=0).T)
+                    if seg.sum() < 4.0 or seg.sum() > 3.0 * float(np.hypot(*(line[-1] - line[0]))) + 10.0:
+                        continue
+                    z = np.linspace(za, zb, len(line)) + mark_z
+                    q = stripe_var(line, vertex_normals(line), np.zeros(len(line)), GUIDE_W, GUIDE_DASH,
+                                   GUIDE_GAP, hgt=z)
+                    if len(q):
+                        quads.append(q)
+                        owner.append(np.full(len(q), a["i"]))
+                        drawn += 1
+                if drawn:
+                    n_turn += 1
+                    n_line += drawn
+    rules.log_counts[("junction", "guide_lines", "turns")] += n_turn
+    print(f"  guide lines: {n_line:,} lines for {n_turn:,} turns through signalised junctions", flush=True)
+    if not quads:
+        return np.zeros((0, 4, 3)), np.zeros(0, np.int64)
+    return np.concatenate(quads), np.concatenate(owner)
