@@ -484,6 +484,19 @@ When the user reports a bug:
   marks_wear. City centre area: 4,788 patches on 2,692 roads, pack 12.9 -> 13.4 MB. minimap signal_junction: + one
   wear value per quad, >= 3 paint levels and patches. Not yet: guide lines through big junctions; worn asphalt
   colour itself (ruts / lighter wheel tracks).
+- JUNCTION LANES step 4c (2026-12-12, Opus): guide lines + arrow fix. lanemarks.guides(B, GROUND_MARK) (meta ("guide",
+  road per quad), checks SRC 5 "guide line", wear of the approach road): signalised boxes only; per inbound mouth
+  (junctions._leg_point / _inbound) the lanes whose turn:lanes token is ONLY left (or only right), contiguous; drawn
+  when >= 2 such lanes, or 1 left lane in a box >= GUIDE_BIG 50 m across. Exit = an outbound mouth leaving to that
+  side within GUIDE_ANGLE 40-140 deg, nearest 90; lanes paired from the left (left turns) / right (right turns);
+  every boundary of the turning lanes (left edge, dividers, right edge) runs as a cubic Bezier (tangents = approach /
+  exit directions, 0.4 x chord) from the approach mouth to the exit mouth, dashed GUIDE_DASH 1 / GUIDE_GAP 1 m,
+  GUIDE_W 0.10, height linear between the two road heights. minimap double_left_turn (two dual carriageways at
+  lights, left|left|through|through): 3 guide lines inside the box + left arrows bend left. ARROW FIX: turn arms bent
+  to the WRONG side (u = (-sin a, cos a) in a frame where +x = left) and reached 2.7 m sideways (into the next lane /
+  median): now u = (sin a, cos a), a one-sided arrow's stem sits STEM_SHIFT 0.55 m to the other side and the arm tip
+  REACH_ONE 1.3 m from the stem (REACH_TWO 0.75 with both sides), so every arrow stays within +-0.95 m of the lane
+  middle. /tmp/jx/mmplot.py <minimap> <png> [R] plots a minimap's surfaces + marks by kind (cloud only).
 - Deliver `<name>.nlmap` + `<name>.json` to the checkout's `map_data\` with device_commit_files (git-ignored;
   files over the commit limit go SendUserFile -> fileUuid).
 - Game grid (since 2026-11-19) = ETRS89 Transverse Mercator, lon_0 5.5 E, x_0 500000 (terrain.GRID_CRS; works

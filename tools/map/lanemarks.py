@@ -29,6 +29,16 @@ ARROW_W = 0.22         # shaft width (m, for a 5 m arrow; scaled with the length
 HEAD_W = 0.80          # arrowhead width
 HEAD_L = 1.45          # arrowhead length
 TURN_ANGLE = 50.0      # degrees a turn arm leaves the shaft
+STEM_SHIFT = 0.55      # m: a one-sided turn arrow's stem sits this far towards the other side of the lane
+REACH_ONE = 1.3        # m sideways from the stem to a turn arm's tip (one turn side) ...
+REACH_TWO = 0.75       # ... and with arms to both sides
+
+
+def _head(tip, u, hl, hw):
+    u = np.asarray(u, float) / np.hypot(*u)
+    n = np.array([-u[1], u[0]])
+    base = np.asarray(tip) - u * hl
+    return Polygon([tip, base + n * hw / 2, base - n * hw / 2])
 
 
 def _cfg():
@@ -137,21 +147,27 @@ def shape(dirs, length):
         return Polygon([tip, base + n * hw / 2, base - n * hw / 2])
 
     turns = [d for d in ("left", "right") if d in dirs]
+    # the arrow stays inside its lane (+-1.3 m from the lane's middle): a single turn arm moves the stem
+    # STEM_SHIFT to the other side; arms reach REACH sideways (less when both sides turn)
+    shift = 0.0 if len(turns) != 1 else (-STEM_SHIFT if turns[0] == "left" else STEM_SHIFT)
+    reach = REACH_ONE if len(turns) == 1 else REACH_TWO
+    sa = math.sin(math.radians(TURN_ANGLE))
+    hl_t = min(hl, 0.6 * reach / sa)
+    arm = max(0.15, reach / sa - hl_t)
     if "through" in dirs:
-        parts.append(bar((0, -length), (0, -hl + 0.05), sw))
-        parts.append(head((0.0, 0.0), (0, 1)))
+        parts.append(bar((shift, -length), (shift, -hl + 0.05), sw))
+        parts.append(head((shift, 0.0), (0, 1)))
         y_branch = -length * 0.55            # turn arms leave the shaft halfway
     else:
-        y_branch = -length * 0.45
-        parts.append(bar((0, -length), (0, y_branch), sw))
-    arm = length * 0.42
+        y_branch = -length * 0.35
+        parts.append(bar((shift, -length), (shift, y_branch), sw))
     for d in turns:
         a = math.radians(TURN_ANGLE) * (1 if d == "left" else -1)
         u = np.array([math.sin(a), math.cos(a)])             # (0, 1) turned towards +x (left) / -x (right)
-        start = np.array([0.0, y_branch])
-        tip = start + u * (arm + hl)
-        parts.append(bar(start - u * sw / 2, tip - u * (hl - 0.05), sw))
-        parts.append(head(tip, u))
+        start = np.array([shift, y_branch])
+        tip = start + u * (arm + hl_t)
+        parts.append(bar(start - u * sw / 2, tip - u * (hl_t - 0.05), sw))
+        parts.append(_head(tip, u, hl_t, hw))
     g = unary_union(parts).buffer(0.0)
     if g.geom_type != "Polygon":
         g = max(getattr(g, "geoms", [g]), key=lambda x: x.area)

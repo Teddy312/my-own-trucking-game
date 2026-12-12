@@ -843,7 +843,7 @@ def double_left_turn():
         import lanemarks
         sh = lanemarks.shape({"left"}, 5.0)
         x = np.asarray(sh.exterior.coords)[:, 0]
-        return bool(x.max() > 1.0 and x.min() > -0.6)       # local x = left of the travel direction
+        return bool(x.max() > 0.6 and x.min() > -0.8)       # local x = left of the travel direction; inside the lane
     exp = {"errors": {}, "allow": ("swept",),
            "checks": [("guide lines for the double left turn, inside the junction", guide_lines),
                       ("left-turn arrows bend to the left", arrows_point_left)]}
