@@ -438,6 +438,43 @@ def tunnel_under_canal():
 
 
 @minimap
+def twin_tubes_rolling_land():
+    """A motorway tunnel with two tubes 16 m apart, 900 m long, under land that rolls +-0.8 m (and not the
+    same over both tubes). With the one height calculation a long tube rides "the land - cover": it followed
+    every wave, and the two tubes of one tunnel came out 1 m apart (new A16, whole-map run of 2026-12-12).
+    The cover rule uses the smoothed land 25 m to both sides, so the floor is smooth and the tubes agree."""
+    import os
+    o = Osm()
+    t = dict(highway="motorway", ref="A98", lanes=2, oneway="yes")
+    tubes = []
+    for x, d in ((-8, 1), (8, -1)):
+        o.way(line((x, -900 * d), (x, -450 * d)), **t)
+        tubes.append(o.way(line((x, -450 * d), (x, 0), (x, 450 * d)), tunnel="yes", layer=-1, **t))
+        o.way(line((x, 450 * d), (x, 900 * d)), **t)
+    new = os.environ.get("NLMAP_HEIGHTS", "old") == "new"
+
+    def ground(e, n):
+        return 1.0 + 0.8 * np.sin(n / 13.0 + e / 6.0)
+
+    def kink(r):
+        m = np.minimum(r["s"], r["s"][-1] - r["s"]) > 100.0          # (not the vertical curves at the mouths)
+        h = r["h"][m]
+        return float(np.abs(h[2:] - 2 * h[1:-1] + h[:-2]).max()) if len(h) > 2 else 0.0
+
+    def apart(B):
+        a, b = road(B, tubes[0]), road(B, tubes[1])
+        n = np.linspace(-400, 400, 60)
+        ha = np.interp(n, a["c"][:, 1] - N0, a["h"]) if a["c"][0, 1] < a["c"][-1, 1] else np.interp(n, a["c"][::-1, 1] - N0, a["h"][::-1])
+        hb = np.interp(n, b["c"][:, 1] - N0, b["h"]) if b["c"][0, 1] < b["c"][-1, 1] else np.interp(n, b["c"][::-1, 1] - N0, b["h"][::-1])
+        return float(np.abs(ha - hb).max())
+    exp = {"errors": {}, "allow": ("rule",), "checks": [
+        ("the tube floors are smooth (no wave of the land in them)", lambda B, P: not new or max(
+            kink(road(B, w)) for w in tubes) < 0.03),
+        ("the two tubes lie at one height (0.3 m)", lambda B, P: not new or apart(B) < 0.3)]}
+    return o, SynthTerrain(ground=ground), exp
+
+
+@minimap
 def tunnel_short_piece():
     """The canal tunnel again, with its first 20 m mapped as a separate way (a change of asphalt just inside
     the portal: Ketheltunnel A4). Nothing is mapped over that piece and it is short, so it used to get no

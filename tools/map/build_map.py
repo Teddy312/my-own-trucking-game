@@ -2757,6 +2757,12 @@ class Builder:
             crossings = self._level_crossings(line_tree, rail_tree)
             self._crossings = crossings
             heights.solve(self, H, deck, locked, crossings, way_vids, way_s, G, SLOW_CLS, grade_of)
+            dbg = os.environ.get("NLMAP_HEIGHTS_WAYS")
+            if dbg:
+                for r in roads:
+                    if str(r.get("id")) in dbg.split(","):
+                        print("  HWAY", r["id"], r["cls"], "H", r.get("H"), "h", np.round(r["h"], 2).tolist(),
+                              "g", np.round(r["g"], 2).tolist(), flush=True)
             for r in roads:
                 self._set_rel(r)
                 if "built" not in r or len(r["built"]) != len(r["h"]):

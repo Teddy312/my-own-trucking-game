@@ -48,10 +48,13 @@ MOUTH_DATA = 25.0     # m of an open road before a tunnel mouth whose ground pro
 W_SMOOTH = 650.0      # curvature weight per metre (smoothing length ~5 m, like the old 6 m Gaussian)
 W_HARD = 1e5          # stiffness of an active hard rule (grade, clearance, hard bounds, ties)
 W_SOFT = 100.0        # ... of a soft bound (tunnel cover: gives way to the grade near a mouth)
+PAIR_DIST = 30.0      # m between the centre lines of two carriageways of one structure
+PAIR_TOL = 0.12       # m they may differ in height
 TUNNEL_COVER = 6.5    # m between a road tunnel's floor and the land above it
 MOUTH = 25.0          # m inside a tunnel mouth without the cover rule (the land slopes down to the trough there)
 MAX_SHORT = 12.0      # a crossing short of clearance by more than this is a data problem: left to the checks
-MAX_ITER = 600
+MAX_ITER = int(os.environ.get("NLMAP_HEIGHTS_ITER", 600))
+TOL_STEP = float(os.environ.get("NLMAP_HEIGHTS_TOL", 2e-3))   # m: largest change of any height in one iteration
 
 
 class _Stage:
@@ -161,6 +164,11 @@ class _Stage:
                 vs = way_vids[i]
                 mid = G[vs[1:-1]] if len(vs) > 2 else G[vs]
                 base = max(float(np.max(mid)) + H[i], float(max(G[vs[0]], G[vs[-1]])))
+                if i in getattr(B, "_h_crossed", ()):
+                    # what it crosses is known: the clearance rules set its height (a bridge is built as low
+                    # as they allow; "6 m per layer" put a layer-2 viaduct at 18 m and its ramps could not
+                    # come down in time). It only stays clear of the ground
+                    base = float(np.max(mid)) + 1.0
                 m = np.minimum(s, s[-1] - s) >= min(25.0, 0.25 * s[-1])
                 lb[sl][m] = base
             elif H[i] < 0:
@@ -168,6 +176,13 @@ class _Stage:
                 from scipy.ndimage import maximum_filter1d
                 land = maximum_filter1d(g, 2 * max(1, int(15.0 / max(float(np.median(d)), 0.5))) + 1, mode="nearest")
                 is_slow = r["cls"] in slow
+                if not is_slow and s[-1] > 150.0:
+                    # a long tube rides this bound: it must be smooth (a tube that followed every 1 m wave of
+                    # the land: new A16) and the same for the tubes of one tunnel (the land 25 m to both sides)
+                    c_ = np.asarray(r["c"], float)
+                    nrm = np.asarray(r["n"], float) if "n" in r and len(r["n"]) == n else np.zeros((n, 2))
+                    lat = [B.T.raster(c_[:, 0] + q * nrm[:, 0], c_[:, 1] + q * nrm[:, 1]) for q in (-25.0, -12.0, 0.0, 12.0, 25.0)]
+                    land = gaussian_filter1d(np.max(lat, axis=0), 40.0 / max(float(np.median(d)), 0.5), mode="nearest")
                 cover = -H[i] if is_slow else TUNNEL_COVER
                 u = land - cover
                 if H[i] <= -14 and wet_tree is not None:
@@ -363,7 +378,7 @@ class _Stage:
             if log and (it % 20 == 19):
                 log(f"      solve: {self.n:,} unknowns, iteration {it + 1}: rules off by {rp:.4f} m, step {rd:.4f} m, "
                     f"rho {rho:g}")
-            if rd < 2e-3 and it >= 5 and (rp < 4e-3 or it >= 150):
+            if rd < TOL_STEP and it >= 5 and (rp < 4e-3 or it >= 150):
                 break                                     # (rules that contradict each other never all hold)
             if it % 25 == 24 and n_fac < 6:
                 # balance: rules still broken -> stiffer springs; rules met but still moving -> softer
@@ -431,6 +446,7 @@ def solve(B, H, deck, locked, crossings, way_vids, way_s, G, slow, grade_of, log
             continue
         inset = set(ids)
         done = name == "paths"
+        B._h_crossed = {c_[0] for c_ in crossings}
         S = _Stage(B, ids, H, deck, locked, way_vids, way_s, G, fixed_at if done else {}, slow, grade_of)
         n_cl = 0
         for (iu, jl, pt, su, sl, need_min, need_norm) in crossings:
@@ -479,7 +495,7 @@ def solve(B, H, deck, locked, crossings, way_vids, way_s, G, slow, grade_of, log
                 d0, x0, d1, x1 = S.at(jl, sl)
                 S.add_rows([(c0, w0), (c1, w1), (d0, -x0), (d1, -x1)], need, np.inf)
                 if H[jl] == 0:                            # the road below is not dug in (rulebook dig_road)
-                    S.bound(jl, sl, 40.0, lo=np.asarray(rl["g"], float) - (dig_slow if rl["cls"] in slow else dig_road))
+                    S.bound(jl, sl, 40.0, lo=S.tgt[S.off[jl]:S.off[jl] + len(rl["c"])] - (dig_slow if rl["cls"] in slow else dig_road))
                 n_cl += 1
             elif u_in:
                 # the lower one is not in this solve: a road under a path structure (solved already), or a
@@ -504,8 +520,24 @@ def solve(B, H, deck, locked, crossings, way_vids, way_s, G, slow, grade_of, log
                 d0, x0, d1, x1 = S.at(jl, sl)
                 S.add_rows([(d0, x0), (d1, x1)], -np.inf, hu - need)
                 if H[jl] == 0:
-                    S.bound(jl, sl, 40.0, lo=np.asarray(rl["g"], float) - (dig_slow if rl["cls"] in slow else dig_road))
+                    S.bound(jl, sl, 40.0, lo=S.tgt[S.off[jl]:S.off[jl] + len(rl["c"])] - (dig_slow if rl["cls"] in slow else dig_road))
                 n_cl += 1
+        # the two carriageways of one unmeasured structure (a new viaduct, the tubes of a tunnel): nothing
+        # measured tells them apart, so they take one height (each was free: 0.5 m steps between the halves)
+        n_pair = 0
+        if not done:
+            free = lambda i_: H[i_] != 0 and i_ not in deck and i_ not in locked
+            for i, (dd, _w, jj, sj) in getattr(B, "_opp", {}).items():
+                if i not in inset or not free(i) or len(dd) != len(roads[i]["c"]):
+                    continue
+                for k in range(0, len(dd), 3):
+                    j = int(jj[k])
+                    if j < 0 or dd[k] > PAIR_DIST or j not in inset or not free(j) or (H[i] > 0) != (H[j] > 0):
+                        continue
+                    d0, x0, d1, x1 = S.at(j, float(sj[k]))
+                    S.add_rows([(S.off[i] + k, 1.0), (d0, -x0), (d1, -x1)], -PAIR_TOL, PAIR_TOL)
+                    n_pair += 1
+        stats_pair = n_pair
         lf = os.environ.get("NLMAP_HEIGHTS_LOG")          # debug: every solve into this file
         h = S.solve((lambda m: open(lf, "a").write(m + "\n")) if lf else (log if len(ids) > 20000 else None))
         for i in ids:

@@ -326,6 +326,33 @@ When the user reports a bug:
   compare_heights/; `both` rebuilds the game map too, `sweep` = no builds); stage map_data/compare_heights/
   compare.json, rotterdam_a15_new.sweep.json / .build.log / .score.json. Part 3: make it the default, delete the old
   passes, fold conform / _blend_merges into the solve as ties.
+- One height calculation, part 2 round 1 (2026-12-12; Jessie's first test_heights run, code 5f6ea95, new map
+  build 25 min, solve 137 s on her PC). Whole map, lane sweep old heights -> new: 1,656 -> 1,519 problems, warnings
+  1,499 -> 1,344 (11,508 -> 10,428 m), BUT errors 157 -> 175 (1,012 -> 1,208 m; headroom 3 -> 12, steps 60 -> 68,
+  obstacles 71 -> 76; joints 80 -> 107, junctions 19 -> 9). Build checks old -> new: clearance errors 38 -> 15, slope
+  12 -> 5, surface 31 -> 21, bump 5 -> 3, overlap 9 -> 6, max-grade rule 118 -> 76, steps between roads 171 -> 137;
+  joint warns 4 -> 12, bump warns 41 -> 54. Five clusters held most of the new error length; causes + fixes:
+  (1) new A16 tunnel 431600-432000 x 5760150-5760400 (116 m): a long tube rides the bound "land - cover" and
+  followed every 1 m wave of the land, the two tubes 1 m apart -> for road tunnels > 150 m the land = max of the
+  terrain 25 m to both sides, gaussian 40 m along the tube (minimap twin_tubes_rolling_land, new heights only).
+  (2) A15 / A16 Ridderkerk 438000,5747800 (72 m, ceilings 3.7-4.0 m): a road under a deck whose ground profile g
+  is the deck seen by the surface model; the "not dug in" bound used raw g -> it uses the solve's target (g capped
+  at bare earth + 2.5 m, as the old profile pass did). (3) Van Haarenlaan / Horvathweg 424780,5755230 (40 m) and
+  A24 Blankenburg 414900,5752700 (88 m): unmeasured decks were held >= ground + H ("6 m per layer": a layer-2
+  viaduct at 18 m, its ramps could not come down, 0.4 m steps at the joints = rules not met) -> an unmeasured deck
+  that crosses something (B._h_crossed) is only held 1 m above its ground; the clearance rules set its height.
+  (4) PAIR rows: the two carriageways (B._opp, within PAIR_DIST 30 m) of one unmeasured structure / tunnel stay
+  within PAIR_TOL 0.12 m. Area builds with the final code, problems / errors (m), old heights -> first new ->
+  now: A16 tunnel 2/0 -> 12/10 (132) -> 2/0; Blankenburg 12/9 (44) -> 15/11 (116) -> 7/3 (20); Van Haarenlaan
+  47/8 (40) -> 36/12 (64) -> 27/4 (16); the six areas of part 1: 228/35 (308) -> 189/26 (160) -> 188/21 (124).
+  Whole-map solve in the cloud = the area solve within 0.1 m at Ridderkerk (so areas are a valid loop), but the
+  Ridderkerk sweep errors of her run did not show in the area build q3 with the same code: not explained yet.
+  Env: NLMAP_HEIGHTS_ITER / NLMAP_HEIGHTS_TOL (stop rule), NLMAP_HEIGHTS_WAYS=<osm ids> prints h / g after the
+  solve; /tmp/jx/hp.py <area cache> e,n[,R] = h / g / gd / built of the roads at a point from the roads checkpoint;
+  /tmp/jx/rgcmp.py = heights of two .roads files at a point. Still worse with new heights (her run; not looked at):
+  A20 433160,5758816 (step 0.58), RING 434989,5748770-834 (steps), Capelseweg 436259,5757452, A16 428662,5760481,
+  A38 436035,5749801, Europaweg 398464,5758791, S104 434826,5749072 (ceiling 4.2), Blaak 430596,5754955, the
+  signed-low Weena / Statentunnel. NEXT: Jessie reruns test_heights.bat (reuses the game map's sweep).
 - Rail clearance fix (2026-12-12, both height paths): R.rail_layers (eff_layer of every track); _level_crossings
   skips a track whose layer >= the road's (a tram on the bridge it shares with the road, crossing the road's
   centre line ON the deck: the 25 "bridge over rail 0-1.5 m" clearance errors of the 11 Dec run - Zaagmolenbrug,
