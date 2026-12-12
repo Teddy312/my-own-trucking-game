@@ -1161,14 +1161,15 @@ def lanes(B, add, tested_many, report=None):
         internal |= set(c["internal"])
     ends = defaultdict(list)          # node -> [(road, at_end)]
     for i in drive:
-        c = roads[i]["c"]
-        for at_end, k in ((False, 0), (True, len(c) - 1)):
-            ends[(round(float(c[k][0]), 1), round(float(c[k][1]), 1))].append((i, at_end))
+        co = roads[i]["line"].coords      # the OSM node: two pieces whose centre lines were moved apart
+        for at_end, k in ((False, 0), (True, -1)):                          # still join there
+            ends[(round(co[k][0] * 2), round(co[k][1] * 2))].append((i, at_end))
     stats = defaultdict(lambda: [0, 0, 0, 0.0])     # class -> [joins, marking jumps, ai jumps, worst]
     worst_list = []
     for node, lst in ends.items():
         if len(lst) < 2:
             continue
+        node = (node[0] / 2.0, node[1] / 2.0)
         in_box = bool(box_tree is not None and len(box_tree.query(shapely.Point(node), predicate="within")))
         for a in range(len(lst)):
             for b in range(len(lst)):
@@ -1184,12 +1185,12 @@ def lanes(B, add, tested_many, report=None):
                     continue                    # a single-lane two-way piece: its one lane is the middle
                 ki = len(ri["c"]) - 1 if ea else 0
                 kj = len(rj["c"]) - 1 if eb else 0
-                ti = np.asarray(ri["c"][ki], float) - np.asarray(ri["c"][ki - 1 if ea else 1], float)
-                tj = np.asarray(rj["c"][kj + 1 if not eb else kj - 1], float) - np.asarray(rj["c"][kj], float)
-                if not ea:
-                    ti = -ti
-                if eb:
-                    tj = -tj
+                # through the node: into it along i, out of it along j, each over its last 15 m (lanes._dir,
+                # as the lane model's joins: a smoothed line's very last segment can point along the other
+                # road where the piece really comes in at an angle). Two-way pieces drawn towards each other count.
+                import lanes as lanemod
+                ti = -lanemod._dir(ri["c"], ri["s"], ea)
+                tj = lanemod._dir(rj["c"], rj["s"], eb)
                 li, lj = np.hypot(*ti), np.hypot(*tj)
                 if li < 1e-6 or lj < 1e-6 or float(ti @ tj) / (li * lj) < LANE_CONT_COS:
                     continue
@@ -1197,6 +1198,13 @@ def lanes(B, add, tested_many, report=None):
                 cj, nj = np.asarray(rj["c"][kj], float), np.asarray(rj["n"][kj], float)
                 mi = np.array([ci + ni * o for o in _marked_centres(ri, ki)])
                 mj = np.array([cj + nj * o for o in _marked_centres(rj, kj)])
+                # sideways = across the mean travel direction: where the road bends at the node each piece
+                # ends on its own perpendicular, so the lane ends lie apart ALONG the road, not beside each other
+                tm = ti / li + tj / lj
+                tm = tm / max(float(np.hypot(*tm)), 1e-9)
+                nm = np.array([-tm[1], tm[0]])
+                mi = np.c_[(mi - ci) @ nm, np.zeros(len(mi))]
+                mj = np.c_[(mj - ci) @ nm, np.zeros(len(mj))]
                 jm = _set_jump(mi, mj)
                 ja = jm                     # (graph v6: the AI drives the middle of the same lanes)
                 place = "box" if (in_box or i in internal or j in internal) else "plain"

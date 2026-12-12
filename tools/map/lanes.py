@@ -26,9 +26,13 @@ import numpy as np
 
 import rules
 
-STRAIGHT = 0.88          # cos of the largest angle between two ends that carry straight on
+STRAIGHT = 0.7           # cos of the largest angle between two ends that carry straight on
+BEND = 0.0               # ... where the two are the only road ends at the node (a road bending at a node)
 FORK_COS = 0.85          # a fork / merge branch leaves within this of the single road's direction
 MAX_PIN = 2.6            # a boundary is never moved further than this at a join (m): data that doesn't fit
+MAX_FAR = 6.0            # ... unless the moved lanes still lie on that road's own measured pavement there
+FAR_TOL = 0.5
+FAR_RATE = 8.0           # ... and half that road is long enough to come back at 1 m sideways per this many m
 MIN_BLEND = 20.0         # the change fades out over at least this (m)
 RATE_MAIN = 40.0         # ... and at most 1 m sideways per this many m along motorways / trunk roads
 RATE_TOWN = 15.0         # ... other roads
@@ -150,6 +154,7 @@ def find_joins(roads, idx):
         ins = [e for e in one if e[1]]
         outs = [e for e in one if not e[1]]
         used = set()
+        lim = BEND if len(ends) == 2 and not _at_junction(roads, ends[0]) else STRAIGHT
 
         def straight(a, b):
             return -float(np.dot(u[a], u[b]))
@@ -182,14 +187,14 @@ def find_joins(roads, idx):
                             "b": m if fork else single, "side": sd, "node": node})
         else:
             cand = sorted(((score(a, b), a, b) for a in ins for b in outs if a[0] != b[0]
-                           and straight(a, b) >= STRAIGHT), key=lambda x: -x[0])
+                           and straight(a, b) >= lim), key=lambda x: -x[0])
             for _, a, b in cand:
                 if a in used or b in used:
                     continue
                 used |= {a, b}
                 out.append({"kind": "on", "a": a, "b": b, "node": node, "junction": _at_junction(roads, a)})
         cand = sorted(((score(a, b), a, b) for x, a in enumerate(two) for b in two[x + 1:] if a[0] != b[0]
-                       and straight(a, b) >= STRAIGHT), key=lambda x: -x[0])
+                       and straight(a, b) >= lim), key=lambda x: -x[0])
         for _, a, b in cand:
             if a in used or b in used:
                 continue
@@ -221,7 +226,7 @@ def _end(r, at_end, arriving):
     return P, order, cen
 
 
-def _mapping(J, roads):
+def _mapping(J, roads, swap=False):
     """Per join: (anchor end, moved end, [(index in the moved end's travel order -> index in the anchor's)]).
     Indices are boundaries; a boundary of the moved side beyond the anchor's lanes maps onto its edge."""
     a, b = J["a"], J["b"]
@@ -239,6 +244,8 @@ def _mapping(J, roads):
         wa = float(np.hypot(*(Pa[0] - Pa[-1])))
         wb = float(np.hypot(*(Pb[0] - Pb[-1])))
         anchor, moved = ("a", "b") if wa <= wb else ("b", "a")
+    if swap:
+        anchor, moved = moved, anchor
     PA, LA, cA = (Pa, La, ca) if anchor == "a" else (Pb, Lb, cb)
     LM, cM = (Lb, cb) if anchor == "a" else (La, ca)
     rM, rA = (rb, ra) if anchor == "a" else (ra, rb)
@@ -261,6 +268,7 @@ def _mapping(J, roads):
     if j is not None:
         if J["kind"] == "on" and J.get("junction") and LA != LM:
             keep = (j < 0) | (j > LA)           # lanes that turn off / come in at the junction keep their width
+        J["_partner"] = ((j >= 0) & (j <= LA)).tolist()
         j = np.clip(j, 0, LA)
         T = PA[j]
     else:
@@ -300,13 +308,24 @@ def build(B):
     corr = defaultdict(list)            # road -> [(at_end, d per stored boundary)]
     n_pin = n_skip = 0
     worst = 0.0
-    for J in joins:
-        moved, T, keep = _mapping(J, roads)
+    def pin(J, swap=False):
+        """(road end, d per stored boundary, largest move of a lane that carries on, the wanted offsets)."""
+        moved, T, keep = _mapping(J, roads, swap)
         e = J[moved]
         r = roads[e[0]]
         _, order, _ = _end(r, e[1], moved == "a")
         k = -1 if e[1] else 0
-        want = (T - r["c"][k][None, :]) @ r["n"][k]
+        # across the road = across the mean direction of the two pieces: where the road bends at the node
+        # each piece ends on its own perpendicular, and a boundary keeps its distance from the centre line
+        o = J["b"] if moved == "a" else J["a"]
+        no = roads[o[0]]["n"][-1 if o[1] else 0]
+        nm = r["n"][k] + (no if e[1] != o[1] else -no)     # (two ends / two starts: drawn towards each other)
+        ln = float(np.hypot(*nm))
+        nm = nm / ln if ln > 1e-6 else r["n"][k]
+        cs = float(nm @ r["n"][k])
+        if cs < 0.5:
+            nm, cs = r["n"][k], 1.0
+        want = ((T - r["c"][k][None, :]) @ nm) / cs
         dt = want - r["lb"][k][order]               # in the travel order
         if keep is not None and keep.any() and not keep.all():
             ok = np.nonzero(~keep)[0]
@@ -314,8 +333,41 @@ def build(B):
                 dt[q] = dt[ok[np.argmin(np.abs(ok - q))]]
         d = np.zeros(len(order))
         d[order] = dt
+        # the limit is for lanes that carry on; a lane that opens / closes here moves by its own width too
+        part = np.asarray(J.get("_partner", np.ones(len(dt), bool)))
+        lim = float(np.abs(dt[part]).max()) if part.any() else float(np.abs(d).max())
+        return e, d, lim, want
+
+    def on_pavement(e, want):
+        """The wanted lane block of road end e lies on that road's own measured pavement (bgtroads)."""
+        r = roads[e[0]]
+        lr = r.get("bgt_lr")
+        if lr is None:
+            return False
+        k = -1 if e[1] else 0
+        return bool(want.max() <= float(lr[0][k]) + FAR_TOL and want.min() >= -float(lr[1][k]) - FAR_TOL)
+
+    n_far = n_swap = 0
+    for J in joins:
+        e, d, lim, want = pin(J)
+        if lim > MAX_PIN:
+            # centre lines metres apart (carriageways pushed apart / fitted to the pavement piece by piece):
+            # still one road when the lanes land on the moved piece's real pavement - else the other way round
+            room = lambda e_, lim_: 0.5 * float(roads[e_[0]]["s"][-1]) >= FAR_RATE * lim_
+            ok = lim <= MAX_FAR and room(e, lim) and on_pavement(e, want)
+            if not ok and J["kind"] == "on" and len(roads[J["a"][0]]["lb"][0]) == len(roads[J["b"][0]]["lb"][0]):
+                e2, d2, lim2, want2 = pin(J, swap=True)
+                if lim2 <= MAX_FAR and room(e2, lim2) and on_pavement(e2, want2):
+                    e, d, lim, ok = e2, d2, lim2, True
+                    n_swap += 1
+                else:
+                    pin(J)                          # (J["anchor"] / ["moved"] as the rule has them)
+            n_far += ok
+        else:
+            ok = True
+        r = roads[e[0]]
         J["shift"] = float(np.abs(d).max())
-        if J["shift"] > MAX_PIN:
+        if not ok or J["shift"] > MAX_FAR + 4.0:
             J["skipped"] = True
             n_skip += 1
             continue
@@ -341,7 +393,7 @@ def build(B):
         kinds[J["kind"]] += 1
     print(f"    lanes: {len(idx):,} roads, joins: {kinds['on']:,} straight on, {kinds['fork']:,} fork, "
           f"{kinds['merge']:,} merge branches; {n_pin:,} ends moved onto their neighbour (most {worst:.1f} m), "
-          f"{n_skip:,} too far apart (> {MAX_PIN} m)", flush=True)
+          f"{n_far:,} of them over {MAX_PIN} m on their own pavement ({n_swap:,} the other way round), {n_skip:,} too far apart", flush=True)
 
 
 def centres(r, k):

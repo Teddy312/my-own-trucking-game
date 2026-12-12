@@ -406,7 +406,19 @@ def lane_joins():
     o.way(line((-300, 400), (0, 400)), lanes=3, turn__lanes="left|through|through", **t)
     o.way(line((0, 400), (300, 400)), lanes=2, **t)
     o.way(line((0, 400), (0, 600)), highway="tertiary", name="Zijweg")
+    # a road that bends 50 degrees at the node where its width changes: still one road (the only two ends
+    # there), the lane edges keep their distance from the centre line round the bend
+    t = dict(highway="secondary", name="Bochtweg")
+    o.way(line((-300, -300), (0, -300)), lanes=2, width=7, **t)
+    o.way(line((0, -300), (190, -530)), lanes=2, width=10, **t)
     exp = {"errors": {}, "checks": []}
+
+    def bend(B, P):
+        a = road(B, lambda r: r["tags"].get("name") == "Bochtweg" and r["c"][0][0] < E0 - 100)
+        b = road(B, lambda r: r["tags"].get("name") == "Bochtweg" and r["c"][-1][0] > E0 + 100)
+        return bool(np.abs(a["lb"][-1] - b["lb"][0]).max() < 0.05
+                    and not any(p["kind"] == "lane" and "Bochtweg" in p["msg"] for p in P))
+    exp["checks"].append(("a road bending at the node: lane edges carry on round the bend", bend))
 
     def ends(B, name):
         a = road(B, lambda r: r["tags"].get("name") == name and r["c"][0][0] < E0 - 100)

@@ -506,6 +506,29 @@ When the user reports a bug:
   (height linear between the road ends over a box that is not flat; 176 off the pavement) -> fixed in 69d00fb:
   lanemarks._box_surface gives guide lines the box's surface height (surface rule over the box's ground roads) and a
   line needs GUIDE_ON 90 % of its points on that pavement (area lc1: 36 of 184 left out, guide height errors 0).
+- JUNCTION LANES: joins that don't meet (2026-12-12 evening, Fable 5.2). The 995 "lanes jump at a join" of the whole-map
+  run were mostly NOT sideways jumps: (a) checks.lanes measured the distance between lane ends, and where a road bends
+  at the node each piece ends on its own perpendicular, so the ends lie apart ALONG the road (2 x offset x sin(angle / 2));
+  (b) it found joins by the centre-line ends (0.1 m), so pieces whose centre lines were moved apart (carriageway
+  shifts, fork push, BGT fit per piece: 12 % of joins > 0.3 m apart, up to 5 m) were never tested. Now: joins by the OSM
+  node (line ends, as lanes.find_joins), directions over 15 m (lanes._dir; two-way pieces drawn towards each other
+  count too), jump = across the mean travel direction, in the world. lanes.py: STRAIGHT 0.88 -> 0.7, BEND 0.0 (the only
+  two road ends at a node that is no junction join at any bend up to 90 deg); boundaries are pinned across the
+  bisector of the two pieces (a boundary keeps its distance from the centre line round a bend; it shrank by cos);
+  MAX_PIN 2.6 only counts lanes that carry on (J["_partner"]; a lane closing at the join moves by its own width too);
+  moves up to MAX_FAR 6 m are made when the moved lane block lies on that road's own measured pavement (bgt_lr +-
+  FAR_TOL 0.5) and half the road is >= FAR_RATE 8 x the move long (an 18 m piece moved 3.6 m made AI junction-curve
+  jumps of 0.9 m in lights_test), same-count "on" joins also the other way round (the anchor moves instead).
+  Area lc1 (prepared area, honest check): ~100 -> 86 of 2,982 joins jump (lc2 before the room rule: 27 of 1,826);
+  Godot lane sweep lc1 96 / 8 -> 95 / 8, lc2 5 / 1 same; lights_test ok (curve jumps 0.02 m). What is left = "too far
+  apart" (113 in lc1's prepared area): fork / merge branches whose centre line arrives metres beside the parent's
+  lane, and junction nodes inside boxes (no lines drawn there; the AI's curve bridges it) - needs the CENTRE LINES to
+  meet (one node-consistent sideways shift after _separate_carriageways / _fork_apart / bgtroads.fit), not the lanes.
+  minimap lane_joins: + a road bending 50 deg at the node where its width changes. Counts of earlier runs
+  ("lanes line up at a join") are not comparable. /tmp/jx/relane.py <place.pkl> [n] [out.pkl] reruns lanes.build +
+  the check on a checkpoint (20 s), gap.py = centre-line gaps per join by cause, jplot.py <pkl> <png> e,n,R ... =
+  picture of surfaces + lane edges at a spot (cloud only). After a pull with new class_name scripts by another
+  session: godot --headless --import once (lights_test failed to load main.gd without it).
 - Deliver `<name>.nlmap` + `<name>.json` to the checkout's `map_data\` with device_commit_files (git-ignored;
   files over the commit limit go SendUserFile -> fileUuid).
 - Game grid (since 2026-11-19) = ETRS89 Transverse Mercator, lon_0 5.5 E, x_0 500000 (terrain.GRID_CRS; works
