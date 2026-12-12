@@ -376,6 +376,27 @@ When the user reports a bug:
   centre line ON the deck: the 25 "bridge over rail 0-1.5 m" clearance errors of the 11 Dec run - Zaagmolenbrug,
   Mathenesserbrug, Gust Romijnbrug ...; since round 4 the track height is measured along the rail = the deck).
   Area 430426,5756422: clearance errors gone with old and new heights. minimap tram_on_bridge (28 maps).
+- Third whole-map test_map run on the NEW heights (2026-12-12, code 7c4118e, game map build 29 min, peak 9.2 GB): lane
+  sweep OSM-only baseline 1,650 / 211 errors (2,016 m) vs game map 1,467 / 141 (812 m) = the test_heights numbers.
+  Build checks vs the old-heights game map: clearance 38 -> 15, slope 12 -> 3, surface 31 -> 20, junction marks in boxes
+  166 -> 158; bump warns 41 -> 53. map_data/rotterdam_a15.overview is on her PC now. This is the baseline for junction lanes.
+- JUNCTION LANES step 1, measuring (2026-12-12, Opus; claude/junction-lanes-plan.md): checks.lanes (kind "lane", warn
+  only while measuring; rule tests "lanes: ..."; build log table "lane joins (place, lanes, surface)"). Joins = two
+  drivable road ends at one node carrying straight on (< 25 deg; both one-way end -> start, or both two-way; also the
+  approach -> connector through a junction box). Per join the lane centres the markings imply (_marked_centres = the
+  _build_markings formulas: one-way RANK roads from the left edge h - (k + 0.5) x lane_w, others share the width) and
+  the AI's (_ai_centres = TrafficManager.lane_offset: LANE_W 3.4 spread evenly round the centre line) in the world;
+  jump = largest distance from a lane of the side with fewer lanes to the nearest on the other (_set_jump). Also the AI
+  lane vs the marked lane mid-road, and lanes x rulebook min width vs the BGT width (bgt_lr). Two area builds (city
+  centre 429400,5755300 / Kethelplein 422250,5755750): marking jumps 654 of 2,083 / 391 of 1,292 joins, AI jumps 457 /
+  263; AI off the marked lane on 360 of 827 / 145 of 561 multi-lane one-way roads; mapped lanes wider than the real
+  pavement on 27 % / 25 % of fitted roads. RESULT: the centre lines meet (gap > 5 cm at only ~1 % of jumping joins);
+  (a) marking jumps = each piece has its OWN width (half, lane_w, BGT 25th percentile per piece), not blended at the
+  join (half-width difference median 0.6-0.8 m; mostly BGT-fitted pieces, same lane count: residential, secondary,
+  primary, tertiary); (b) AI jumps = lane count changes (the AI re-spreads all lanes round the centre line; the markings
+  keep the left edge); (c) the AI never drives the marked lane where lane_w / half differ from 3.4 x n. So step 2 =
+  per-lane boundaries that carry across joins (width blended over the join, added / dropped lanes on their own side)
+  and the AI reading them (step 3). /tmp/jx/lanean.py <place.pkl> breaks the jumps down (cloud only).
 - Deliver `<name>.nlmap` + `<name>.json` to the checkout's `map_data\` with device_commit_files (git-ignored;
   files over the commit limit go SendUserFile -> fileUuid).
 - Game grid (since 2026-11-19) = ETRS89 Transverse Mercator, lon_0 5.5 E, x_0 500000 (terrain.GRID_CRS; works
