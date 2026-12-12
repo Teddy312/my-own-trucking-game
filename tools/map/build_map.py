@@ -2032,7 +2032,8 @@ class Builder:
             l1, l2 = float(np.hypot(*e1)), float(np.hypot(*e2))
             cx, cy = rc.mean(axis=0)
             if l1 < 1e-3 or l2 < 1e-3:
-                out.append((poly, top, col, base, (kind, R_FLAT, levels, 0.0, cx, cy, 0.0, 0.0, 0.0)))
+                out.append((poly, top, col, base, (kind, R_FLAT, levels, 0.0, cx, cy, 0.0, 0.0, 0.0,
+                                                   int(abs(cx) * 7 + abs(cy) * 13) & 255, bmeta.get("oid"))))
                 continue
             # ridge along the long side, unless shared walls say otherwise (terraces)
             ax, hl, hw = (e1 / l1, l1 / 2, l2 / 2) if l1 >= l2 else (e2 / l2, l2 / 2, l1 / 2)
@@ -2062,7 +2063,7 @@ class Builder:
             g = blds[find(k)][0].centroid
             gseed = (int(abs(g.x) * 7 + abs(g.y) * 13)) & 255
             out.append((poly, top, col, base, (kind, roof | (R_LIFTED if lifted else 0), levels, rh, cx, cy, hl, hw,
-                                               ang, gseed)))
+                                               ang, gseed, bmeta.get("oid"))))     # [10]: OSM id (map editor)
         self.R.buildings = out
         print(f"  building roofs: {n_pitch:,} pitched of {len(out):,}", flush=True)
 
@@ -6427,6 +6428,11 @@ def main():
         overview.export(B, os.path.join(args.out_dir, args.name + ".overview"), tx0 * TILE, ty0 * TILE)
     except Exception as ex:  # noqa: BLE001 - never lose a build over the overview
         print(f"  overview: FAILED ({type(ex).__name__}: {ex})", flush=True)
+    try:                     # the in-game map editor's roads + buildings
+        import editdata
+        editdata.export(B, os.path.join(args.out_dir, args.name + ".edit"), tx0 * TILE, ty0 * TILE)
+    except Exception as ex:  # noqa: BLE001
+        print(f"  editor data: FAILED ({type(ex).__name__}: {ex})", flush=True)
 
     if area:
         spawn = _area_spawn(B, area)

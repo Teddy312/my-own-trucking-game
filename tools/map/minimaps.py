@@ -1256,6 +1256,9 @@ def run(name, keep=None):
         from road_graph import export as export_roads
         export_roads(B, os.path.join(tmp, name + ".roads"), tx * bm.TILE, ty * bm.TILE)
         B.roads_path = os.path.join(tmp, name + ".roads")
+        import editdata
+        editdata.export(B, os.path.join(tmp, name + ".edit"), tx * bm.TILE, ty * bm.TILE)
+        editdata.read(os.path.join(tmp, name + ".edit"))
     with open(os.path.join(tmp, name + ".log"), "w") as f:
         f.write(log.getvalue())
     P = json.load(open(ppath))["problems"]
