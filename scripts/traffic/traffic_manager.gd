@@ -365,8 +365,14 @@ func _near(p: Vector2, r: float) -> Array:
 	for gy in range(c0.y, c1.y + 1):
 		for gx in range(c0.x, c1.x + 1):
 			var cell: Variant = _grid.get(Vector2i(gx, gy))
-			if cell != null:
-				out.append_array(cell)
+			if cell == null:
+				continue
+			# the grid is rebuilt on decision ticks only: skip vehicles removed since then
+			# (freed ones made a typed assignment fail and froze the game)
+			for e: Array in cell:
+				var o: Object = e[0]
+				if is_instance_valid(o) and not o.is_queued_for_deletion():
+					out.append(e)
 	return out
 
 
