@@ -783,6 +783,62 @@ def building_beside_road():
     return o, SynthTerrain(), exp
 
 
+@minimap
+def editor_patches():
+    """The map editor's patch types (data/map_patches.json, tools/map/patches.py): height points the height
+    calculation holds, a stretch built as a bridge, a road moved sideways (the road ending on it follows), a
+    removed building and a removed wall stretch."""
+    o = Osm()
+    w_h = o.way(line((-300, -60), (300, -60)), highway="residential", name="Hoogstraat")
+    w_b = o.way(line((-300, 0), (300, 0)), highway="tertiary", name="Brugweg")
+    w_m = o.way(line((-300, 60), (0, 60), (300, 60)), highway="residential", name="Schuifweg")
+    o.way(line((0, 60), (0, 160)), highway="residential", name="Zijstraat")
+    o.area([(-40, -54), (-10, -54), (-10, -40), (-40, -40)], building="yes")
+    b_rm = o.nid
+    o.area([(40, -54), (70, -54), (70, -40), (40, -40)], building="yes")
+    P = {"ways": {w_h: {"heights": [[150, 1.0], [450, 1.0]]},
+                  w_b: {"kind": [[250, 350, "bridge"]]},
+                  w_m: {"move": [[100, 0], [200, 4], [400, 4], [500, 0]]}},
+         "ignore": [], "terrain": [], "remove": [{"kind": "building", "id": b_rm}]}
+
+    def heights_held(B, P_):
+        r = road(B, w_h)
+        s, h = np.asarray(r["s"]), np.asarray(r["h"])
+        m = (s > 160) & (s < 440)
+        return bool(m.any() and np.abs(h[m] - 1.0).max() < 0.1 and abs(h[0]) < 0.3)
+
+    def bridge_piece(B, P_):
+        ps = [r for r in B.R.roads if r["id"] == w_b]
+        mid = [r for r in ps if r["tags"].get("bridge") == "yes"]
+        return len(ps) == 3 and len(mid) == 1 and abs(mid[0]["line"].length - 100) < 1.0 \
+            and abs(mid[0].get("s0", 0) - 250) < 1.0
+
+    def moved(B, P_):
+        r = road(B, w_m)
+        z = road(B, lambda r: r["tags"].get("name") == "Zijstraat")
+        co = np.asarray(r["line"].coords)
+        y_at = lambda x: float(np.interp(E0 + x, co[:, 0], co[:, 1]))
+        return abs(y_at(-100) - (N0 + 64)) < 0.3 and abs(y_at(0) - (N0 + 64)) < 0.3 \
+            and abs(y_at(-280) - (N0 + 60)) < 0.3 and abs(z["line"].coords[0][1] - (N0 + 64)) < 0.01
+
+    def building_gone(B, P_):
+        xs = [b[0].centroid.x - E0 for b in B.R.buildings]
+        return not any(-45 < x < -5 for x in xs) and any(35 < x < 75 for x in xs)
+
+    def wall_cut(B, P_):
+        import patches as pt
+        iv = pt.subtract([(0.0, 1.0)], pt.cut_intervals([(5.0, 0.0, 2.0)], (0.0, 0.0), (10.0, 0.0)))
+        return len(iv) == 2 and abs(iv[0][1] - 0.3) < 1e-6 and abs(iv[1][0] - 0.7) < 1e-6
+
+    exp = {"errors": {}, "patches": P, "allow": ("slope", "bump"),
+           "checks": [("height points held between 150 and 450 m", heights_held),
+                      ("the patched stretch is its own bridge piece (100 m, starting at 250 m)", bridge_piece),
+                      ("the moved road is 4 m to the left, the side road's end moved with it", moved),
+                      ("the removed building is gone, the other one stays", building_gone),
+                      ("a wall stretch inside a removal circle is cut out", wall_cut)]}
+    return o, SynthTerrain(), exp
+
+
 # ---------------------------------------------------------------- runner
 @minimap
 def signal_junction():
@@ -1183,7 +1239,11 @@ def run(name, keep=None):
     log = io.StringIO()
     with contextlib.redirect_stdout(log):
         R = bm.load_region(src)
-        R.patches = {"ways": {}, "ignore": []}
+        R.patches = {"ways": {}, "ignore": [], "terrain": [], "remove": []}
+        if "patches" in exp:
+            import patches as _pt
+            R.patches = exp["patches"]
+            _pt.apply_ways(R, R.patches, bm.road_geometry)
         if "region" in exp:
             exp["region"](R)                    # extra inputs (BGT pavement, ...)
         B = bm.Builder(R, T)

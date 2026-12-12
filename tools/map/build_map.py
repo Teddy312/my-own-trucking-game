@@ -4414,6 +4414,10 @@ class Builder:
                                  np.array([c["zlo"] for c in cands]), np.array([c["zhi"] for c in cands]),
                                  np.array([c["i"] for c in cands]), clearance=clearance,
                                  kinds=(drivespace.MOTOR, drivespace.SLOW))
+        rm, _ = patches.circles(getattr(self, "P", None), "wall")
+        if rm:
+            # walls removed in the map editor (data/map_patches.json)
+            free = [patches.subtract(iv, patches.cut_intervals(rm, c["P0"], c["P1"])) for c, iv in zip(cands, free)]
         n_cut = n_gone = 0
         for c, iv in zip(cands, free):
             what = c["what"]
@@ -4578,6 +4582,11 @@ class Builder:
                     for q in np.unique(gi[hit]):
                         if q == 0 or not blocked[q - 1]:
                             drivespace.count("guardrails", "cut", at=(pa[q] + pb[q]) / 2)
+                rm_w = patches.circles(getattr(self, "P", None), "wall")[0]
+                if rm_w:              # guardrails removed in the map editor
+                    for q in range(len(pa)):
+                        if patches.cut_intervals(rm_w, pa[q], pb[q]):
+                            blocked[q] = True
                 # runs of consecutive free pieces
                 runs = []
                 cur = []
@@ -4748,6 +4757,8 @@ class Builder:
         columns. Returns False (nothing placed) when its footprint meets another road's drive space."""
         lit, coll, inst = [], [], []
         r = self.R.roads[i]
+        if patches.in_circles(patches.circles(getattr(self, "P", None), "pillar")[0], pc[0], pc[1]):
+            return False                     # removed in the map editor
         kind = None
         foot = ground if ground is not None else base
         if ground is not None:
@@ -5239,6 +5250,7 @@ class Builder:
         clip = lambda gs: [g.intersection(tbb) for g in gs]
         J = TileJob.__new__(TileJob)
         J.tx, J.ty = tx, ty
+        J.rm_trees = patches.circles(getattr(self, "P", None), "tree")[0]
         J.T = self.T.crop(e0 - 60, n0 - 60, e0 + TILE + 60, n0 + TILE + 60)
         widx = self.water_tree.query(tb, predicate="intersects")
         J.water_geoms = clip([self.water_geoms[k] for k in widx])
@@ -5912,6 +5924,14 @@ class Builder:
         tr_ = trees_mod.tile_trees(self, tb, land, rng, road_idx, water_u, [b[0] for b in blds], None, _lu,
                                    tnodes, trows)
         trees = []
+        rm_t = getattr(self, "rm_trees", None)
+        if rm_t is None:
+            rm_t = patches.circles(getattr(self, "P", None), "tree")[0]
+        if len(tr_) and rm_t:            # trees removed in the map editor
+            keep = np.ones(len(tr_), bool)
+            for a, b, rr in rm_t:
+                keep &= (tr_[:, 0] - a) ** 2 + (tr_[:, 1] - b) ** 2 > rr * rr
+            tr_ = tr_[keep]
         if len(tr_):
             tp = tr_[:, :2].copy()
             ty_ = self.T.raster(tp[:, 0], tp[:, 1])
@@ -6262,6 +6282,7 @@ def main():
 
     from terrain import Terrain
     terrain = Terrain(args.ahn)
+    patches.apply_terrain(terrain, patches.load(patches_path))     # map editor ground fixes
     R = B = None
     cp = {"region": None, "roads": "region", "place": "roads", "tiles": "place", "export": "place"}[args.start]
     if cp:

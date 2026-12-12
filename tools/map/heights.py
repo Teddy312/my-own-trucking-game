@@ -36,6 +36,7 @@ from scipy.ndimage import gaussian_filter1d
 from scipy.sparse.linalg import splu
 import shapely
 
+import patches
 import rules
 
 W_GROUND = 1.0        # data weight per metre: the measured ground under a road
@@ -141,6 +142,12 @@ class _Stage:
                             t[order] = np.minimum.accumulate(t[order])
             else:
                 wd[sl] = 1e-6 * lenv                     # free: an unmeasured deck or a tunnel
+            hp = patches.heights_of(getattr(B, "P", None), r, s)
+            if hp is not None:
+                # height points set in the map editor (data/map_patches.json) hold like a hand-set deck
+                t = np.array(t, float)
+                t[hp[0]] = hp[1]
+                wd[o + hp[0]] = W_LOCK * np.maximum(lenv[hp[0]], 1.0)
             tgt[sl] = t
             # grade bound per segment: the design grade, or the measured slope where that is steeper
             bd = np.full(n - 1, gn)

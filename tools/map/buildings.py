@@ -167,6 +167,21 @@ def resolve(B):
     blds = B.R.buildings
     if not blds:
         return
+    import patches
+    rm_c, rm_ids = patches.circles(getattr(B, "P", None), "building")
+    if rm_c or rm_ids:
+        # removed in the map editor (data/map_patches.json): by OSM id or centroid in a circle
+        keep = []
+        for b in blds:
+            oid = _meta(b).get("oid")
+            c = b[0].centroid
+            if (oid is not None and int(oid) in rm_ids) or patches.in_circles(rm_c, c.x, c.y):
+                continue
+            keep.append(b)
+        stats["removed in the map editor"] += len(blds) - len(keep)
+        blds[:] = keep
+        if not blds:
+            return
     ds = B.ds
     roads = B.R.roads
     n0 = len(blds)
