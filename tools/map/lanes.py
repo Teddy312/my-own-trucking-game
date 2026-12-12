@@ -114,14 +114,19 @@ def _turn_tokens(r):
     return p if len(p) == int(r["lanes"]) else None
 
 
-def _left_side_changes(narrow, wide, wide_is_after):
-    """True when the lane that is added (wide after narrow) / ends (wide before narrow) is the LEFT one."""
+def _left_side_changes(narrow, wide, wide_is_after, junction=False):
+    """True when the lane that is added (wide after narrow) / ends or turns off (wide before narrow) is the
+    LEFT one."""
     tk = _turn_tokens(wide)
     if not tk or len(tk) < 2:
         return False
     lf, rt = tk[0], tk[-1]
+    left_only = "left" in lf and "through" not in lf and "merge" not in lf
+    right_only = "right" in rt and "through" not in rt and "merge" not in rt
     if wide_is_after:           # a lane opens: a left-turn pocket
-        return ("left" in lf and "through" not in lf and "merge" not in lf) and not ("right" in rt and "through" not in rt)
+        return left_only and not right_only
+    if junction and left_only and not right_only:
+        return True             # the left-turn lane turns off here, the others carry on
     return "merge_to_right" in lf and "merge_to_left" not in rt
 
 
@@ -182,15 +187,20 @@ def find_joins(roads, idx):
                 if a in used or b in used:
                     continue
                 used |= {a, b}
-                out.append({"kind": "on", "a": a, "b": b, "node": node})
+                out.append({"kind": "on", "a": a, "b": b, "node": node, "junction": _at_junction(roads, a)})
         cand = sorted(((score(a, b), a, b) for x, a in enumerate(two) for b in two[x + 1:] if a[0] != b[0]
                        and straight(a, b) >= STRAIGHT), key=lambda x: -x[0])
         for _, a, b in cand:
             if a in used or b in used:
                 continue
             used |= {a, b}
-            out.append({"kind": "on", "a": a, "b": b, "node": node})
+            out.append({"kind": "on", "a": a, "b": b, "node": node, "junction": _at_junction(roads, a)})
     return out
+
+
+def _at_junction(roads, e):
+    """The road end e = (road, at_end) lies at a junction (Builder._link_roads r["jn"])."""
+    return bool(roads[e[0]].get("jn", (False, False))[1 if e[1] else 0])
 
 
 def _end(r, at_end, arriving):
@@ -244,17 +254,20 @@ def _mapping(J, roads):
     elif LA == LM:
         j = k
     else:
-        left_changes = _left_side_changes(rA, rM, moved == "b")
+        left_changes = _left_side_changes(rA, rM, moved == "b", J.get("junction", False))
         j = (LA - LM + k) if left_changes else k
         J["from"] = "right" if left_changes else "left"
+    keep = None
     if j is not None:
+        if J["kind"] == "on" and J.get("junction") and LA != LM:
+            keep = (j < 0) | (j > LA)           # lanes that turn off / come in at the junction keep their width
         j = np.clip(j, 0, LA)
         T = PA[j]
     else:
         T = PA[0][None, :] + (PA[-1] - PA[0])[None, :] * frac[:, None]
     J["anchor"], J["moved"] = anchor, moved
     J["map"] = None if j is None else j.tolist()
-    return moved, T
+    return moved, T, keep
 
 
 def build(B):
@@ -274,7 +287,7 @@ def build(B):
         if not (ra["oneway"] and rb["oneway"]) or ra["lanes"] == rb["lanes"]:
             continue
         wide, e = (rb, J["b"]) if rb["lanes"] > ra["lanes"] else (ra, J["a"])
-        if _left_side_changes(ra if wide is rb else rb, wide, wide is rb):
+        if _left_side_changes(ra if wide is rb else rb, wide, wide is rb, J.get("junction", False)):
             right_end[e[0]][1 if e[1] else 0] = True
     for i in idx:
         r = roads[i]
@@ -288,14 +301,19 @@ def build(B):
     n_pin = n_skip = 0
     worst = 0.0
     for J in joins:
-        moved, T = _mapping(J, roads)
+        moved, T, keep = _mapping(J, roads)
         e = J[moved]
         r = roads[e[0]]
         _, order, _ = _end(r, e[1], moved == "a")
         k = -1 if e[1] else 0
         want = (T - r["c"][k][None, :]) @ r["n"][k]
+        dt = want - r["lb"][k][order]               # in the travel order
+        if keep is not None and keep.any() and not keep.all():
+            ok = np.nonzero(~keep)[0]
+            for q in np.nonzero(keep)[0]:           # moves along with the nearest lane that carries on
+                dt[q] = dt[ok[np.argmin(np.abs(ok - q))]]
         d = np.zeros(len(order))
-        d[order] = want - r["lb"][k][order]
+        d[order] = dt
         J["shift"] = float(np.abs(d).max())
         if J["shift"] > MAX_PIN:
             J["skipped"] = True

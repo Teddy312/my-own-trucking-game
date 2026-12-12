@@ -996,13 +996,14 @@ func _plan_turn(v: TrafficVehicle) -> void:
 	# the two ends as _pose places a body there (rear and front axle on the centre line): the polyline's
 	# own segment direction can kink in the last metres before a junction (welded road ends), which put
 	# the curve's start up to 0.5 m beside the vehicle
-	var ra: Vector3 = sample(v.ref, la - TURN_LEAD - 1.4)[0]
-	var fa: Vector3 = sample(v.ref, la - TURN_LEAD + 1.4)[0]
+	var hw := (TrafficVehicle.TRACTOR_WHEELBASE if v.trailer != null else TrafficVehicle.wheelbase(v.kind)) * 0.5
+	var ra: Vector3 = sample(v.ref, la - TURN_LEAD - hw)[0]
+	var fa: Vector3 = sample(v.ref, la - TURN_LEAD + hw)[0]
 	var da := Vector2(fa.x - ra.x, fa.y - ra.y).normalized()
 	var pa := (ra + fa) * 0.5
 	var a := Vector2(pa.x, pa.y) + Vector2(da.y, -da.x) * lane_offset(v.ref, v.lane, la - TURN_LEAD)
-	var rb: Vector3 = sample(exit, TURN_OUT - 1.4)[0]
-	var fb: Vector3 = sample(exit, TURN_OUT + 1.4)[0]
+	var rb: Vector3 = sample(exit, TURN_OUT - hw)[0]
+	var fb: Vector3 = sample(exit, TURN_OUT + hw)[0]
 	var db := Vector2(fb.x - rb.x, fb.y - rb.y).normalized()
 	var pb := (rb + fb) * 0.5
 	var b := Vector2(pb.x, pb.y) + Vector2(db.y, -db.x) * lane_offset(exit, lane, TURN_OUT)

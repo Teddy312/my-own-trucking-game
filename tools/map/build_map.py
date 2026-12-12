@@ -1484,6 +1484,19 @@ class Builder:
                 sep = self._drive_half(roads[lf]) + self._drive_half(roads[rt])
                 roads[lf]["lat_refs"].append((hc - self._drive_half(roads[lf]), rt, sep, True))
                 roads[rt]["lat_refs"].append((-(hc - self._drive_half(roads[rt])), lf, sep, True))
+        # road ends at a junction (a third road meets or passes there; not driveways / paths): a lane count
+        # change there is lanes turning off / coming in, not a lane that ends - no taper, no closing lane
+        use = defaultdict(int)
+        for r in roads:
+            if ROAD[r["cls"]][2] == "path" or r["cls"] in ("service",) or len(r["c"]) < 2:
+                continue
+            co = r["line"].coords
+            for q, p_ in enumerate(co):
+                use[key(p_)] += 1 if q in (0, len(co) - 1) else 2
+        for r in roads:
+            if len(r["c"]) >= 2:
+                co = r["line"].coords
+                r["jn"] = (use[key(co[0])] >= 3, use[key(co[-1])] >= 3)
         for r in roads:
             r["half"] = self._drive_half_profile(r)
             if len(r["c"]) >= 2 and r["lat_refs"]:
@@ -1767,11 +1780,12 @@ class Builder:
         T = min(rules.normal(r["cls"], "lane_drop_taper", TAPER), total * 0.5)
         roads = self.R.roads
         # Only the wider of two joined pieces tapers, so widths match at the joint.
-        if r["pred"] is not None:
+        jn = r.get("jn", (False, False))
+        if r["pred"] is not None and not jn[0]:
             hp = self._drive_half(roads[r["pred"]])
             if hp < h[0]:
                 h = hp + (h - hp) * smoothstep(s / T)
-        if r["succ"] is not None:
+        if r["succ"] is not None and not jn[1]:
             hn = self._drive_half(roads[r["succ"]])
             if hn < self._drive_half(r):
                 h = np.minimum(h, hn + (self._drive_half(r) - hn) * smoothstep((total - s) / T))

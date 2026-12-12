@@ -361,6 +361,12 @@ def lane_joins():
     t = dict(highway="primary", name="Voorsorteerweg", oneway="yes")
     o.way(line((-300, 200), (0, 200)), lanes=2, **t)
     o.way(line((0, 200), (300, 200)), lanes=3, turn__lanes="left|through|through", **t)
+    # a left-turn lane on the approach of a junction: it keeps its width up to the junction (it turns off,
+    # it does not end), the two through lanes line up with the road beyond
+    t = dict(highway="primary", name="Kruisweg", oneway="yes")
+    o.way(line((-300, 400), (0, 400)), lanes=3, turn__lanes="left|through|through", **t)
+    o.way(line((0, 400), (300, 400)), lanes=2, **t)
+    o.way(line((0, 400), (0, 600)), highway="tertiary", name="Zijweg")
     exp = {"errors": {}, "checks": []}
 
     def ends(B, name):
@@ -379,6 +385,11 @@ def lane_joins():
         wl = b["lb"][:, 0] - b["lb"][:, 1]                 # the new left lane
         return bool(len(yb) == 4 and np.abs(yb[1:] - ya).max() < 0.05 and wl[0] < 0.05 and wl[mid] > 2.5
                     and np.abs(b["lb"][mid, 1:] - b["lb"][0, 1:]).max() < 1.8)   # (half a lane: the block stays centred)
+    def junction_lane(B, P):
+        a, b, ya, yb = ends(B, "Kruisweg")
+        return bool(len(ya) == 4 and np.abs(ya[1:] - yb).max() < 0.05 and (ya[0] - ya[1]) > 2.5
+                    and float(np.min(a["half"])) > 4.5)
+    exp["checks"].append(("left-turn lane keeps its width at the junction, through lanes line up", junction_lane))
     exp["checks"].append(("two-way pieces of different width: lane boundaries meet", two_way))
     exp["checks"].append(("left-turn lane opens on the left, through lanes carry straight on", turn_lane))
     return o, SynthTerrain(ground=lambda e, n: 0.5 + 0 * e), exp
