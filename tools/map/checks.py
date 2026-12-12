@@ -1108,7 +1108,6 @@ def surface_sweep(B, add, tested_many):
 
 
 # ---------------------------------------------------------------- lane continuity (junction lanes step 1)
-AI_LANE_W = 3.4               # scripts/traffic/traffic_manager.gd LANE_W (AI lanes: even spread round the centre line)
 LANE_JUMP = 0.3               # a lane centre moving sideways more than this at a join = a jump
 LANE_JUMP_ERR = 1.0
 LANE_CONT_COS = math.cos(math.radians(25.0))
@@ -1119,15 +1118,6 @@ def _marked_centres(r, k):
     vertex k: the lane model (lanes.py r["lb"]) the markings are drawn from."""
     import lanes as lanemod
     return [float(x) for x in lanemod.centres(r, k)]
-
-
-def _ai_centres(r):
-    """Left offsets of the AI lane centres (TrafficManager.lane_offset; + = left of the drawn centre line)."""
-    n = max(1, int(r["lanes"]))
-    if r["oneway"]:
-        return [-((n - 1) / 2.0 - j) * AI_LANE_W for j in range(n)]
-    nd = max(1, n // 2)
-    return [(j + 0.5) * AI_LANE_W for j in range(nd)] + [-(j + 0.5) * AI_LANE_W for j in range(nd)]
 
 
 def ROAD_LW(r):
@@ -1202,9 +1192,8 @@ def lanes(B, add, tested_many, report=None):
                 cj, nj = np.asarray(rj["c"][kj], float), np.asarray(rj["n"][kj], float)
                 mi = np.array([ci + ni * o for o in _marked_centres(ri, ki)])
                 mj = np.array([cj + nj * o for o in _marked_centres(rj, kj)])
-                ai = np.array([ci + ni * o for o in _ai_centres(ri)])
-                aj = np.array([cj + nj * o for o in _ai_centres(rj)])
-                jm, ja = _set_jump(mi, mj), _set_jump(ai, aj)
+                jm = _set_jump(mi, mj)
+                ja = jm                     # (graph v6: the AI drives the middle of the same lanes)
                 place = "box" if (in_box or i in internal or j in internal) else "plain"
                 cnt = "count change" if ri["lanes"] != rj["lanes"] else "same count"
                 fit = "BGT" if (ri.get("bgt_surf") or rj.get("bgt_surf")) else "OSM"
@@ -1216,36 +1205,16 @@ def lanes(B, add, tested_many, report=None):
                 s[3] = max(s[3], jm)
                 main = ri["cls"] in MAIN_CLS or rj["cls"] in MAIN_CLS
                 tested_many("lanes: marked lanes line up at a join (0.3 m)", 1, int(jm > LANE_JUMP), jm)
-                tested_many("lanes: AI lanes line up at a join (0.3 m)", 1, int(ja > LANE_JUMP), ja)
-                if jm > LANE_JUMP or ja > LANE_JUMP:
-                    big = max(jm, ja)
+                if jm > LANE_JUMP:
+                    big = jm
                     hd = math.degrees(math.atan2(ti[0], ti[1])) % 360
                     z = float(np.asarray(ri["h"], float)[ki])
                     add("lane", "warn",                       # (measuring: errors once lane objects exist)
                          float(node[0]), float(node[1]),
-                        z, hd, f"{_name(ri)} -> {_name(rj)}: lanes jump sideways at a join (markings {jm:.1f} m, "
-                        f"AI {ja:.1f} m; {ri['lanes']} -> {rj['lanes']} lanes, {place})", [i, j])
+                        z, hd, f"{_name(ri)} -> {_name(rj)}: lanes jump sideways {jm:.1f} m at a join "
+                        f"({ri['lanes']} -> {rj['lanes']} lanes, {place})", [i, j])
                     worst_list.append((big, key, node))
-    # (2) AI lane centre vs the marked lane (one-way main roads with lane lines)
     n_ai = bad_ai = 0
-    for i in drive:
-        r = roads[i]
-        if not r["oneway"] or r["cls"] not in RANK_CLS or r["lanes"] < 2:
-            continue
-        k = len(r["c"]) // 2
-        m = sorted(_marked_centres(r, k))
-        a = sorted(_ai_centres(r))
-        if len(m) != len(a):
-            continue
-        d = max(abs(x - y) for x, y in zip(m, a))
-        n_ai += 1
-        if d > LANE_JUMP:
-            bad_ai += 1
-            if r["cls"] in MAIN_CLS and d > LANE_JUMP_ERR:
-                p = r["c"][k]
-                add("lane", "warn", float(p[0]), float(p[1]), float(np.asarray(r["h"], float)[k]), 0.0,
-                    f"{_name(r)}: AI drives {d:.1f} m off the marked lane ({r['lanes']} lanes)", [i])
-    tested_many("lanes: AI lane centre on the marked lane (0.3 m)", n_ai, bad_ai)
     # (3) mapped lanes on the measured pavement
     n_pv = bad_pv = 0
     for i in drive:
@@ -1262,10 +1231,9 @@ def lanes(B, add, tested_many, report=None):
         if frac > 0.2:
             bad_pv += 1
     tested_many("lanes: mapped lanes fit on the real pavement (rulebook min width)", n_pv, bad_pv)
-    print("  checks: lane joins (place, lanes, surface): joins / marking jumps / AI jumps (worst marking jump)", flush=True)
+    print("  checks: lane joins (place, lanes, surface): joins / lanes that jump (worst)", flush=True)
     for key, (n_, jm_, ja_, w) in sorted(stats.items()):
-        print(f"    {key:36s} {n_:7d} {jm_:6d} {ja_:6d}  ({w:.1f} m)", flush=True)
-    print(f"  checks: AI lane off the marked lane on {bad_ai} of {n_ai} multi-lane one-way roads; "
-          f"lanes too wide for the real pavement on {bad_pv} of {n_pv} fitted roads", flush=True)
+        print(f"    {key:36s} {n_:7d} {jm_:6d}  ({w:.1f} m)", flush=True)
+    print(f"  checks: lanes too wide for the real pavement on {bad_pv} of {n_pv} fitted roads", flush=True)
     if report is not None:
         report.update({"joins": {k: v for k, v in stats.items()}, "ai_off": [bad_ai, n_ai], "pavement": [bad_pv, n_pv]})

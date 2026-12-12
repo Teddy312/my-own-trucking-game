@@ -163,6 +163,12 @@ func _build_path(refs: PackedInt32Array, sa: Dictionary, sb: Dictionary) -> void
 			if hw > 0.0:          # graph v3: the lanes as built here (tapers, gore tips)
 				var lw_here := (2.0 * hw / per_dir) if oneway else (hw / per_dir)
 				o = hw - lw_here * 0.5
+			if graph.has_lanes():      # graph v6: the rightmost lane that is there (the lane model)
+				var nl := graph.lanes_dir(ref)
+				for ln in nl:
+					o = graph.lane_centre(ref, ln, i)
+					if graph.lane_width(ref, ln, i) >= 2.2:
+						break
 			path.append(Vector2(sh[i].x, sh[i].y) + right * o)
 			hz.append(sh[i].z)
 			lim.append(spd)

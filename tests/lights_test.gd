@@ -88,6 +88,12 @@ func _physics_process(delta: float) -> void:
 			if not v.turn.is_empty() or bool(lp[2]):
 				n_turn_ticks += 1
 				if jump < 3.0:          # (bigger = a floating-origin shift)
+					if jump > 0.35 and OS.get_cmdline_user_args().has("jumps"):
+						var g: RoadGraph = tr.graph
+						var q: Vector3 = g.point(g.shape_index(v.ref, 0))
+						print("JUMP %.2f m id %d ref %d (%s, %d lanes) s %.1f lane %d offset %.2f prev %d turn %s was_turn %s at %.0f,%.0f" % [jump,
+							v.id, v.ref, g.name_of(v.ref >> 1), tr.lanes_of(v.ref), v.s, v.lane, v.offset, v.prev_ref,
+							str(v.turn.get("lane", "-")) + "/" + str(v.turn.get("exit", "-")), str(lp[2]), q.x + g.base_e, q.y + g.base_n])
 					max_jump = maxf(max_jump, jump)
 		last_pos[v.id] = [p3, v.speed, not v.turn.is_empty()]
 	for v in tr.vehicles:

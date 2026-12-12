@@ -45,6 +45,9 @@ var e_turn_b: PackedInt32Array     # ... and against it
 var e_maxh: PackedByteArray        # per edge: signed max height in 0.1 m, 0 = none (version 5+)
 var e_maxw: PackedByteArray        # per edge: max weight in t, 0 = none (version 5+)
 var e_xflags: PackedByteArray      # per edge: XF_TOLL | XF_KOM (version 5+)
+var e_lane_nb: PackedByteArray     # per edge: lanes left of the centre divider in the stored direction (version 6+)
+var e_lane0: PackedInt32Array      # per edge: its first value in lane_off
+var lane_off: PackedFloat32Array   # lane boundaries per shape point: m left of the shape line, left to right
 var version := 0
 var names: Array = []
 var out_refs: Array = []           # per node: Array of refs leaving it
@@ -95,6 +98,13 @@ static func load_file(path: String) -> RoadGraph:
 		g.e_maxh = f.get_buffer(n)
 		g.e_maxw = f.get_buffer(n)
 		g.e_xflags = f.get_buffer(n)
+	if version >= 6:
+		g.e_lane_nb = f.get_buffer(n)
+		g.e_lane0 = f.get_buffer(n * 4).to_int32_array()
+		var total := 0
+		for e in n:
+			total += g.e_np[e] * (maxi(1, g.e_lanes[e]) + 1)
+		g.lane_off = f.get_buffer(total * 4).to_float32_array()
 	g._weld_joints()
 	g._index()
 	return g
@@ -251,13 +261,50 @@ func box_of(node: int) -> int:
 	return node_box[node] if node < node_box.size() else -1
 
 
-## Lanes in the travel direction of ref (two-way roads: half).
+## Lanes in the travel direction of ref (two-way roads: its side of the centre divider).
 func lanes_dir(ref: int) -> int:
 	var e := ref >> 1
 	var n := maxi(1, e_lanes[e])
 	if e_flags[e] & ONEWAY == 0:
+		if e < e_lane_nb.size() and n >= 2:
+			var nb := int(e_lane_nb[e])
+			return maxi(1, nb if ref & 1 == 1 else n - nb)
 		n = maxi(1, n / 2)
 	return n
+
+
+# --- the lane model (graph version 6; tools/map/lanes.py) ----------------------------------------
+# One set of lane boundaries per road that the markings are drawn from and that carries on across the
+# joins between road pieces; AI traffic, the lane sweep and the bot drive the middle of these lanes.
+
+func has_lanes() -> bool:
+	return not lane_off.is_empty()
+
+
+## [left, right] boundary of lane `lane` (0 = rightmost in the travel direction of ref) at shape point k
+## (travel order), in metres to the RIGHT of the shape line in the travel direction.
+func lane_edges(ref: int, lane: int, k: int) -> Vector2:
+	var e := ref >> 1
+	var n := maxi(1, e_lanes[e])
+	var np := e_np[e]
+	var rev := ref & 1 == 1
+	var i := (np - 1 - k) if rev else k
+	var sl := clampi(lane if rev else n - 1 - lane, 0, n - 1)        # stored lane, counted from the stored left
+	var o := e_lane0[e] + i * (n + 1) + sl
+	if rev:
+		return Vector2(lane_off[o + 1], lane_off[o])       # stored left = travel right
+	return Vector2(-lane_off[o], -lane_off[o + 1])
+
+
+## Middle of a lane at shape point k, m right of the shape line in the travel direction.
+func lane_centre(ref: int, lane: int, k: int) -> float:
+	var b := lane_edges(ref, lane, k)
+	return (b.x + b.y) * 0.5
+
+
+func lane_width(ref: int, lane: int, k: int) -> float:
+	var b := lane_edges(ref, lane, k)
+	return b.y - b.x
 
 
 ## OSM turn lanes in the travel direction of ref, left to right ("left", "through;right", ...);

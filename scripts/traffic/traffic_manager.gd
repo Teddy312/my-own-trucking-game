@@ -52,6 +52,14 @@ const LOOK := 230.0              # how far ahead vehicles plan / look for leader
 
 func _init(road_graph: RoadGraph, map: MapStreamer) -> void:
 	graph = road_graph
+	_has_lanes = graph != null and graph.has_lanes()
+	if graph != null:
+		_nl.resize(graph.edge_count * 2)
+		for r in graph.edge_count * 2:
+			_nl[r] = graph.lanes_dir(r)
+		if _has_lanes:
+			_flat.resize(graph.edge_count * 2)
+			_flat_c.resize(graph.edge_count * 16)
 	streamer = map
 	name = "Traffic"
 
@@ -82,26 +90,113 @@ func _geom(ref: int) -> Dictionary:
 			acc += Vector2(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y).length()
 		s[i] = acc
 	var d := {"pts": pts, "s": s, "len": acc}
+	if graph.has_lanes():
+		# lane centres per shape point (m right of the shape line), and whether they change along the edge
+		var nl := graph.lanes_dir(ref)
+		var lc := PackedFloat32Array()
+		lc.resize(pts.size() * nl)
+		var flat := true
+		for i in pts.size():
+			for ln in nl:
+				var c := graph.lane_centre(ref, ln, i)
+				lc[i * nl + ln] = c
+				if absf(c - lc[ln]) > 0.03:
+					flat = false
+		d["lc"] = lc
+		d["nl"] = nl
+		d["flat"] = flat
+		_flat[ref] = 1 if flat and nl <= 8 else 2
+		if flat and nl <= 8:
+			for ln in nl:
+				_flat_c[ref * 8 + ln] = lc[ln]
 	_geo[ref] = d
 	return d
 
 
 func lanes_of(ref: int) -> int:
-	var e := ref >> 1
-	var n := maxi(1, graph.e_lanes[e])
-	if graph.e_flags[e] & RoadGraph.ONEWAY == 0:
-		n = maxi(1, n / 2)
-	return n
+	return _nl[ref]
 
 
-## Lateral offset (+ = right of the drawn centreline, in travel direction) of a lane.
-func lane_offset(ref: int, lane: int) -> float:
+const LANE_THERE := 2.0     # m: a lane narrower than this is opening / closing, not a lane to pick
+
+## Lateral offset (+ = right of the drawn centreline, in travel direction) of a lane at distance s along
+## ref. Graph v6: the middle of the lane as marked (the lane model: lanes carry on across the joins of
+## road pieces, a lane that opens / closes does so on its own side). s < 0 = the start of the edge.
+## Older maps: lanes of LANE_W spread round the centre line.
+func lane_offset(ref: int, lane: int, s := -1.0) -> float:
 	var e := ref >> 1
 	var n := lanes_of(ref)
 	lane = clampi(lane, 0, n - 1)
+	if _has_lanes:
+		var fl := _flat[ref]
+		if fl == 1:
+			return _flat_c[ref * 8 + lane]      # (most edges: the lanes keep their place along the edge)
+		var g := _geom(ref)
+		if fl == 0 and _flat[ref] == 1:
+			return _flat_c[ref * 8 + lane]
+		var lc: PackedFloat32Array = g.lc
+		if s <= 0.0:
+			return lc[lane]
+		var ss: PackedFloat32Array = g.s
+		var m := ss.size()
+		if s >= ss[m - 1]:
+			return lc[(m - 1) * n + lane]
+		var i := clampi(ss.bsearch(s), 1, m - 1)
+		var t := (s - ss[i - 1]) / maxf(ss[i] - ss[i - 1], 1e-4)
+		var a := lc[(i - 1) * n + lane]
+		return a + (lc[i * n + lane] - a) * t
 	if graph.e_flags[e] & RoadGraph.ONEWAY != 0:
 		return ((n - 1) / 2.0 - lane) * LANE_W
 	return (n - lane - 0.5) * LANE_W
+
+
+## Width of a lane at the start (at_end = false) or end of ref; LANE_W on older maps.
+func lane_width_at(ref: int, lane: int, at_end: bool) -> float:
+	if not graph.has_lanes():
+		return LANE_W
+	return graph.lane_width(ref, clampi(lane, 0, lanes_of(ref) - 1), graph.e_np[ref >> 1] - 1 if at_end else 0)
+
+
+var _carry_cache := {}
+var _has_lanes := false      # graph v6 (set when the graph is known)
+var _nl := PackedByteArray()          # lanes per ref in its travel direction
+var _flat := PackedByteArray()        # per ref: 0 not looked at, 1 lanes keep their offset along the edge, 2 they move
+var _flat_c := PackedFloat32Array()   # per ref x 8 lanes: that offset
+
+## The lane on ref r that lane `lane` of the ref before it (prev) runs on into. Graph v6: where the two
+## carry straight on, the lane of r whose middle lies nearest (the lanes are pinned to each other at the
+## join, so that is the same lane; an opening lane has no width there and is never picked by accident);
+## at a corner, or on older maps: the same index from the right.
+func carry_lane(prev: int, lane: int, r: int) -> int:
+	var n_new := lanes_of(r)
+	if not graph.has_lanes() or n_new == 1:
+		return clampi(lane, 0, n_new - 1)
+	var key := ((prev << 24) | r) << 3 | (lane & 7)
+	var hit: int = _carry_cache.get(key, -1)
+	if hit >= 0:
+		return hit
+	var out := clampi(lane, 0, n_new - 1)
+	var gp := _geom(prev)
+	var ea: Array = sample(prev, gp.len)
+	var eb: Array = sample(r, 0.0)
+	var da: Vector2 = ea[1]
+	var db: Vector2 = eb[1]
+	if da.dot(db) > 0.82:
+		var pa: Vector3 = ea[0]
+		var pb: Vector3 = eb[0]
+		var a := Vector2(pa.x, pa.y) + Vector2(da.y, -da.x) * lane_offset(prev, lane, gp.len)
+		var best := INF
+		for ln in n_new:
+			var b := Vector2(pb.x, pb.y) + Vector2(db.y, -db.x) * lane_offset(r, ln, 0.0)
+			var d := a.distance_to(b)
+			# a lane with no width yet (it opens further on) only wins when nothing else is near
+			if lane_width_at(r, ln, false) < LANE_THERE:
+				d += 1.0
+			if d < best:
+				best = d
+				out = ln
+	_carry_cache[key] = out
+	return out
 
 
 ## Point (graph x, y, h) and unit direction on a ref at distance s.
@@ -294,7 +389,7 @@ func _add(ref: int, s: float, lane: int) -> void:
 	v.ref = ref
 	v.s = s
 	v.lane = lane
-	v.offset = lane_offset(ref, lane)
+	v.offset = lane_offset(ref, lane, s)
 	v.desired_factor = _rng.randf_range(0.9, 1.08) if k == TrafficVehicle.Kind.CAR else _rng.randf_range(0.95, 1.0)
 	v.gap_time = _rng.randf_range(1.1, 1.8)
 	v.speed = _limit(ref, k) * 0.8
@@ -383,7 +478,7 @@ func _physics_tick(delta: float) -> void:
 		for r in v.path:
 			if d > LOOK:
 				break
-			var ln := clampi(lane, 0, lanes_of(r) - 1)
+			var ln := carry_lane(prev, lane, r)
 			if not _upcoming.has(r):
 				_upcoming[r] = []
 			(_upcoming[r] as Array).append([v, d, ln, prev, lane])
@@ -481,7 +576,7 @@ func _step(v: TrafficVehicle, delta: float, obstacles: Array) -> bool:
 	for r in v.path:
 		if dist > LOOK or dist > gap:
 			break
-		var ln := clampi(lane, 0, lanes_of(r) - 1)
+		var ln := carry_lane(prev, lane, r)
 		var found := false
 		for o in _by_ref.get(r, []):
 			if o.lane == ln or (o.changing > 0.0 and o.lane_from == ln):
@@ -517,7 +612,7 @@ func _step(v: TrafficVehicle, delta: float, obstacles: Array) -> bool:
 	var mdir: Vector2 = me[1]
 	var right := Vector2(mdir.y, -mdir.x)
 	var mpos := Vector2(mp.x, mp.y) + right * v.offset
-	var to_lane := lane_offset(v.ref, v.lane) - v.offset      # still sliding into the target lane
+	var to_lane := lane_offset(v.ref, v.lane, v.s) - v.offset      # still sliding into the target lane
 	for ob in obstacles:
 		var rel: Vector2 = ob[0] - mpos
 		var ahead := rel.dot(mdir)
@@ -639,6 +734,16 @@ func _route_lanes(v: TrafficVehicle) -> Vector2i:
 				return Vector2i(n - 1, n - 1)
 			return Vector2i(0, mini(n, m) - 1) if dist < 200.0 else Vector2i(0, n - 1)
 		if m < n and dist < 300.0:
+			if graph.has_lanes() and prev == v.ref:
+				# the lanes that still have their width at the end of this piece carry on
+				var lo := n
+				var hi := -1
+				for l in n:
+					if lane_width_at(prev, l, true) >= LANE_THERE:
+						lo = mini(lo, l)
+						hi = maxi(hi, l)
+				if hi >= lo:
+					return Vector2i(lo, hi)
 			return Vector2i(0, m - 1)
 		dist += _geom(r).len
 		prev = r
@@ -658,10 +763,13 @@ func _lane_leader(v: TrafficVehicle, ln: int) -> Array:
 	if gap < INF:
 		return [gap, sp]
 	var dist: float = _geom(v.ref).len - v.s
+	var pr := v.ref
+	var l2 := ln
 	for r in v.path:
 		if dist > 150.0:
 			break
-		var l2 := clampi(ln, 0, lanes_of(r) - 1)
+		l2 = carry_lane(pr, l2, r)
+		pr = r
 		for o in _by_ref.get(r, []):
 			if _in_lane(o, l2):
 				var d: float = dist + o.s - (o.length + v.length) * 0.5
@@ -717,7 +825,7 @@ func _lc_safe(v: TrafficVehicle, ln: int, must: bool, obstacles: Array) -> bool:
 		var mp: Vector3 = me[0]
 		var mdir: Vector2 = me[1]
 		var right := Vector2(mdir.y, -mdir.x)
-		var target := lane_offset(v.ref, ln)
+		var target := lane_offset(v.ref, ln, v.s)
 		var mpos := Vector2(mp.x, mp.y)
 		for ob in obstacles:
 			var rel: Vector2 = ob[0] - mpos
@@ -733,6 +841,8 @@ func _lane_change(v: TrafficVehicle, gap: float, lead_v: float, obstacles: Array
 	var n := lanes_of(v.ref)
 	if n < 2 or v.changing > 0.0 or v.lc_cooldown > 0.0 or v.age < 2.0:
 		return
+	if not v.turn.is_empty() and float(v.turn.base) + v.s <= float(v.turn.len) + 2.0:
+		return                                # on its junction curve: the curve ends in its lane
 	if graph.e_flags[v.ref >> 1] & RoadGraph.ROUNDABOUT != 0:
 		return
 	var blocked := lead_v < 0.5 and gap < 25.0 and v.waiting > 2.0 and not signalled and not v.yielding
@@ -795,7 +905,7 @@ func _advance(v: TrafficVehicle, delta: float) -> bool:
 		v.changing = maxf(0.0, v.changing - delta)
 	var off0 := v.offset
 	var lat_v := clampf(0.7 + v.speed * 0.035, 0.7, 1.5)
-	v.offset = move_toward(v.offset, lane_offset(v.ref, v.lane), lat_v * delta)
+	v.offset = move_toward(v.offset, lane_offset(v.ref, v.lane, v.s), lat_v * delta)
 	var ds := v.speed * delta
 	var slope := (v.offset - off0) / ds if ds > 0.01 else 0.0
 	v.off_slope = lerpf(v.off_slope, slope, clampf(delta * 4.0, 0.0, 1.0))
@@ -825,8 +935,8 @@ func _advance(v: TrafficVehicle, delta: float) -> bool:
 			v.lane = clampi(n_new - 1 - (n_old - 1 - v.lane), 0, n_new - 1)
 			v.lane_from = clampi(n_new - 1 - (n_old - 1 - v.lane_from), 0, n_new - 1)
 		else:
-			v.lane = clampi(v.lane, 0, n_new - 1)
-			v.lane_from = clampi(v.lane_from, 0, n_new - 1)
+			v.lane = carry_lane(v.prev_ref, v.lane, v.ref)
+			v.lane_from = carry_lane(v.prev_ref, v.lane_from, v.ref)
 		if v.box_exit >= 0 and v.prev_ref == v.box_exit:
 			v.box_side = 0
 			v.box_exit = -1
@@ -837,8 +947,12 @@ func _advance(v: TrafficVehicle, delta: float) -> bool:
 		v.box_exit = -1
 	if not v.turn.is_empty() and v.ref == int(v.turn.exit):
 		# on the exit: already in its lane (the curve ends there), no sliding over
-		v.offset = lane_offset(v.ref, v.lane)
-		v.off_slope = 0.0
+		# (a lane change that started after the curve slides over as usual)
+		if v.changing <= 0.0:
+			v.lane = clampi(int(v.turn.lane), 0, lanes_of(v.ref) - 1)
+			v.lane_from = v.lane
+			v.offset = lane_offset(v.ref, v.lane, v.s)
+			v.off_slope = 0.0
 	return true
 
 
@@ -870,23 +984,28 @@ func _plan_turn(v: TrafficVehicle) -> void:
 		if int(bt.side) == RoadGraph.SIDE_LEFT:
 			lane = clampi(n_new - 1 - (n_old - 1 - lane), 0, n_new - 1)
 		else:
-			lane = clampi(lane, 0, n_new - 1)
+			lane = carry_lane(prev, lane, r)
 		if r == exit:
 			break
 		inner += _geom(r).len
 		prev = r
-	if absf(v.offset - lane_offset(v.ref, v.lane)) > 0.25:
+	if absf(v.offset - lane_offset(v.ref, v.lane, v.s)) > 0.25:
 		if v.s < la - TURN_LEAD - 6.0:
 			v.turn_ref = -1          # still sliding into its lane: look again next tick
 		return
-	var sa: Array = sample(v.ref, la - TURN_LEAD)
-	var da: Vector2 = sa[1]
-	var pa: Vector3 = sa[0]
-	var a := Vector2(pa.x, pa.y) + Vector2(da.y, -da.x) * lane_offset(v.ref, v.lane)
-	var sb: Array = sample(exit, TURN_OUT)
-	var db: Vector2 = sb[1]
-	var pb: Vector3 = sb[0]
-	var b := Vector2(pb.x, pb.y) + Vector2(db.y, -db.x) * lane_offset(exit, lane)
+	# the two ends as _pose places a body there (rear and front axle on the centre line): the polyline's
+	# own segment direction can kink in the last metres before a junction (welded road ends), which put
+	# the curve's start up to 0.5 m beside the vehicle
+	var ra: Vector3 = sample(v.ref, la - TURN_LEAD - 1.4)[0]
+	var fa: Vector3 = sample(v.ref, la - TURN_LEAD + 1.4)[0]
+	var da := Vector2(fa.x - ra.x, fa.y - ra.y).normalized()
+	var pa := (ra + fa) * 0.5
+	var a := Vector2(pa.x, pa.y) + Vector2(da.y, -da.x) * lane_offset(v.ref, v.lane, la - TURN_LEAD)
+	var rb: Vector3 = sample(exit, TURN_OUT - 1.4)[0]
+	var fb: Vector3 = sample(exit, TURN_OUT + 1.4)[0]
+	var db := Vector2(fb.x - rb.x, fb.y - rb.y).normalized()
+	var pb := (rb + fb) * 0.5
+	var b := Vector2(pb.x, pb.y) + Vector2(db.y, -db.x) * lane_offset(exit, lane, TURN_OUT)
 	var chord := a.distance_to(b)
 	if chord < 5.0 or chord > 140.0 or (b - a).dot(da) < -2.0:
 		return
@@ -1125,9 +1244,6 @@ func _pose(v: TrafficVehicle, s: float, wheelbase: float) -> Array:
 	var lat := clampf(v.off_slope, -0.2, 0.2)
 	var right := Vector2(dir.y, -dir.x)
 	var off := v.offset
-	if not v.turn.is_empty() and float(v.turn.base) + s > float(v.turn.len):
-		off = lane_offset(int(v.turn.exit), int(v.turn.lane))    # past its junction curve: in the exit's lane
-		lat = 0.0
 	var c := Vector2((r.x + f.x) * 0.5, (r.y + f.y) * 0.5) + right * off
 	dir = (dir + right * lat).normalized()
 	# U-turn at a dead end: swing round to the left over a half circle (was a 180 deg flip on the spot)

@@ -33,6 +33,7 @@ var wait := 0
 var problems: Array = []
 var stats := {"samples": 0, "lane_km": 0.0, "cells": 0, "narrow_centre": 0}
 const NARROW_LANE := 2.75      # m: a lane narrower than this can't carry the 2.4 m box with room to spare
+const LANE_THERE := 2.2      # m: a lane narrower than this (opening / closing) is not swept
 var out_path := ""             # out=<file>: also write the result there (tools/map/test_map.bat)
 var t_start := 0
 var probes: Array = []
@@ -165,11 +166,12 @@ func _sweep_cell() -> void:
 			stats.narrow_centre += 1
 		for dir in ([0] if oneway or narrow else [0, 1]):
 			var sh := graph.shape(e * 2 + dir)
-			for lane in per_dir:
+			var pd := graph.lanes_dir(e * 2 + dir) if graph.has_lanes() and not narrow else per_dir
+			for lane in pd:
 				# metres right of the centre line
 				var off := 0.0 if narrow else (((per_dir - 1) * 0.5 - lane) * lw if oneway else (lane + 0.5) * lw)
 				_off_now = off
-				_sweep_line(e, e * 2 + dir, lane, sh, off, rect, q, per_dir, oneway, narrow)
+				_sweep_line(e, e * 2 + dir, lane, sh, off, rect, q, pd, oneway, narrow)
 	stats.cells += 1
 	for b in probes:
 		b.queue_free()
@@ -200,7 +202,18 @@ func _sweep_line(e: int, ref: int, lane: int, sh: PackedVector3Array, off: float
 		var o := off
 		# graph v3: lanes share the half-width as built here (tapers, gore tips)
 		var ha := graph.half_at(graph.shape_index(ref, seg))
-		if ha >= 0.0 and not centre:
+		if graph.has_lanes() and not centre:
+			# graph v6: the lane model - the middle of this lane as marked; a lane that is opening / closing
+			# here (narrower than LANE_THERE) is not a lane yet
+			var w0 := graph.lane_width(ref, lane, seg)
+			var wl := w0 + (graph.lane_width(ref, lane, seg + 1) - w0) * t
+			if wl < LANE_THERE:
+				d += step
+				continue
+			var c0 := graph.lane_centre(ref, lane, seg)
+			o = c0 + (graph.lane_centre(ref, lane, seg + 1) - c0) * t
+			_off_now = o
+		elif ha >= 0.0 and not centre:
 			var hw := ha + (graph.half_at(graph.shape_index(ref, seg + 1)) - ha) * t
 			var lw_here := (2.0 * hw / per_dir) if oneway else (hw / per_dir)
 			o = ((per_dir - 1) * 0.5 - lane) * lw_here if oneway else (lane + 0.5) * lw_here
