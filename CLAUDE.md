@@ -548,6 +548,22 @@ When the user reports a bug:
   cloud box (old code 3.0 on the same map; "move" share 43 -> 45 %). Left: joins of two BGT-fitted pieces metres
   apart inside junction boxes (no lines there), branches too short to come back. minimaps 32: lane_joins + fork
   (both branches start on the parent's lane), slip_road_merge + the slip road ends on the right lane.
+- Edge lines at rounded junction corners (2026-12-12, Opus; Jessie: "markings go past the start of the rounded part").
+  _build_markings draws every edge line through edge() -> Builder._corner_runs(i, off, side, _corner_ctx): within
+  CORNER_NEAR 35 m of a junction point (B.junctions) the road is resampled every 1 m and a point is "open" where its
+  OWN surface reaches CORNER_WIDEN 0.8 m beyond its usual edge (pad = how far its surface normally runs beyond the
+  line, measured away from junctions; fillet unioned into this road) or ANOTHER road's surface crossing at > 37 deg
+  starts CORNER_PROBE 0.3 m beyond it (fillet / carriageway of that road); runs joined within CORNER_FILL 3 m, grown
+  by CORNER_GROW 3.5 m (a radius-8 kerb is 0.8 m out 3.5 m after the curve starts). A run counts only at the nearest
+  junction this road is a LEG of (ctx legs_of) and, unless the road ends there, only on the side a side road leaves
+  (leg dir cross > 0.35; pieces it carries on into = lane_joins partners don't count). Road ends at a junction (not
+  carrying on: lane_joins ends) and junctions where this road has no priority (signals, or not all its legs major)
+  -> the line STOPS; the priority road at a priority junction -> dashed MOUTH_DASH 1 / 1 m across the mouth.
+  marks_meta line chunks: m[2] int8 = 0 lane line, 1 edge, 2 mouth dash (bool use unchanged); mouth dashes skip the
+  "gap where another road joins" filter and checks.markings (c) "runs across another road". Not decks / tunnels /
+  roundabouts. Area lc2: stop on 1,358, mouth on 288 road sides; lc1 1,742 / 593; markings checks unchanged or
+  better. minimap corner_edge_lines (33). Not done: rural edge lines following the curve round (step 3).
+  /tmp/jx/mkplot.py <place.pkl> <png> e,n,R ... = surfaces + markings (red edge, black lane) at spots (cloud only).
 - Deliver `<name>.nlmap` + `<name>.json` to the checkout's `map_data\` with device_commit_files (git-ignored;
   files over the commit limit go SendUserFile -> fileUuid).
 - Game grid (since 2026-11-19) = ETRS89 Transverse Mercator, lon_0 5.5 E, x_0 500000 (terrain.GRID_CRS; works

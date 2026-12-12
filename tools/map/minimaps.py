@@ -155,6 +155,45 @@ def t_junction():
 
 
 @minimap
+def corner_edge_lines():
+    """A priority T-junction: primary main road, secondary side road (both with edge lines), rounded corners.
+    The side road's edge lines stop where the kerb turns into the corner; the main road's edge line on the side
+    road's side is dashed across the mouth (onderbroken kantstreep), on the far side it runs on solid
+    (Builder._corner_runs; Jessie 2026-12-12 "markings go past the start of the rounded part")."""
+    o = Osm()
+    o.way(line((-300, 0), (0, 0), (300, 0)), highway="primary", name="Hoofdweg", width=7)
+    o.way(line((0, 0), (0, -250)), highway="secondary", name="Zijweg", width=6.5)
+
+    def edges_of(B, name):
+        out = []
+        for chunks, metas in zip(B.marks_by_tile.values(), B.marks_meta.values()):
+            for q, m in zip(chunks, metas):
+                if m[0] == "line" and B.R.roads[m[1]]["tags"].get("name") == name:
+                    e = np.asarray(m[2])
+                    out.append((np.asarray(q)[:, :, :2].mean(axis=1), e))
+        cen = np.concatenate([c for c, _ in out]) if out else np.zeros((0, 2))
+        kind = np.concatenate([e for _, e in out]) if out else np.zeros(0)
+        return cen - [E0, N0], kind
+
+    def side_stops(B, P):
+        c, k = edges_of(B, "Zijweg")
+        e = c[k >= 1]
+        # the corners (radius ~8 m) start ~8 + 3.5 m from the main road's edge: no edge line closer than that
+        return bool(len(e) and e[:, 1].max() < -(3.5 + 6.0) and e[:, 1].max() > -25.0)
+
+    def main_mouth(B, P):
+        c, k = edges_of(B, "Hoofdweg")
+        south = (c[:, 1] < 0) & (np.abs(c[:, 0]) < 4)
+        north = (c[:, 1] > 0) & (np.abs(c[:, 0]) < 4)
+        far = (c[:, 1] < 0) & (np.abs(c[:, 0]) > 60)
+        return bool((k[south] == 2).any() and not (k[south] == 1).any() and (k[north] == 1).any()
+                    and (k[far] == 1).any())
+    exp = {"errors": {}, "checks": [("side road edge lines stop at the start of the rounded corners", side_stops),
+                                    ("main road edge line dashed across the mouth, solid elsewhere", main_mouth)]}
+    return o, SynthTerrain(), exp
+
+
+@minimap
 def kinked_bend():
     """A hand-drawn two-way road with a coarse, angular bend: asphalt, markings and the centre line the
     graph uses must stay together (audit finding 1: the asphalt followed the raw OSM line)."""

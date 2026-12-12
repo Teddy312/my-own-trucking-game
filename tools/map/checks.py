@@ -705,7 +705,7 @@ def markings(B, add, tested, tested_many):
     n_b = len(bad)
     tested_many("marking at the surface height (0.25 m)", int(has.sum()), n_b)
     # (c) lane/edge lines across another road's surface outside junctions
-    lm = np.nonzero(SRC == 0)[0]
+    lm = np.nonzero((SRC == 0) & (EDGE != 2))[0]      # (2 = dashed across a side road's mouth: on purpose)
     inner = shapely.buffer(np.array([B.road_polys[i] for i in drv], dtype=object), -0.6)
     itree = shapely.STRtree(inner)
     cand = lm[~near_j[lm]]

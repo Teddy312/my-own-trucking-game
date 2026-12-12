@@ -255,6 +255,14 @@ DEEP_BRIDGE = 3.5          # above this: slab + pillars; below: retaining walls 
 PARAPET = 0.9
 EDGE_ROOM_PROBE = 25.0  # m: how far out the drawn surface is searched for an edge line
 EDGE_LINE_MARGIN = 0.25  # m: edge lines of real-pavement (BGT) roads stay this far inside the edge
+# Edge lines at rounded junction corners (2026-12-12, Jessie: "markings go past the start of the rounded part").
+CORNER_NEAR = 35.0      # m: only within this distance of a junction point
+CORNER_WIDEN = 0.8      # m: the kerb has turned away once the surface reaches this far beyond its usual edge
+CORNER_GROW = 3.5       # m: ... which a corner kerb (radius ~8 m) does this far after the curve starts: runs grow by it
+CORNER_PROBE = 0.3      # m: ... or another road's surface (a corner fillet) starts this far beyond it
+CORNER_FILL = 3.0       # m: open stretches closer than this are joined, shorter than CORNER_MIN dropped
+CORNER_MIN = 2.0
+MOUTH_DASH = (1.0, 1.0)  # onderbroken kantstreep across a side road's mouth on the priority road
 CLIFF_W = 0.25         # m: width of the strip between two road surfaces on different levels (Builder._cliffs)
 C_RAIL = rgb("#b4b9bd")       # steel guardrail beam
 C_POST = rgb("#6c7276")
@@ -4807,6 +4815,8 @@ class Builder:
             for i in c["internal"]:
                 inner_of[i].add(ci)
         dropped = kept = in_box = 0
+        cx = self._corner_ctx(drive)
+        n_stop = n_mouth = 0
         for i, r in enumerate(roads):
             kind = ROAD[r["cls"]][4]
             if kind is None or len(r["c"]) < 2:
@@ -4824,6 +4834,33 @@ class Builder:
             nl = lb.shape[1] - 1
             lane_wd = lb[:, :-1] - lb[:, 1:]                    # width of each lane per vertex
             there = lane_wd > lanes.MIN_LANE_SHOWN
+
+            mouths = []         # edge lines dashed across a side road's mouth (no gap at that side road)
+            corner_cache = {}
+
+            def edge(off, w, dash=0.0, gap=0.0, trim=0.0, valid=None):
+                """An edge line at per-vertex offset `off` (+ left). Where the kerb turns away into a rounded
+                junction corner it stops (Builder._corner_runs); across the mouth of a side road on the priority
+                road it becomes a dashed line."""
+                nonlocal n_stop, n_mouth
+                off = np.broadcast_to(np.asarray(off, float), (len(c),))
+                sg = 1.0 if float(np.median(off)) >= 0 else -1.0
+                key = (sg, round(float(np.median(np.abs(off))), 1))
+                if key not in corner_cache:
+                    corner_cache[key] = self._corner_runs(i, np.abs(off), sg, cx)
+                cr = corner_cache[key]
+                if cr is None:
+                    edges.append(stripe_var(c, n, off, w, dash, gap, trim=trim, valid=valid, hgt=z))
+                    return
+                sd, cd, nd, stop, mouth = cr
+                od = np.interp(sd, r["s"], off)
+                zd = np.interp(sd, r["s"], z)
+                vd = np.ones(len(sd), bool) if valid is None else np.interp(sd, r["s"], np.asarray(valid, float)) > 0.5
+                edges.append(stripe_var(cd, nd, od, w, dash, gap, trim=trim, valid=vd & ~stop & ~mouth, hgt=zd))
+                if mouth.any():
+                    mouths.append(stripe_var(cd, nd, od, w, *MOUTH_DASH, valid=vd & mouth, hgt=zd))
+                n_stop += int(stop.any())
+                n_mouth += int(mouth.any())
 
             def divider(k):
                 """Per-vertex validity of the divider between lanes k - 1 and k: both lanes are there."""
@@ -4843,18 +4880,18 @@ class Builder:
                     room = self._edge_room(i, hl, hr_)
                     hl = self._edge_in(hl, room[0])
                     hr_ = self._edge_in(hr_, room[1])
-                edges.append(stripe_var(c, n, hl, 0.10 if kind == "motorway" else 0.08, hgt=z))
+                edge(hl, 0.10 if kind == "motorway" else 0.08)
                 ew = 0.10 if kind == "motorway" else 0.08
                 if r.get("aux"):
                     # added acceleration / exit lane: block marks (1 m on, 3 m off) where the right
                     # edge line was, a solid edge line outside the extra lane, tapering at its end
                     aw = junctions.aux_profile(r, lane_w, rules.normal(r["cls"], "lane_drop_taper", TAPER))
                     on = aw > 0.3
-                    edges.append(stripe_var(c, n, -hr_, ew, hgt=z, valid=~on))
+                    edge(-hr_, ew, valid=~on)
                     quads.append(stripe_var(c, n, -hr_, 0.15, 1.0, 3.0, hgt=z, valid=aw > lane_w * 0.5))
-                    edges.append(stripe_var(c, n, -(hr_ + aw), ew, hgt=z, valid=on))
+                    edge(-(hr_ + aw), ew, valid=on)
                 else:
-                    edges.append(stripe_var(c, n, -hr_, ew, hgt=z))
+                    edge(-hr_, ew)
                 aux = aux_lane_dividers(r["tags"], r["lanes"])
                 if r.get("aux_block") and r["lanes"] >= 2:
                     aux.add(r["lanes"] - 1)       # OSM lane gain/drop at a slip road, no turn:lanes
@@ -4871,8 +4908,8 @@ class Builder:
                     if real:
                         room = self._edge_room(i, el, er)
                         el, er = self._edge_in(el, room[0]), self._edge_in(er, room[1])
-                    edges.append(stripe_var(c, n, el, 0.06, 1.0, 1.0, trim=8.0, hgt=z))
-                    edges.append(stripe_var(c, n, -er, 0.06, 1.0, 1.0, trim=8.0, hgt=z))
+                    edge(el, 0.06, 1.0, 1.0, trim=8.0)
+                    edge(-er, 0.06, 1.0, 1.0, trim=8.0)
                 if not r["oneway"] and kind != "rural" and 0 < nb < nl:
                     # the centre line lies on the centre divider; more lanes per direction: lane lines too
                     quads.append(stripe_var(c, n, lb[:, nb], 0.06, 3.0, 9.0, trim=8.0, hgt=z))
@@ -4882,11 +4919,14 @@ class Builder:
                                 lane_line(k, 0.06)
             quads = [q for q in quads if len(q)]
             edges = [q for q in edges if len(q)]
-            if not quads and not edges:
+            mouths = [q for q in mouths if len(q)]
+            if not quads and not edges and not mouths:
                 continue
-            q = np.concatenate(quads + edges)
+            q = np.concatenate(quads + edges + mouths)
             is_edge = np.zeros(len(q), bool)
             is_edge[sum(len(x) for x in quads):] = True
+            is_mouth = np.zeros(len(q), bool)
+            is_mouth[len(q) - sum(len(x) for x in mouths):] = True
             centres = q[:, :, :2].mean(axis=1)
             zc = q[:, :, 2].mean(axis=1) - (self._yoff(r) if r["elev"] else GROUND_MARK)
             # drop markings that lie inside another road of equal or higher rank
@@ -4924,7 +4964,7 @@ class Builder:
                         keep[p_idx] = False
                         in_box += 1
             # edge lines: gap wherever any other road (also minor ones) joins at this level
-            ei = np.nonzero(is_edge & keep)[0]
+            ei = np.nonzero(is_edge & keep & ~is_mouth)[0]
             if len(ei):
                 friends = {i, r["pred"], r["succ"]} | set(r.get("nbrs", ()))
                 pi, gi = drive_tree.query(shapely.points(centres[ei]), predicate="within")
@@ -4948,9 +4988,154 @@ class Builder:
             for k in set(zip(tx.tolist(), ty.tolist())):
                 sel = (tx == k[0]) & (ty == k[1])
                 self.marks_by_tile[k].append(q[sel])
-                self.marks_meta[k].append(("line", i, is_edge[keep][sel]))
+                # (is_edge: 1 edge line, 2 edge line dashed across a side road's mouth, 0 lane / centre line)
+                self.marks_meta[k].append(("line", i, (is_edge[keep][sel].astype(np.int8)
+                                                       + is_mouth[keep][sel].astype(np.int8))))
                 self.marks_wear[k].append(np.full(int(sel.sum()), lanemarks.wear_of(r), np.float32))
         print(f"  markings: {kept:,} kept, {dropped:,} dropped inside other roads ({in_box:,} inside junction boxes)", flush=True)
+        print(f"  markings: edge lines stop at a rounded corner on {n_stop:,}, dashed across a side road's mouth on "
+              f"{n_mouth:,} road sides", flush=True)
+
+    def _corner_ctx(self, drive):
+        """What _corner_runs needs, built once per _build_markings."""
+        roads = self.R.roads
+        J = getattr(self, "junctions", []) or []
+        pts = shapely.points(np.array([j["p"] for j in J], float)) if J else None
+        on_ends = set()                 # road ends that carry on into another piece (straight on, fork, merge)
+        partners = defaultdict(set)     # road -> the pieces it carries on into
+        for jn in getattr(self, "lane_joins", []) or []:
+            on_ends.add(tuple(jn["a"]))
+            on_ends.add(tuple(jn["b"]))
+            partners[jn["a"][0]].add(jn["b"][0])
+            partners[jn["b"][0]].add(jn["a"][0])
+        legs_of = defaultdict(list)     # road -> junctions it is a leg of
+        for k, j in enumerate(J):
+            for g in j["legs"]:
+                legs_of[g["road"]].append(k)
+        polys = np.array([self.road_polys[i] for i in drive], dtype=object)
+        return {"J": J, "jtree": shapely.STRtree(pts) if J else None, "drive": drive,
+                "tree": shapely.STRtree(polys), "polys": polys, "on_ends": on_ends, "legs_of": legs_of,
+                "partners": partners}
+
+    def _corner_runs(self, i, off, sg, cx, step=1.0):
+        """Where an edge line at offset `off` (>= 0, side sg: +1 left, -1 right) of road i runs past the start of a
+        rounded junction corner: the road's own surface reaches more than CORNER_WIDEN beyond its usual edge there
+        (a fillet unioned into this road), or another road's surface crossing at an angle starts just beyond it (a
+        fillet in that road / its carriageway). Returns None when nothing opens, else the road resampled every
+        `step` m (s, c, n) with two masks: stop = the line ends (the side road's own corners, a junction where this
+        road has no priority), mouth = dashed across a side road's mouth (this road is the priority road there)."""
+        r = self.R.roads[i]
+        if (cx["jtree"] is None or r["elev"] or r.get("H", 0)
+                or r["tags"].get("junction") in ("roundabout", "circular")):
+            return None
+        s = r["s"]
+        if s[-1] < 4.0:
+            return None
+        sd = np.unique(np.r_[np.arange(0.0, s[-1], step), s[-1]])
+        cd = np.c_[np.interp(sd, s, r["c"][:, 0]), np.interp(sd, s, r["c"][:, 1])]
+        pd = shapely.points(cd)
+        ai, ji = cx["jtree"].query(pd, predicate="dwithin", distance=CORNER_NEAR)
+        if not len(ai):
+            return None
+        near = np.zeros(len(sd), bool)
+        near[ai] = True
+        nd = np.c_[np.interp(sd, s, r["n"][:, 0]), np.interp(sd, s, r["n"][:, 1])]
+        nd /= np.maximum(np.hypot(nd[:, 0], nd[:, 1]), 1e-9)[:, None]
+        od = np.interp(sd, s, off)
+        poly = self.road_polys[i]
+        if poly is None or poly.is_empty:
+            return None
+        shapely.prepare(poly)
+        # the road's usual surface beyond the edge line: tested on points away from junctions
+        far = ~near
+        if far.sum() < 3:
+            far = np.ones(len(sd), bool)
+        pad = 0.0
+        for cand in (0.2, 0.4, 0.7, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0):
+            q = cd[far] + nd[far] * (sg * (od[far] + cand))[:, None]
+            if shapely.contains_xy(poly, q[:, 0], q[:, 1]).mean() >= 0.7:
+                pad = cand
+            else:
+                break
+        idx = np.nonzero(near)[0]
+        qw = cd[idx] + nd[idx] * (sg * (od[idx] + pad + CORNER_WIDEN))[:, None]
+        widen = shapely.contains_xy(poly, qw[:, 0], qw[:, 1])
+        # another road's surface just beyond our own edge, crossing at an angle (not a parallel neighbour)
+        qp = cd[idx] + nd[idx] * (sg * (od[idx] + pad + CORNER_PROBE))[:, None]
+        hit = np.zeros(len(idx), bool)
+        friends = {i, r.get("pred"), r.get("succ")} | set(r.get("nbrs", ()))
+        pi, gi = cx["tree"].query(shapely.points(qp), predicate="within")
+        if len(pi):
+            roads = self.R.roads
+            td = np.c_[nd[idx, 1], -nd[idx, 0]]            # travel direction (drawing direction)
+            hd = np.interp(sd[idx], s, r["h"])
+            for p_, g_ in zip(pi, gi):
+                j = cx["drive"][g_]
+                if j in friends or hit[p_]:
+                    continue
+                o = roads[j]
+                lj = self.road_lines[j]
+                sj = lj.project(shapely.Point(qp[p_]))
+                if o["elev"] and abs(float(np.interp(sj, o["s"], o["h"])) - hd[p_]) > 1.5:
+                    continue
+                k = int(np.clip(np.searchsorted(o["s"], sj), 1, len(o["s"]) - 1))
+                tj = o["c"][k] - o["c"][k - 1]
+                tl = float(np.hypot(*tj))
+                if tl > 1e-6 and abs(float(td[p_] @ tj) / tl) < 0.8:
+                    hit[p_] = True
+        open_ = np.zeros(len(sd), bool)
+        open_[idx] = widen | hit
+        if not open_.any():
+            return None
+        # tidy: join close stretches, drop slivers
+        runs = []
+        k = 0
+        while k < len(sd):
+            if open_[k]:
+                e = k
+                while e + 1 < len(sd) and open_[e + 1]:
+                    e += 1
+                if runs and sd[k] - sd[runs[-1][1]] <= CORNER_FILL:
+                    runs[-1][1] = e
+                else:
+                    runs.append([k, e])
+                k = e + 1
+            else:
+                k += 1
+        stop = np.zeros(len(sd), bool)
+        mouth = np.zeros(len(sd), bool)
+        J = cx["J"]
+        g = int(round(CORNER_GROW / step))
+        for a, b in runs:
+            if sd[b] - sd[a] < CORNER_MIN and not (a == 0 or b == len(sd) - 1):
+                continue
+            a, b = max(0, a - g), min(len(sd) - 1, b + g)   # (the kerb started curving before it was 0.8 m out)
+            at_start, at_end = sd[a] <= step * 1.5, sd[b] >= sd[-1] - step * 1.5
+            ends_here = (at_start and (i, False) not in cx["on_ends"]) or (at_end and (i, True) not in cx["on_ends"])
+            # the junction this corner belongs to: the nearest one this road is a leg of (a road only passing near
+            # a junction on another road keeps its lines), and a road leaving it on THIS side of ours
+            mid = cd[(a + b) // 2]
+            cand = [k for k in cx["legs_of"].get(i, ())
+                    if math.hypot(J[k]["p"][0] - mid[0], J[k]["p"][1] - mid[1]) <= CORNER_NEAR]
+            if not cand:
+                continue
+            Jn = J[min(cand, key=lambda k: math.hypot(J[k]["p"][0] - mid[0], J[k]["p"][1] - mid[1]))]
+            kn = int(np.argmin(np.hypot(cd[:, 0] - Jn["p"][0], cd[:, 1] - Jn["p"][1])))
+            tm = np.array([nd[kn][1], -nd[kn][0]])          # our direction where we pass / reach the junction
+            others = [gg for gg in Jn["legs"] if gg["road"] != i]
+            side_roads = [gg for gg in others if gg["road"] not in cx["partners"].get(i, ())]
+            if not ends_here and not any((tm[0] * gg["dir"][1] - tm[1] * gg["dir"][0]) * sg > 0.35
+                                         for gg in side_roads):
+                continue
+            prio = False
+            if not ends_here:
+                mine = [gg for gg in Jn["legs"] if gg["road"] == i]
+                prio = (Jn.get("type") != "signals" and all(gg.get("major") for gg in mine)
+                        and any(not gg.get("major") for gg in others))
+            (mouth if prio else stop)[a:b + 1] = True
+        if not stop.any() and not mouth.any():
+            return None
+        return sd, cd, nd, stop, mouth
 
     def _edge_room(self, i, nl, nr, probe=EDGE_ROOM_PROBE):
         """Per vertex of road i: (left, right) distance from the centre line to the edge of its own drawn
