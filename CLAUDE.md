@@ -548,6 +548,12 @@ When the user reports a bug:
   cloud box (old code 3.0 on the same map; "move" share 43 -> 45 %). Left: joins of two BGT-fitted pieces metres
   apart inside junction boxes (no lines there), branches too short to come back. minimaps 32: lane_joins + fork
   (both branches start on the parent's lane), slip_road_merge + the slip road ends on the right lane.
+- Whole-map test_map after centre lines meet (2026-12-12 night, Jessie's PC, code 61583ba = WITHOUT the corner edge-line
+  fix 495ec93; `--from place`, place 332 s, tiles 271 s, export 211 s, peak 12.2 GB): lane sweep game map 1,268 -> 1,095
+  problems, errors 136 -> 104 (836 -> 660 m), warnings 1,132 -> 991 (OSM-only baseline 1,650 / 211). Errors by kind:
+  obstacle 37, steps 42, kit 13, headroom 11 (96 m), no surface 1; by place: joints 63, plain 25, junction 10, narrow 5.
+  Build checks: lane joins that jump (honest check) 433 of 25,116; marks inside junction boxes 162 -> 209 (WORSE: likely
+  lanes._meet moving approach lines; area lc2 shows 23-24 with or without it, so look at the whole-map problems.json first).
 - Edge lines at rounded junction corners (2026-12-12, Opus; Jessie: "markings go past the start of the rounded part").
   _build_markings draws every edge line through edge() -> Builder._corner_runs(i, off, side, _corner_ctx): within
   CORNER_NEAR 35 m of a junction point (B.junctions) the road is resampled every 1 m and a point is "open" where its
