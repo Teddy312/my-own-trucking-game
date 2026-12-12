@@ -48,6 +48,7 @@ N          GPS: next company (cycles, then off)
 M          Map (plan a route, stops, jobs)
 R          reset truck
 B          report a bug   ·   Shift+B  replay last bug position
+Ctrl+G     Street View of this spot in your browser   ·   Ctrl+Shift+G  aerial photo
 F2         driving settings (gearbox, controller, wheel)   ·   F4  repair (test)
 F5         quick save   ·   Esc  menu (save, load, new game, quit)
 F1         hide this help

@@ -1311,6 +1311,16 @@ When the user reports a bug:
   shots; fakes v5 limits / toll on older graphs; checks streaming hooks, turned view, north-up when zoomed out).
   Not yet: place names (the loader keeps no place nodes), closures and zero-emission
   zones (no data / system yet), the map on the cab sat nav, separate windows for triple monitors.
+- Street View link (2026-12-12, Jessie's idea from the brainstorm; scripts/debug/street_view.gd + scripts/map/geo_grid.gd):
+  GeoGrid.to_lat_lon(e, n) = inverse of the game grid (Snyder series, = pyproj to < 1 mm), convergence_deg / true_bearing
+  (grid north is ~-0.9 deg from true north at Rotterdam). StreetView.urls(e, n, grid heading, pitch, fov) -> Google
+  Street View (public maps URL, api=1 map_action=pano), Google aerial photo, Mapillary; open() = OS.shell_open only
+  (nothing from Google is loaded into the game). Developer builds only (OS.is_debug_build()). Ctrl+G = Street View,
+  Ctrl+Shift+G = aerial (BugReporter._input; actions street_view / aerial_view): at the truck facing the camera (pitch
+  only in the cab view), or at the map screen's centre while it is open (MapScreen.focus_grid, group "map_screen");
+  map screen plan menu "Street View here" / "Aerial photo here" at the click. Every B report.md has a "Real world" line
+  with all three links (state.json "real_world"). tests/street_view_test.tscn (RESULT ok; with `-- map=<name>` it also
+  checks the report link and the map screen; a minimap .roads + {pack, roads, spawn} json + an empty NLMP pack works).
 - Navigator stops (2026-12-12): stops [{e, n, name}] before the destination (dest_e/n/name = the FINAL one);
   path = route to the first stop; set_destination(.., keep_stops=false) clears them; add_stop / remove_stop / plan()
   (saves: gps.stops); arriving at a stop pops it (signal stop_reached, HUD message) and routes on. later_legs /

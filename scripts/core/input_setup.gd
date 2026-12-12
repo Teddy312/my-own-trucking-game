@@ -67,6 +67,18 @@ func _enter_tree() -> void:
 	replay.physical_keycode = KEY_B
 	replay.shift_pressed = true
 	InputMap.action_add_event("bug_replay", replay)
+	# Street View / aerial photo of the spot (developer builds; scripts/debug/street_view.gd).
+	_ensure("street_view")
+	var sv := InputEventKey.new()
+	sv.physical_keycode = KEY_G
+	sv.ctrl_pressed = true
+	InputMap.action_add_event("street_view", sv)
+	_ensure("aerial_view")
+	var av := InputEventKey.new()
+	av.physical_keycode = KEY_G
+	av.ctrl_pressed = true
+	av.shift_pressed = true
+	InputMap.action_add_event("aerial_view", av)
 
 
 ## Wheel mode: the controller's default stick/trigger bindings would pick up the wheel's

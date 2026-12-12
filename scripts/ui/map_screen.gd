@@ -114,6 +114,7 @@ var _scale_lbl: Label
 
 
 func _ready() -> void:
+	add_to_group("map_screen")
 	layer = 12
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	visible = false
@@ -203,6 +204,13 @@ func close() -> void:
 	if _paused_by_us:
 		get_tree().paused = false
 		_paused_by_us = false
+
+
+## Grid [E, N] of the spot in the middle of the map view ([] while closed). Used by Ctrl+G (Street View).
+func focus_grid() -> Array:
+	if not is_open or _g == null:
+		return []
+	return [_fx + _g.base_e, _fy + _g.base_n]
 
 
 func toggle() -> void:
@@ -727,6 +735,18 @@ func _open_menu(p: Vector2, gp: Vector2, stop_i: int) -> void:
 					_toast_msg("Stop added: %s" % label if ok else "No route via %s" % label)
 					_close_menu()
 					_refresh_side())
+	if StreetView.enabled() and not is_nan(gp.x):
+		var se: float = gp.x + _g.base_e
+		var sn: float = gp.y + _g.base_n
+		var hd: float = StreetView.camera_view(_cam).heading
+		_menu_button("Street View here", func() -> void:
+			StreetView.open(StreetView.STREET_VIEW, se, sn, hd)
+			_toast_msg("Opened Street View in your browser")
+			_close_menu())
+		_menu_button("Aerial photo here", func() -> void:
+			StreetView.open(StreetView.AERIAL, se, sn)
+			_toast_msg("Opened the aerial photo in your browser")
+			_close_menu())
 	_menu_button("Cancel", _close_menu)
 	_menu.visible = true
 	_menu.reset_size()

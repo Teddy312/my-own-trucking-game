@@ -3,6 +3,7 @@ extends CanvasLayer
 ##
 ##   B        pause the game, take a screenshot and open the report form
 ##   Shift+B  teleport the truck to the state saved in the newest report
+##   Ctrl+G   open Street View at this spot (Ctrl+Shift+G: aerial photo); see street_view.gd
 ##
 ## Each report is a folder in <project>/bug_reports/<timestamp>/ containing:
 ##   report.md       description, context, system info, recent errors
@@ -146,6 +147,15 @@ func _input(event: InputEvent) -> void:
 				_save()
 				get_viewport().set_input_as_handled()
 		return
+	# Ctrl+Shift+G before Ctrl+G (exact match keeps them apart).
+	if StreetView.enabled() and event.is_action_pressed("aerial_view", false, true):
+		open_real_world(StreetView.AERIAL)
+		get_viewport().set_input_as_handled()
+		return
+	if StreetView.enabled() and event.is_action_pressed("street_view", false, true):
+		open_real_world(StreetView.STREET_VIEW)
+		get_viewport().set_input_as_handled()
+		return
 	# Shift+B (replay) first: plain B also matches while Shift is held.
 	if event.is_action_pressed("bug_replay", false, true):
 		_replay_latest()
@@ -153,6 +163,38 @@ func _input(event: InputEvent) -> void:
 	elif event.is_action_pressed("bug_report", false, true):
 		_open()
 		get_viewport().set_input_as_handled()
+
+
+# --- real world (Street View) --------------------------------------------------------
+
+## Where the real-world links point: the map screen's centre while it is open, else the truck;
+## facing the way the current camera looks. {} when there is no map / truck.
+func real_world_spot() -> Dictionary:
+	var cam := get_viewport().get_camera_3d()
+	var view := StreetView.camera_view(cam)
+	if cam is TruckCamera and (cam as TruckCamera).mode != TruckCamera.Mode.CAB:
+		view.pitch = 0.0              # chase / top cameras look down at the truck: look along the road instead
+	var ms := get_tree().get_first_node_in_group("map_screen")
+	if ms and ms.get("is_open") and ms.has_method("focus_grid"):
+		var fg: Array = ms.focus_grid()
+		if not fg.is_empty():
+			return {"e": float(fg[0]), "n": float(fg[1]), "heading": view.heading, "pitch": 0.0, "fov": 90.0}
+	var map := _map()
+	var truck := _truck()
+	if map == null or truck == null:
+		return {}
+	var g := map.local_to_grid_precise(truck.global_position)
+	return {"e": float(g[0]), "n": float(g[1]), "heading": view.heading, "pitch": view.pitch, "fov": view.fov}
+
+
+func open_real_world(kind: String) -> String:
+	var s := real_world_spot()
+	if s.is_empty():
+		_show_toast("No map position here", 2.5)
+		return ""
+	var url := StreetView.open(kind, s.e, s.n, s.heading, s.pitch, s.fov)
+	_show_toast("Opened %s in your browser" % ("Street View" if kind == StreetView.STREET_VIEW else "the aerial photo"), 2.5)
+	return url
 
 
 # --- report flow -----------------------------------------------------------------
@@ -220,6 +262,10 @@ func _report_markdown(stamp: String, desc: String) -> String:
 				"on" if t.engine_on else "off", str(t.damage.get("cab", 0.0)).pad_decimals(2)]
 		md += "- Inputs: throttle %.2f, brake %.2f, steer %.3f, upright %.3f\n" % [t.throttle, t.brake, t.steering, t.up_y]
 	md += "- Camera: %s\n" % s.get("camera", "?")
+	var rw: Dictionary = s.get("real_world", {})
+	if not rw.is_empty():
+		md += "- Real world (%.6f, %.6f, facing %.0f°): [Street View](%s) · [aerial photo](%s) · [Mapillary](%s)\n" % [
+			rw.lat, rw.lon, rw.heading_true, rw[StreetView.STREET_VIEW], rw[StreetView.AERIAL], rw[StreetView.MAPILLARY]]
 	md += "- Play time: %.1f s\n" % _time
 	var perf: Dictionary = s.get("performance", {})
 	md += "- FPS %s, frame %.1f ms, physics %.1f ms, %s draw calls, %s objects, %.0f MB\n\n" % [
@@ -294,6 +340,9 @@ func _collect_state() -> Dictionary:
 			var g := map.local_to_grid_precise(truck.global_position)
 			d.truck.grid = [snappedf(g[0], 0.01), snappedf(g[1], 0.01), snappedf(truck.global_position.y, 0.01)]
 			d.truck.crs = "etrs89-tm5.5"
+	var spot := real_world_spot()
+	if not spot.is_empty():
+		d.real_world = StreetView.urls(spot.e, spot.n, spot.heading, spot.pitch, spot.fov)
 	return d
 
 
