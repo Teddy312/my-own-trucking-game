@@ -30,6 +30,12 @@ BGT pavement) that markings, AI traffic and the GPS all read; step 1 = continuit
 Also `claude/national-skeleton-plan.md` (after region builds) and `claude/map-screen.md`. Not decided: real data for
 buildings (3D BAG / BAG). Height calculation is on by default; waiting for Jessie's test_map.bat trial).
 
+## Coordinated project (2026-12-12)
+Jessie is moving this work to a coordinated project (coordinator chat + threads). Setup, rules and the project
+instructions: project doc `claude/coordinated-project.md`. Rules: at most two threads, only ONE touches the generator
+(tools/map, data/road_rules.json, data/map_patches.json); generator threads run on Jessie's PC (the map data lives
+there), game threads in the cloud; threads merge their own work into main after tests and say "Pull in GitHub Desktop".
+
 ## Bug reports
 The user presses B in-game (not F8: the Godot editor uses F7-F9 to pause/stop the game). Reports land in
 `F:\My own trucking game\Game\my-own-trucking-game\bug_reports\<YYYY-MM-DD_HH-MM-SS>\` (git-ignored):
