@@ -877,5 +877,31 @@
   },
   "deck_margin": 0.5,
   "cliff": 0.8
+ },
+ "marking_wear": {
+  "about": "Junction lanes step 4b (tools/map/lanemarks.py): how worn the paint and the asphalt look, by how busy the road is (brainstorm 12 Dec: worn paint and patched asphalt on busy roads, a cleaner look in villages and on quiet roads). Wear 0 .. 1 per road = class value + built_up inside a built-up area (nl:kom) + per_lane for every lane above 2, clamped to max. Paint: each line piece / arrow / stop line fades towards the asphalt by up to paint_fade x wear, patchy (per 3 m block). Asphalt: patches_per_100m x wear repair patches per 100 m of a ground road, in the lanes.",
+  "class": {
+   "motorway": 0.55,
+   "motorway_link": 0.45,
+   "trunk": 0.5,
+   "trunk_link": 0.4,
+   "primary": 0.6,
+   "primary_link": 0.5,
+   "secondary": 0.5,
+   "secondary_link": 0.4,
+   "tertiary": 0.35,
+   "tertiary_link": 0.3,
+   "unclassified": 0.15,
+   "residential": 0.2,
+   "living_street": 0.1,
+   "service": 0.3,
+   "busway": 0.45,
+   "road": 0.2
+  },
+  "built_up": 0.15,
+  "per_lane": 0.05,
+  "max": 0.9,
+  "paint_fade": 0.55,
+  "patches_per_100m": 3.0
  }
 }

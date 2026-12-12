@@ -555,7 +555,7 @@ def markings(B, add, tested, tested_many):
     for k, chunks in B.marks_by_tile.items():
         metas = meta_by.get(k, [])
         for q, m in zip(chunks, metas):
-            if not len(q):
+            if not len(q) or m[0] == "patch":      # (asphalt repair patches are not markings)
                 continue
             Q.append(q)
             if m[0] == "line":

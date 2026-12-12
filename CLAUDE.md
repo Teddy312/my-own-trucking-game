@@ -471,6 +471,19 @@ When the user reports a bug:
   Not yet (4b): wear by how busy the road is (needs a per-mark colour in tile section marks + the game material),
   guide lines through big junctions, arrows on the lane before a lane-drop (merge arrows), arrows on two-way
   approaches without :forward / :backward tags.
+- JUNCTION LANES step 4b, WEAR (2026-12-12, Opus; brainstorm: worn paint + patched asphalt on busy roads, clean in
+  villages): rulebook marking_wear (class value + built_up 0.15 inside nl:kom + per_lane 0.05 per lane above 2, max
+  0.9; paint_fade 0.55; patches_per_100m 3). lanemarks.wear_of(r) (cached r["wear"]). B.marks_wear = per tile a list
+  parallel to marks_by_tile: per quad its road's wear (lines: the road; junction marks: the sign spot's road via q0;
+  arrows: their road; gores 0.45) or a NEGATIVE patch shade code. lanemarks.patches(B, GROUND_MARK): repair patches
+  = rectangles inside one lane (1.5-9 m long, 1-3.2 m wide, Poisson L / 100 x rate x wear per ground road, seeded by
+  OSM id, not on built vertices), PATCH_Y -0.015 under the paint, shades PATCH_SHADES (codes -1 .. -3); meta
+  ("patch",), skipped by checks.markings. build_tile: paint per quad in PAINT_LEVELS 5 colours = C_MARK mixed towards
+  C_ASPHALT by paint_fade x level / 4, level = wear x (0.25 + 1.1 x hash of the 3 m block) - no tile format change
+  (vertex colours of the flat mesh; older checkpoints without marks_wear draw plain paint). make_job copies
+  marks_wear. City centre area: 4,788 patches on 2,692 roads, pack 12.9 -> 13.4 MB. minimap signal_junction: + one
+  wear value per quad, >= 3 paint levels and patches. Not yet: guide lines through big junctions; worn asphalt
+  colour itself (ruts / lighter wheel tracks).
 - Deliver `<name>.nlmap` + `<name>.json` to the checkout's `map_data\` with device_commit_files (git-ignored;
   files over the commit limit go SendUserFile -> fileUuid).
 - Game grid (since 2026-11-19) = ETRS89 Transverse Mercator, lon_0 5.5 E, x_0 500000 (terrain.GRID_CRS; works

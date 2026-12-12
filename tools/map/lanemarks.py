@@ -247,3 +247,112 @@ def arrows(B, appr, mark_z, cfg=None):
           f"doesn't match the lanes)", flush=True)
     q = np.asarray(quads, np.float64).reshape(-1, 4, 3) if quads else np.zeros((0, 4, 3))
     return q, np.asarray(owner, np.int64)
+
+
+# ---------------------------------------------------------------- wear (step 4b)
+# B.marks_wear parallels B.marks_by_tile: per marking quad its road's wear (0 .. 1), or a negative patch shade
+# code (asphalt repair patches, drawn under the paint). build_tile turns these into vertex colours.
+PAINT_LEVELS = 5                       # paint colours between new and the most worn
+PATCH_SHADES = ("#3a3b3f", "#505155", "#2f3034")   # repair patches: darker, lighter, fresh (codes -1, -2, -3)
+PATCH_Y = -0.015                       # patches sit this far under the paint (on top of the asphalt)
+
+
+def _wcfg():
+    return rules.data().get("marking_wear", {}) or {}
+
+
+def wear_of(r):
+    """Wear 0 .. 1 of a road's paint and asphalt (rulebook marking_wear), cached in r["wear"]."""
+    w = r.get("wear")
+    if w is not None:
+        return w
+    c = _wcfg()
+    w = float((c.get("class") or {}).get(r["cls"], 0.2))
+    t = r.get("tags", {})
+    if str(t.get("nl:kom", "")).lower() in ("yes", "true", "1", "binnen"):
+        w += float(c.get("built_up", 0.15))
+    lanes_one_way = r["lanes"] if r["oneway"] else max(1, r["lanes"] // 2) * 2
+    w += float(c.get("per_lane", 0.05)) * max(0, lanes_one_way - 2)
+    w = float(np.clip(w, 0.0, float(c.get("max", 0.9))))
+    r["wear"] = w
+    return w
+
+
+def _hash01(x, y, salt=0):
+    """Deterministic 0 .. 1 per point (vectorised)."""
+    h = (np.floor(x).astype(np.int64) * 73856093) ^ (np.floor(y).astype(np.int64) * 19349663) ^ (salt * 83492791)
+    h = (h ^ (h >> 13)) * 1274126177
+    return ((h ^ (h >> 16)) & 0xFFFF) / 65535.0
+
+
+def paint_level(quads, wear):
+    """Per quad a paint colour level 0 (new) .. PAINT_LEVELS - 1 (most worn): the road's wear times a patchy
+    factor per 3 m block, so neighbouring dashes differ and busy roads have more faded pieces."""
+    q = np.asarray(quads)
+    if not len(q):
+        return np.zeros(0, np.int8)
+    cen = q[:, :, :2].mean(axis=1) / 3.0
+    f = 0.25 + 1.1 * _hash01(cen[:, 0], cen[:, 1], 7)
+    lv = np.clip(np.asarray(wear, float) * f, 0.0, 1.0)
+    return np.minimum((lv * PAINT_LEVELS).astype(np.int8), PAINT_LEVELS - 1)
+
+
+def paint_colour(level, mark, asphalt):
+    """Vertex colour of paint at a wear level: mixed towards the asphalt by up to paint_fade."""
+    fade = float(_wcfg().get("paint_fade", 0.55))
+    t = fade * level / max(PAINT_LEVELS - 1, 1)
+    return tuple(float(a + (b - a) * t) for a, b in zip(mark, asphalt))
+
+
+def patches(B, mark_z):
+    """Asphalt repair patches on ground roads: rectangles inside one lane, patches_per_100m x wear per 100 m.
+    Returns (quads (k, 4, 3), shade codes (k,) = -1 .. -3)."""
+    roads = B.R.roads
+    rate = float(_wcfg().get("patches_per_100m", 3.0))
+    quads, codes = [], []
+    n_road = 0
+    for i, r in enumerate(roads):
+        if "lb" not in r or r.get("elev") or len(r["c"]) < 3 or r["cls"] in rules.SLOW:
+            continue
+        L = float(r["s"][-1])
+        w = wear_of(r)
+        if L < 15.0 or w <= 0.05:
+            continue
+        rng = np.random.default_rng((int(r.get("id", i)) * 2654435761) & 0xFFFFFFFF)
+        n = int(rng.poisson(L / 100.0 * rate * w))
+        if not n:
+            continue
+        n_road += 1
+        c, nn, s, lb, h = r["c"], r["n"], r["s"], r["lb"], r["h"]
+        built = np.asarray(r.get("built", np.zeros(len(c), bool)), bool)
+        nl = lb.shape[1] - 1
+        for _ in range(n):
+            ln = float(rng.uniform(1.5, 9.0))
+            s0 = float(rng.uniform(2.0, max(2.5, L - ln - 2.0)))
+            s1 = min(L - 1.0, s0 + ln)
+            col = int(rng.integers(nl))
+            k0, k1 = np.searchsorted(s, s0), np.searchsorted(s, s1)
+            if built[max(0, k0 - 1):k1 + 1].any():
+                continue
+            lw = np.interp(s0, s, lb[:, col] - lb[:, col + 1])
+            if lw < 2.2:
+                continue
+            pw = float(rng.uniform(1.0, min(lw - 0.3, 3.2)))
+            mid = float(rng.uniform(-(lw - pw) / 2, (lw - pw) / 2))
+            corners = []
+            for ss, side in ((s0, 1), (s1, 1), (s1, -1), (s0, -1)):
+                p = np.array([np.interp(ss, s, c[:, 0]), np.interp(ss, s, c[:, 1])])
+                v = np.array([np.interp(ss, s, nn[:, 0]), np.interp(ss, s, nn[:, 1])])
+                v /= max(np.hypot(*v), 1e-9)
+                centre = (np.interp(ss, s, lb[:, col]) + np.interp(ss, s, lb[:, col + 1])) / 2 + mid
+                q = p + v * (centre + side * pw / 2)
+                corners.append([q[0], q[1], float(np.interp(ss, s, h)) + mark_z + PATCH_Y])
+            # counter-clockwise in e, n like the other markings
+            a, b, d = np.asarray(corners[0]), np.asarray(corners[1]), np.asarray(corners[2])
+            if (b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0]) < 0:
+                corners = corners[::-1]
+            quads.append(corners)
+            codes.append(-1 - int(rng.integers(3)))
+    print(f"  asphalt patches: {len(quads):,} on {n_road:,} roads", flush=True)
+    q = np.asarray(quads, np.float64).reshape(-1, 4, 3) if quads else np.zeros((0, 4, 3))
+    return q, np.asarray(codes, np.float32)

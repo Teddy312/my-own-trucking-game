@@ -1126,6 +1126,7 @@ class Builder:
         # markings, binned by quad centre
         self.marks_by_tile = defaultdict(list)
         self.marks_meta = defaultdict(list)      # parallel to marks_by_tile (checks.py): source of each chunk
+        self.marks_wear = defaultdict(list)      # parallel to marks_by_tile: per quad wear 0..1 / patch shade < 0
         self.sign_spots = []
         self.mark_junctions = junctions.cluster_junctions(self.jareas, self.junctions, RANK, R.roads)
         jq = junctions.marks(self.mark_junctions, R.roads, self.road_polys, GROUND_MARK, self.sign_spots,
@@ -1142,13 +1143,31 @@ class Builder:
                 sel = (tx == k[0]) & (ty == k[1])
                 self.marks_by_tile[k].append(aq[sel])
                 self.marks_meta[k].append(("arrow", ao[sel]))
+                self.marks_wear[k].append(np.array([lanemarks.wear_of(R.roads[x]) for x in ao[sel]], np.float32))
+        # worn asphalt: repair patches (drawn under the paint; marks_meta "patch" so the checks skip them)
+        pq, pc = lanemarks.patches(self, GROUND_MARK)
+        if len(pq):
+            cen = pq[:, :, :2].mean(axis=1)
+            tx = np.floor(cen[:, 0] / TILE).astype(int)
+            ty = np.floor(cen[:, 1] / TILE).astype(int)
+            for k in set(zip(tx.tolist(), ty.tolist())):
+                sel = (tx == k[0]) & (ty == k[1])
+                self.marks_by_tile[k].append(pq[sel])
+                self.marks_meta[k].append(("patch",))
+                self.marks_wear[k].append(pc[sel])
         if len(jq):
             cen = jq[:, :, :2].mean(axis=1)
             tx = np.floor(cen[:, 0] / TILE).astype(int)
             ty = np.floor(cen[:, 1] / TILE).astype(int)
+            # wear: the road of each mark from its sign spot (q0 = first quad of each approach)
+            q0s = np.array([sp.get("q0", 0) for sp in self.sign_spots]) if self.sign_spots else np.zeros(1, int)
+            spot_of = np.clip(np.searchsorted(q0s, np.arange(len(jq)), side="right") - 1, 0, max(0, len(q0s) - 1))
+            jw = np.array([lanemarks.wear_of(R.roads[self.sign_spots[x]["road"]]) if self.sign_spots else 0.2
+                           for x in spot_of], np.float32)
             for k in set(zip(tx.tolist(), ty.tolist())):
                 self.marks_by_tile[k].append(jq[(tx == k[0]) & (ty == k[1])])
                 self.marks_meta[k].append(("junction", np.nonzero((tx == k[0]) & (ty == k[1]))[0]))
+                self.marks_wear[k].append(jw[(tx == k[0]) & (ty == k[1])])
         if os.environ.get("NLMAP_DUMP_JUNCTIONS"):     # debug: junctions + areas + surfaces, offline probing
             import pickle
             with open(os.environ["NLMAP_DUMP_JUNCTIONS"], "wb") as f:
@@ -1166,6 +1185,7 @@ class Builder:
             for k in set(zip(tx.tolist(), ty.tolist())):
                 self.marks_by_tile[k].append(gq[(tx == k[0]) & (ty == k[1])])
                 self.marks_meta[k].append(("gore", np.nonzero((tx == k[0]) & (ty == k[1]))[0], n_gore))
+                self.marks_wear[k].append(np.full(int(((tx == k[0]) & (ty == k[1])).sum()), 0.45, np.float32))
         print(f"  ramps: {sum(1 for f in self.ramps if f[3] == 'entry')} entries, "
               f"{sum(1 for f in self.ramps if f[3] == 'exit')} exits, "
               f"{sum(1 for r in R.roads if r.get('aux'))} main pieces with an added lane", flush=True)
@@ -4918,6 +4938,7 @@ class Builder:
                 sel = (tx == k[0]) & (ty == k[1])
                 self.marks_by_tile[k].append(q[sel])
                 self.marks_meta[k].append(("line", i, is_edge[keep][sel]))
+                self.marks_wear[k].append(np.full(int(sel.sum()), lanemarks.wear_of(r), np.float32))
         print(f"  markings: {kept:,} kept, {dropped:,} dropped inside other roads ({in_box:,} inside junction boxes)", flush=True)
 
     def _edge_room(self, i, nl, nr, probe=EDGE_ROOM_PROBE):
@@ -5052,6 +5073,7 @@ class Builder:
         J.kit_by_tile = {key: getattr(self, "kit_by_tile", {}).get(key, [])}
         J.texts_by_tile = {key: getattr(self, "texts_by_tile", {}).get(key, [])}
         J.marks_by_tile = {key: self.marks_by_tile.get(key, [])}
+        J.marks_wear = {key: getattr(self, "marks_wear", {}).get(key, [])}
         J.cut_by_tile = {key: self.cut_by_tile.get(key, [])}
         J.low_by_tile = {key: [(remap[i], q) for i, q in low]}
         J.fit_by_tile = {key: getattr(self, "fit_by_tile", {}).get(key, [])}
@@ -5640,8 +5662,22 @@ class Builder:
                              t[2][0] - e0, t[2][2], -(t[2][1] - n0)))
 
         # ---- markings
-        for q in self.marks_by_tile.get((tx, ty), []):
-            flat.add_quads(q, e0, n0, MARK_Y, C_MARK)
+        # paint by wear level, repair patches by shade (lanemarks.py; older checkpoints: plain new paint)
+        wears = getattr(self, "marks_wear", {}).get((tx, ty), [])
+        for ci, q in enumerate(self.marks_by_tile.get((tx, ty), [])):
+            w = wears[ci] if ci < len(wears) and len(wears[ci]) == len(q) else None
+            if w is None:
+                flat.add_quads(q, e0, n0, MARK_Y, C_MARK)
+                continue
+            w = np.asarray(w)
+            for code in np.unique(w[w < 0]):
+                flat.add_quads(q[w == code], e0, n0, MARK_Y, rgb(lanemarks.PATCH_SHADES[int(-code) - 1]))
+            paint = w >= 0
+            if paint.any():
+                lv = lanemarks.paint_level(q[paint], w[paint])
+                for L_ in np.unique(lv):
+                    flat.add_quads(q[paint][lv == L_], e0, n0, MARK_Y,
+                                   lanemarks.paint_colour(int(L_), C_MARK, C_ASPHALT))
 
         # ---- buildings
         blds = self.bld_by_tile.get((tx, ty), [])

@@ -736,7 +736,8 @@ def signal_junction():
                       ("stop lines on the four approaches", lambda B, P: sum(
                           1 for s in B.sign_spots if s["kind"] == "signals") == 4),
                       ("lane arrows on both turn-lane approaches, every lane", approach_arrows),
-                      ("lane lines solid before the stop line, dashed further back", approach_solid)]}
+                      ("lane lines solid before the stop line, dashed further back", approach_solid),
+                      ("wear: one value per marking quad, worn paint and repair patches on this busy road", wear_ok)]}
     return o, SynthTerrain(), exp
 
 
@@ -765,6 +766,24 @@ def approach_arrows(B, P):
         if all(np.any(np.abs(off - mids[c]) < 0.9) for c in cols):
             ok += 1
     return ok == 2
+
+
+def wear_ok(B, P):
+    import lanemarks
+    paint, patch = [], 0
+    for k, chunks in B.marks_by_tile.items():
+        ws = B.marks_wear.get(k, [])
+        if len(ws) != len(chunks):
+            return False
+        for q, w in zip(chunks, ws):
+            if len(q) != len(w):
+                return False
+            w = np.asarray(w)
+            patch += int((w < 0).sum())
+            if (w >= 0).any():
+                paint.append(lanemarks.paint_level(np.asarray(q)[w >= 0], w[w >= 0]))
+    lv = np.concatenate(paint) if paint else np.zeros(0)
+    return patch > 0 and len(set(lv.tolist())) >= 3
 
 
 def approach_solid(B, P):
